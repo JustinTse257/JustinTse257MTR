@@ -38,8 +38,26 @@ if (Test-Path $ProfPath) {
     }
     $Data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $NewProfile -Force
     $Data | ConvertTo-Json -Depth 10 | Set-Content $ProfPath -Encoding UTF8
-    Write-Host "✅ 官方啟動器設定完成！重開啟動器揀 JustinTse257MTR 即可自動更新。"
-} else {
-    Write-Host "✅ 已準備好獨立資料夾：$InstDir"
-    Write-Host "如果你用 TLauncher，將遊戲目錄指向呢個資料夾並在設定加上 -javaagent:unsup.jar 即可。"
+    Write-Host "✅ 官方啟動器已新增獨立安裝檔 JustinTse257MTR ($FabricVer)"
 }
+
+$DesktopBat = "$env:USERPROFILE\Desktop\更新JustinTse257MTR.bat"
+@"
+@echo off
+chcp 65001 >nul
+echo === JustinTse257MTR 通用 Mod 與資源包更新器 ===
+echo 直接按 Enter 會同步到預設 .minecraft（適合 TLauncher）；或拖入任何啟動器實例資料夾：
+set /p TARGET=資料夾路徑: 
+if "%TARGET%"=="" set TARGET=$McDir
+set TARGET=%TARGET:"=%
+if not exist "%TARGET%" mkdir "%TARGET%"
+copy /Y "$InstDir\unsup.jar" "%TARGET%\" >nul
+copy /Y "$InstDir\unsup.ini" "%TARGET%\" >nul
+cd /d "%TARGET%"
+java -jar unsup.jar
+echo.
+echo ✅ 同步完成！依家可以照常開啟動器玩喇。
+pause
+"@ | Set-Content -Path $DesktopBat -Encoding UTF8
+
+Write-Host "✅ 全部設定完成！官方啟動器直接揀 JustinTse257MTR；TL/HMCL/PCL2 朋友雙擊桌面「更新JustinTse257MTR.bat」即可一鍵同步。"
