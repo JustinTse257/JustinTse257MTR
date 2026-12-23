@@ -46,9 +46,21 @@ data.setdefault("profiles", {})["JustinTse257MTR"] = {
 }
 with open(prof_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
-print("已成功新增獨立安裝檔 JustinTse257MTR (使用版本: " + fabric_ver + ")")
+print("✅ 官方啟動器已新增獨立安裝檔 JustinTse257MTR (" + fabric_ver + ")")
 PY
-  echo "✅ 安裝完成！請打開官方 Minecraft 啟動器，揀「JustinTse257MTR」再撳開始遊戲即可自動更新全部 Mod！"
-else
-  echo "⚠️ 搵唔到官方啟動器設定檔，請先打開一次官方 Minecraft 啟動器再重試。"
 fi
+
+SHORTCUT="$HOME/Desktop/更新JustinTse257MTR.command"
+cat << EOF > "$SHORTCUT"
+#!/bin/bash
+echo "=== JustinTse257MTR 通用 Mod 與資源包更新器 ==="
+read -p "請拖入你啟動器嘅遊戲資料夾（直接按 Enter 預設為官方獨立資料夾）: " TARGET
+TARGET="\${TARGET:-$INST_DIR}"
+TARGET="\${TARGET//\'/}"
+mkdir -p "\$TARGET"
+cp "$INST_DIR/unsup.jar" "$INST_DIR/unsup.ini" "\$TARGET/"
+cd "\$TARGET" && java -jar unsup.jar
+echo "✅ 同步完成！可以關閉視窗開 Game。"
+EOF
+chmod +x "$SHORTCUT"
+echo "✅ 全部設定完成！官方啟動器直接揀 JustinTse257MTR；其他啟動器可雙擊桌面「更新JustinTse257MTR.command」。"
