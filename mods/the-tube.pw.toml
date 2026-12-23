@@ -1,0 +1,13 @@
+name = "MTR London Underground Addon"
+filename = "MTR-LU-Addon-fabric-1.19.4-2.1.2-hotfix2.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/jrAXj11W/versions/sWy2CiIg/MTR-LU-Addon-fabric-1.19.4-2.1.2-hotfix2.jar"
+hash-format = "sha512"
+hash = "b7230a728867fe028eff95824b0802e14a3287cf594f8560c0f37578d0cdcbc3f6b1b488f40ab3d10b2b832e450f674cd0c9e24c5a6bfd782772c5562feb7c17"
+
+[update]
+[update.modrinth]
+mod-id = "jrAXj11W"
+version = "sWy2CiIg"

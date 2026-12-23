@@ -1,2 +1,56 @@
 hash-format = "sha256"
-files = []
+
+[[files]]
+file = "mods/architectury-api.pw.toml"
+hash = "34c16397b25b263eb55435eaf1ae758d6747da76fb7319734df0f92725c165cc"
+metafile = true
+
+[[files]]
+file = "mods/fabric-api.pw.toml"
+hash = "b01b73b7e30086bd19fb8c290ecd54fe3048432d4a17db21434bb8ef70eced7b"
+metafile = true
+
+[[files]]
+file = "mods/fangsu-mtr-addon.pw.toml"
+hash = "86d150b80785648a9c9157b0d51e8058caa6c86fe010a8c04b6f9fdbd587a98e"
+metafile = true
+
+[[files]]
+file = "mods/jcm.pw.toml"
+hash = "98c4caa6dc11b2a676875ddf67e1dcc76dd7a2d7a0a1ebe8bf42f1e17be6a1e6"
+metafile = true
+
+[[files]]
+file = "mods/minecraft-transit-railway.pw.toml"
+hash = "fe4c80c8cf219dd97ba2ae769966d4874f6403fbdf6cc90983d3d87beddf6fda"
+metafile = true
+
+[[files]]
+file = "mods/mtr-nte.pw.toml"
+hash = "49ed7ee82fa11199be4547439b36fb8c5690ddce07ef7fc4a2e103c420789ba9"
+metafile = true
+
+[[files]]
+file = "mods/reality-city-construction.pw.toml"
+hash = "bce8cf631e5296072a1424ca7761b4054f4dbff64abf6cb9603bdd55da1af624"
+metafile = true
+
+[[files]]
+file = "mods/slideshow-fabric.pw.toml"
+hash = "f1b1e2f283bb5c3b4168764149e1a7f6e962ac8506894aa1d98318c4486009ad"
+metafile = true
+
+[[files]]
+file = "mods/sound-physics-remastered.pw.toml"
+hash = "5162168628cccba3dfb280c0619eaee67ec9f75fa7c19d3ee1e58b52b8fe0c0f"
+metafile = true
+
+[[files]]
+file = "mods/station-decoration.pw.toml"
+hash = "03ccb0ef14fecec3b6cc380776fe9cabef2d6afcb8053390dcaf6560a678856a"
+metafile = true
+
+[[files]]
+file = "mods/the-tube.pw.toml"
+hash = "6de503eb242f7d25a0eb7c69d97e687c20f27a2337658e6c198c48316910bd56"
+metafile = true

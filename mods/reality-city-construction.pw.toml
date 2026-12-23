@@ -1,0 +1,13 @@
+name = "Reality City Construction"
+filename = "RCC-fabric-1.19.4-1.0.0-unofficial-7-SNAPSHOT-2.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/5zoE5R0N/versions/Avr77PPf/RCC-fabric-1.19.4-1.0.0-unofficial-7-SNAPSHOT-2.jar"
+hash-format = "sha512"
+hash = "012ec00e09368ed874b0c44db120b4fe02768cb0eace11c67254a2b66374e0ef27141bfc569a5a03812a1f94cb617b88fd0fd3c8555d2abf67464ce48b33df36"
+
+[update]
+[update.modrinth]
+mod-id = "5zoE5R0N"
+version = "Avr77PPf"

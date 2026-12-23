@@ -1,0 +1,13 @@
+name = "Minecraft Transit Railway"
+filename = "MTR-fabric-1.19.4-3.2.2.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/XKPAmI6u/versions/XwJwARn7/MTR-fabric-1.19.4-3.2.2.jar"
+hash-format = "sha512"
+hash = "0af1442ad700689039ad7de0737dac0c6aa1dc5eb0ebaa3ab87836373ac2d0a3412ae47cf2c1350caa083f8616747465fc05c394befb260784190346f0703d42"
+
+[update]
+[update.modrinth]
+mod-id = "XKPAmI6u"
+version = "XwJwARn7"

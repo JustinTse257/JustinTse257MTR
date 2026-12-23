@@ -1,4 +1,4 @@
-name: Packwiz 手機管理
+name: Packwiz 自動化與手機管理
 
 on:
   workflow_dispatch:
@@ -16,13 +16,25 @@ on:
         description: 'Modrinth/CurseForge 具體版本網址（或 remove 時填 mod 檔名）'
         required: false
         type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'resourcepacks/**'
+      - 'config/**'
+      - 'mods/**'
 
 permissions:
   contents: write
 
+concurrency:
+  group: packwiz-index-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   packwiz:
     runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'chore: auto refresh packwiz index'))
     steps:
       - uses: actions/checkout@v4
 
@@ -35,22 +47,39 @@ jobs:
 
       - name: 執行 Packwiz 指令
         env:
+          EVENT_NAME: ${{ github.event_name }}
           ACTION: ${{ github.event.inputs.action }}
           TARGET: ${{ github.event.inputs.target }}
         run: |
-          if [ "$ACTION" = "modrinth_add" ]; then
-            packwiz modrinth add -y "$TARGET"
-          elif [ "$ACTION" = "curseforge_add" ]; then
-            packwiz curseforge add -y "$TARGET"
-          elif [ "$ACTION" = "remove" ]; then
-            packwiz remove "$TARGET"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$ACTION" = "modrinth_add" ]; then
+              packwiz modrinth add -y "$TARGET"
+            elif [ "$ACTION" = "curseforge_add" ]; then
+              packwiz curseforge add -y "$TARGET"
+            elif [ "$ACTION" = "remove" ]; then
+              packwiz remove "$TARGET"
+            fi
           fi
           packwiz refresh
 
       - name: 自動 Commit 更新
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ACTION: ${{ github.event.inputs.action }}
+          TARGET: ${{ github.event.inputs.target }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git diff --cached --quiet || git commit -m "chore: packwiz ${{ github.event.inputs.action }} ${{ github.event.inputs.target }}"
-          git push
+          if [ "$EVENT_NAME" = "push" ]; then
+            git add pack.toml index.toml
+            COMMIT_MSG="chore: auto refresh packwiz index"
+          else
+            git add -A
+            if [ -n "$TARGET" ]; then
+              COMMIT_MSG="chore: packwiz ${ACTION} ${TARGET}"
+            else
+              COMMIT_MSG="chore: packwiz ${ACTION}"
+            fi
+          fi
+          git diff --cached --quiet || (git commit -m "$COMMIT_MSG" && git push)

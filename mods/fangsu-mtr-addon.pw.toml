@@ -1,0 +1,13 @@
+name = "FangSu MTR Addon 方速MTR扩展"
+filename = "[MTR3]fangsu-mc1.19.4-FABRIC-1.3.0-build20261031025819.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/itupwyaA/versions/rvfJNCkR/%5BMTR3%5Dfangsu-mc1.19.4-FABRIC-1.3.0-build20261031025819.jar"
+hash-format = "sha512"
+hash = "0e8ae13e8662ba769a13844605fbb9ef90609e85ee8376fdea247f5f4572c192f2019ea92650e10b6d63c18c817c95bb2a40f40a9ea0a9c1cf6133ac3f7c06cd"
+
+[update]
+[update.modrinth]
+mod-id = "itupwyaA"
+version = "rvfJNCkR"
