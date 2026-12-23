@@ -60,14 +60,14 @@ irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex
 | :--- | :--- | :--- |
 | Fabric API | `0.87.2+1.19.4` | Fabric 核心前置 API |
 | Architectury API | `8.2.91+fabric` | 跨平台前置 API（滿足 FangSu `>= 8.2.89` 依賴） |
-| Minecraft Transit Railway (MTR) | `FABRIC-1.19.4-3.2.2` | 軌道交通核心模組（MTR 3） |
+| Minecraft Transit Railway (MTR) | `FABRIC-1.19.4-3.2.2-hotfix-1` | 軌道交通核心模組（MTR 3 最終熱修版） |
 | Joban Client Mod (JCM) | `1.19.4-1.2.2` | 港鐵／車站螢幕與裝飾擴展 |
-| Nemo's Transit Expansion (NTE) | `0.5.2+1.19.4` | 進階 3D 模型與腳本渲染擴展 |
+| Aphrodite's Nemo's Transit Expansion (ANTE) | `1.1.0+1.19.4` | NTE 進階分支（取代 NTE，支援軌道超高與進階腳本渲染） |
 | Station Decoration (MSD) | `1.19.4-3.2.2-1.3.4-enhancement-1` (Fabric) | 車站裝飾擴展 |
-| Reality City Construction (RCC) | `1.0.0-unofficial-7-SNAPSHOT-2` | 城市建設裝飾擴展 |
+| Reality City Construction (RCC) | `1.0.0-unofficial-7-S2F1` | 城市建設裝飾擴展（伺服器修復版） |
 | Slideshow (Fabric) | `1.0.3-Enhancement-1` | 幻燈片圖片顯示器 |
-| Sound Physics Remastered | `fabric-1.19.4-1.2.0` | 真實聲學物理效果 |
-| FangSu MTR Addon (方速 MTR 擴展) | `MTR3+1.3.0+fabric.1.19.4` | 方速 MTR 3 擴展（需 Fabric Loader `>= 0.18.4`） |
+| Sound Physics Remastered | `fabric-1.19.4-1.2.1` | 真實聲學物理效果 |
+| FangSu MTR Addon (方速 MTR 擴展) | `MTR3+1.6.0+fabric.1.19.4` | 方速 MTR 3 擴展（需 Fabric Loader `>= 0.18.4`） |
 | MTR London Underground Addon (The Tube) | `1.19.4-2.1.2` (`hotfix2`) | 倫敦地鐵擴展（MTR 3 專用版） |
 
 ---
@@ -128,12 +128,12 @@ irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex
 | :--- | :--- | :--- |
 | Fabric API | `0.87.2+1.19.4` | Core Fabric API |
 | Architectury API | `8.2.91+fabric` | Cross-platform API (satisfies FangSu `>= 8.2.89`) |
-| Minecraft Transit Railway (MTR) | `FABRIC-1.19.4-3.2.2` | Core railway mod (MTR 3) |
+| Minecraft Transit Railway (MTR) | `FABRIC-1.19.4-3.2.2-hotfix-1` | Core railway mod (MTR 3 final hotfix) |
 | Joban Client Mod (JCM) | `1.19.4-1.2.2` | MTR station PIDS & decoration addon |
-| Nemo's Transit Expansion (NTE) | `0.5.2+1.19.4` | Advanced 3D model & scripting addon |
+| Aphrodite's Nemo's Transit Expansion (ANTE) | `1.1.0+1.19.4` | Enhanced NTE fork (replaces NTE, adds track tilting & scripting) |
 | Station Decoration (MSD) | `1.19.4-3.2.2-1.3.4-enhancement-1` (Fabric) | Station decoration addon |
-| Reality City Construction (RCC) | `1.0.0-unofficial-7-SNAPSHOT-2` | Urban construction addon |
+| Reality City Construction (RCC) | `1.0.0-unofficial-7-S2F1` | Urban construction addon (server fix) |
 | Slideshow (Fabric) | `1.0.3-Enhancement-1` | In-game image projector |
-| Sound Physics Remastered | `fabric-1.19.4-1.2.0` | Realistic sound acoustics |
-| FangSu MTR Addon | `MTR3+1.3.0+fabric.1.19.4` | FangSu MTR 3 addon (requires Fabric Loader `>= 0.18.4`) |
+| Sound Physics Remastered | `fabric-1.19.4-1.2.1` | Realistic sound acoustics |
+| FangSu MTR Addon | `MTR3+1.6.0+fabric.1.19.4` | FangSu MTR 3 addon (requires Fabric Loader `>= 0.18.4`) |
 | MTR London Underground Addon (The Tube) | `1.19.4-2.1.2` (`hotfix2`) | London Underground addon (MTR 3 edition) |

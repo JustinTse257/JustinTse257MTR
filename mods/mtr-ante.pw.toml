@@ -1,0 +1,13 @@
+name = "Aphrodite's Nemo's Transit Expansion"
+filename = "MTR-ANTE-1.1.0+1.19.4.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/ybOYitTg/versions/bjj5HvuA/MTR-ANTE-1.1.0%2B1.19.4.jar"
+hash-format = "sha512"
+hash = "9196339659ed45bf0ac2c721cc1732b66e1a013f8671d195f33e5d9b3c73194b204a8bf897ee61ba4bda24520a2617125bd76922494c67ff08e7dca594a47768"
+
+[update]
+[update.modrinth]
+mod-id = "ybOYitTg"
+version = "bjj5HvuA"
