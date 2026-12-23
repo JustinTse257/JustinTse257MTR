@@ -15,6 +15,14 @@ echo ""
 
 mkdir -p "$INST_DIR"
 
+# 繼承原本按鍵設定與伺服器列表（僅當獨立資料夾尚未存在對應檔案時複製，絕不覆蓋玩家之後嘅修改）
+for cfg_file in "options.txt" "servers.dat"; do
+  if [ -f "$MC_DIR/$cfg_file" ] && [ ! -e "$INST_DIR/$cfg_file" ]; then
+    cp -p "$MC_DIR/$cfg_file" "$INST_DIR/$cfg_file"
+    echo "✅ 已從原 Minecraft 目錄繼承 $cfg_file（按鍵設定／伺服器列表）"
+  fi
+done
+
 # 偵測真正可用嘅 python3（避免觸發 macOS Xcode Command Line Tools 彈窗）
 HAS_PYTHON3=0
 if command -v python3 >/dev/null 2>&1; then

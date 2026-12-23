@@ -51,6 +51,15 @@ irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex
    - **TLauncher / Prism Launcher / HMCL / PCL2 等其他啟動器**：
      - 建議在啟動器中建立獨立實例，或將遊戲目錄（`gameDir`）指向獨立資料夾 `%APPDATA%\.minecraft\instances\JustinTse257MTR`（使用 Fabric `>= 0.18.4` for `1.19.4`）。
      - 每次伺服器更新 Mod 或資源包時，雙擊桌面的 **`更新JustinTse257MTR.bat`** 即可一鍵同步（內置自動偵測 Minecraft / TLauncher / 系統 Java，並保護非獨立目錄不被誤刪原有 Mod）。
+     - **可選進階提示（TLauncher 全自動更新）**：如果想連 TLauncher 都「每次開 Game 全自動更新（唔使再雙擊桌面 `.bat`）」，可喺 TLauncher 設定開啟「**版本獨立資料夾**」，先同步／放入 `unsup.jar` 與 `unsup.ini` 至該版本資料夾，再喺 TLauncher 設定的 **JVM Arguments** 加上 `-javaagent:unsup.jar`。
+
+### 推薦第三方啟動器（可選）
+
+如果你習慣同時管理多個不同版本或整合包，推薦使用以下開源／官方整合包啟動器（原生支援獨立實例隔離，管理 Mod 更輕鬆）：
+- **Prism Launcher**：https://prismlauncher.org/
+- **Modrinth App**：https://modrinth.com/app
+
+> 唔想轉啟動器嘅朋友，直接用上方 1 行安裝指令即可（支援官方啟動器及各種第三方啟動器，且會自動繼承原有按鍵設定與伺服器列表）。
 
 ---
 
@@ -119,6 +128,15 @@ irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex
    - **TLauncher / Prism Launcher / HMCL / PCL2 / Other Launchers**:
      - Create an isolated instance or point your launcher's `gameDir` to `%APPDATA%\.minecraft\instances\JustinTse257MTR` (using Fabric `>= 0.18.4` for `1.19.4`).
      - Double-click **`更新JustinTse257MTR.bat`** on your Desktop whenever the server updates mods or resource packs (automatically falls back to Minecraft / TLauncher / system Java if `java` is not in `PATH`, and warns before touching non-isolated folders with existing mods).
+     - **Optional Advanced Tip (Auto-Update in TLauncher)**: If you want TLauncher to auto-update on every launch without double-clicking the desktop `.bat`, enable **Separate directory for each version** in TLauncher settings, sync/copy `unsup.jar` and `unsup.ini` into that version's folder, and add `-javaagent:unsup.jar` to **JVM Arguments** in TLauncher settings.
+
+### Recommended Launchers (Optional)
+
+If you regularly manage multiple Minecraft versions or modpacks, we recommend these launchers with built-in isolated instance management:
+- **Prism Launcher**: https://prismlauncher.org/
+- **Modrinth App**: https://modrinth.com/app
+
+> If you prefer not to switch launchers, simply use the one-line install command above (works with the official launcher and third-party launchers, and automatically carries over your existing keybinds and server list).
 
 ---
 

@@ -50,6 +50,16 @@ Write-Host ""
 
 New-Item -ItemType Directory -Force -Path $InstDir | Out-Null
 
+# 繼承原本按鍵設定與伺服器列表（僅當獨立資料夾尚未存在對應檔案時複製，絕不覆蓋玩家之後嘅修改）
+foreach ($CfgFile in @("options.txt", "servers.dat")) {
+    $SrcCfg = Join-Path $McDir $CfgFile
+    $DstCfg = Join-Path $InstDir $CfgFile
+    if ((Test-Path -LiteralPath $SrcCfg -PathType Leaf) -and (-not (Test-Path -LiteralPath $DstCfg))) {
+        Copy-Item -LiteralPath $SrcCfg -Destination $DstCfg
+        Write-Host "✅ 已從原 .minecraft 目錄繼承 $CfgFile（按鍵設定／伺服器列表）" -ForegroundColor Green
+    }
+}
+
 Write-Host "正在查詢並下載最新 unsup 自動更新器..."
 $Headers = @{ "User-Agent" = "JustinTse257MTR-Installer/1.0" }
 $Versions = Invoke-RestMethod -Uri "https://api.modrinth.com/v2/project/unsup/version" -Headers $Headers
