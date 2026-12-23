@@ -1,9 +1,2 @@
 hash-format = "sha256"
-
-[[files]]
-file = ".github/workflows/packwiz.yml"
-hash = "7229b0c691cfb3b11c337d0e7b128b63bd1c0e7742a7db0e0288c15c22373317"
-
-[[files]]
-file = "README.md"
-hash = "b3f6f19d826c1f40a86d5815cf7c15d3e6b6f2cf7befe008dd0d378c146bdbd2"
+files = []
