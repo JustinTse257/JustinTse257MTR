@@ -34,7 +34,7 @@ concurrency:
 jobs:
   packwiz:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'chore: auto refresh packwiz index'))
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'chore: auto refresh packwiz index')) }}"
     steps:
       - uses: actions/checkout@v4
 
