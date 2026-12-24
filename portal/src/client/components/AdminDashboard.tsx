@@ -18,6 +18,7 @@ import {
   ArrowUpIcon,
   CheckIcon,
   CopyIcon,
+  EditIcon,
   ExternalLinkIcon,
   InboxIcon,
   KeyIcon,
@@ -26,6 +27,9 @@ import {
   RefreshIcon,
   RocketIcon,
   SearchIcon,
+  ShieldIcon,
+  SlidersIcon,
+  SparklesIcon,
   TrashIcon,
   UploadIcon,
   UsersIcon,
@@ -62,7 +66,6 @@ export function AdminDashboard({
   const isOwner = currentUser.role === "owner";
   const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(initialTab);
 
-  const [ownerUser, setOwnerUser] = useState<PublicUser | null>(null);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -76,12 +79,16 @@ export function AdminDashboard({
   const [mrHits, setMrHits] = useState<ModrinthSearchHit[]>([]);
   const [mrLoading, setMrLoading] = useState(false);
   const [mrSideMap, setMrSideMap] = useState<Record<string, "both" | "client">>({});
+  const [mrOptMap, setMrOptMap] = useState<Record<string, boolean>>({});
   const [mrRpModeMap, setMrRpModeMap] = useState<Record<string, "auto" | "optional">>({});
   const [mrSelected, setMrSelected] = useState<Record<string, boolean>>({});
 
   const [extKind, setExtKind] = useState<"rp_auto" | "rp_optional" | "mod_both" | "mod_client" | "curseforge">("rp_auto");
   const [extUrl, setExtUrl] = useState("");
   const [extName, setExtName] = useState("");
+  const [extOptional, setExtOptional] = useState(false);
+  const [extOptDefault, setExtOptDefault] = useState(true);
+  const [extOptDesc, setExtOptDesc] = useState("");
   const [zipMode, setZipMode] = useState<"auto" | "optional">("auto");
   const [uploadingZip, setUploadingZip] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -89,6 +96,30 @@ export function AdminDashboard({
   const [selectedRemovePaths, setSelectedRemovePaths] = useState<Record<string, boolean>>({});
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateItems, setUpdateItems] = useState<ModUpdateCheckItem[]>([]);
+
+  // Optional client-only mod settings modal
+  const [optTarget, setOptTarget] = useState<{
+    path: string;
+    name: string;
+    side: "both" | "client" | "server";
+  } | null>(null);
+  const [optEnabled, setOptEnabled] = useState(false);
+  const [optDefault, setOptDefault] = useState(true);
+  const [optDesc, setOptDesc] = useState("");
+
+  // Edit bilingual description modal (+ Workers AI auto-generate)
+  const [descTarget, setDescTarget] = useState<{
+    path: string;
+    name: string;
+    filename: string;
+    kind: "mod" | "resourcepack";
+    modrinthProjectId?: string;
+  } | null>(null);
+  const [descZh, setDescZh] = useState("");
+  const [descEn, setDescEn] = useState("");
+  const [descSaving, setDescSaving] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiNotice, setAiNotice] = useState("");
 
   const [aternosResult, setAternosResult] = useState<{
     workflowUrl: string;
@@ -108,7 +139,6 @@ export function AdminDashboard({
     setUsersLoading(true);
     try {
       const res = await api.adminListUsers();
-      setOwnerUser(res.owner || null);
       setUsers(res.users);
       setPendingCount(res.pendingCount);
       onPendingCountChange(res.pendingCount);
@@ -141,6 +171,26 @@ export function AdminDashboard({
     }
   };
 
+  const handleToggleUserRole = async (u: PublicUser) => {
+    const nextRole = u.role === "admin" ? "member" : "admin";
+    try {
+      await api.adminSetUserRole(u.id, nextRole);
+      onToast(
+        lang === "zh"
+          ? nextRole === "admin"
+            ? `已將「${u.displayName}」設為管理員`
+            : `已取消「${u.displayName}」嘅管理員權限`
+          : nextRole === "admin"
+            ? `Promoted ${u.displayName} to Admin`
+            : `Revoked Admin role from ${u.displayName}`,
+        "ok"
+      );
+      loadUsers();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Role update failed", "err");
+    }
+  };
+
   const handleToggleUserStatus = async (u: PublicUser) => {
     const next = u.status === "disabled" ? "approved" : "disabled";
     try {
@@ -154,27 +204,6 @@ export function AdminDashboard({
       loadUsers();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Status update failed", "err");
-    }
-  };
-
-  const handleToggleAdminRole = async (u: PublicUser) => {
-    if (!isOwner) return;
-    const nextRole = u.role === "admin" ? "member" : "admin";
-    try {
-      await api.adminSetUserRole(u.id, nextRole);
-      onToast(
-        lang === "zh"
-          ? nextRole === "admin"
-            ? `已將「${u.displayName}」設為管理員`
-            : `已取消「${u.displayName}」的管理員權限`
-          : nextRole === "admin"
-            ? `Promoted ${u.displayName} to Admin`
-            : `Revoked Admin role from ${u.displayName}`,
-        "ok"
-      );
-      loadUsers();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Role update failed", "err");
     }
   };
 
@@ -228,13 +257,16 @@ export function AdminDashboard({
     const url = hit.latestVersionUrl || hit.pageUrl;
     if (!url) return null;
     if (hit.projectType === "mod") {
+      const side = mrSideMap[hit.projectId] || "both";
+      const isOpt = side === "client" && Boolean(mrOptMap[hit.projectId]);
       return {
         op: "modrinth_add",
         url,
         name: hit.title,
-        side: mrSideMap[hit.projectId] || "both",
+        side,
         meta_folder: "mods",
-        mtr4Risk: hit.mtr4Risk
+        mtr4Risk: hit.mtr4Risk,
+        ...(isOpt ? { optional: true, optional_default: true } : {})
       };
     }
     const mode = mrRpModeMap[hit.projectId] || "auto";
@@ -266,10 +298,125 @@ export function AdminDashboard({
     if (extKind === "rp_auto") op = { op: "url_add_rp_auto", url, name };
     else if (extKind === "rp_optional") op = { op: "url_add_rp_optional", url, name };
     else if (extKind === "curseforge") op = { op: "curseforge_add", url, name, side: "both" };
-    else op = { op: "url_add_mod", url, name, side: extKind === "mod_client" ? "client" : "both" };
+    else if (extKind === "mod_client") {
+      op = {
+        op: "url_add_mod",
+        url,
+        name,
+        side: "client",
+        ...(extOptional
+          ? {
+              optional: true,
+              optional_default: extOptDefault,
+              optional_description: extOptDesc.trim() || undefined
+            }
+          : {})
+      };
+    } else {
+      op = { op: "url_add_mod", url, name, side: "both" };
+    }
     pushQueue([op]);
     setExtUrl("");
     setExtName("");
+    setExtOptional(false);
+    setExtOptDesc("");
+  };
+
+  const openDescModal = (item: {
+    path: string;
+    name: string;
+    filename: string;
+    kind: "mod" | "resourcepack";
+    modrinthProjectId?: string;
+    descriptionZh?: string;
+    descriptionEn?: string;
+  }) => {
+    setDescTarget({
+      path: item.path,
+      name: item.name,
+      filename: item.filename,
+      kind: item.kind,
+      modrinthProjectId: item.modrinthProjectId
+    });
+    setDescZh(item.descriptionZh || "");
+    setDescEn(item.descriptionEn || "");
+    setAiNotice("");
+  };
+
+  const handleAiGenerateDescription = async () => {
+    if (!descTarget) return;
+    setAiGenerating(true);
+    setAiNotice("");
+    try {
+      const res = await api.adminGenerateDescription({
+        path: descTarget.path,
+        name: descTarget.name,
+        filename: descTarget.filename,
+        kind: descTarget.kind,
+        rawDescription: descEn || descZh || undefined,
+        modrinthProjectId: descTarget.modrinthProjectId,
+        save: false
+      });
+      if (res.zh) setDescZh(res.zh);
+      if (res.en) setDescEn(res.en);
+      if (!res.usedAi && res.fallbackReason) {
+        setAiNotice(res.fallbackReason);
+      } else {
+        setAiNotice(
+          lang === "zh"
+            ? "已透過 Workers AI 生成雙語簡介，請檢查後點擊「儲存描述」。"
+            : "Generated via Workers AI — review and click Save Description."
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI generation failed", "err");
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleSaveDescription = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!descTarget) return;
+    setDescSaving(true);
+    try {
+      await api.adminSaveDescription({
+        path: descTarget.path,
+        zh: descZh.trim(),
+        en: descEn.trim()
+      });
+      onToast(
+        lang === "zh" ? `已儲存「${descTarget.name}」用途描述` : `Saved description for ${descTarget.name}`,
+        "ok"
+      );
+      setDescTarget(null);
+      onRefreshAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Save description failed", "err");
+    } finally {
+      setDescSaving(false);
+    }
+  };
+
+  const handleQueueOptional = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!optTarget) return;
+    if (optEnabled && optTarget.side !== "client") {
+      onToast(t.optionalBothBlocked, "err");
+      return;
+    }
+    pushQueue([
+      {
+        op: "set_optional",
+        path: optTarget.path,
+        name: optTarget.name,
+        side: optTarget.side,
+        optional: optEnabled,
+        default: optDefault,
+        description: optDesc.trim() || undefined
+      }
+    ]);
+    setOptTarget(null);
   };
 
   const handleZipFile = async (file: File | null | undefined) => {
@@ -405,18 +552,20 @@ export function AdminDashboard({
             ? "Paxi Auto"
             : op.meta_folder === "resourcepacks"
               ? "Optional RP"
-              : op.side || "both"
+              : `${op.side || "both"}${op.optional ? " · Optional" : ""}`
         })`;
       case "modrinth_update":
         return `[Update] ${op.name || op.path} ${op.newVersion ? `→ ${op.newVersion}` : ""}`;
       case "curseforge_add":
-        return `[CurseForge +] ${op.name || op.url} (${op.side || "both"})`;
+        return `[CurseForge +] ${op.name || op.url} (${op.side || "both"}${op.optional ? " · Optional" : ""})`;
       case "url_add_rp_auto":
         return `[RP Auto/Paxi +] ${op.name || op.url}`;
       case "url_add_rp_optional":
         return `[RP Optional +] ${op.name || op.url}`;
       case "url_add_mod":
-        return `[URL Mod +] ${op.name || op.url} (${op.side || "both"})`;
+        return `[URL Mod +] ${op.name || op.url} (${op.side || "both"}${op.optional ? " · Optional" : ""})`;
+      case "set_optional":
+        return `[Optional] ${op.name || op.path} → ${op.optional ? `ON (default=${op.default !== false})` : "OFF"}`;
       case "move_rp":
         return `[Move RP] ${op.name || op.from} → ${op.to_mode === "auto" ? "Paxi Auto" : "Optional"}`;
       case "remove":
@@ -540,92 +689,73 @@ export function AdminDashboard({
 
             <hr className="divider" />
             <h3 className="section-title-sm">
-              {t.activeMembersTitle} ({otherUsers.length + (ownerUser ? 1 : 0)})
+              {t.activeMembersTitle} ({otherUsers.length})
             </h3>
-            {!ownerUser && otherUsers.length === 0 ? (
+            {otherUsers.length === 0 ? (
               <p className="muted-note">{lang === "zh" ? "暫無已開通會員。" : "No active members yet."}</p>
             ) : (
               <div className="member-list">
-                {ownerUser && (
-                  <div key={ownerUser.id} className="member-row member-row-owner">
+                {otherUsers.map((u) => (
+                  <div key={u.id} className="member-row">
                     <div className="member-id">
-                      <Avatar
-                        name={ownerUser.displayName}
-                        color={ownerUser.avatarColor}
-                        initials={ownerUser.initials}
-                        src={ownerUser.avatarDataUrl}
-                      />
+                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
                       <div>
-                        <div className="member-name-row">
-                          <strong>{ownerUser.displayName}</strong>
-                          <span className="badge badge-owner">{t.roleOwner}</span>
+                        <div className="row-gap wrap-row">
+                          <strong>{u.displayName}</strong>
+                          <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
+                            {u.status}
+                          </span>
+                          {u.role === "admin" && (
+                            <span className="badge badge-paxi">{t.roleAdminBadge}</span>
+                          )}
                         </div>
-                        <div className="muted-sm">{lang === "zh" ? "系統主管理員" : "Primary Server Owner"}</div>
+                        <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
                       </div>
                     </div>
-                  </div>
-                )}
-                {otherUsers.map((u) => {
-                  const canManageAccount = isOwner || u.role !== "admin";
-                  return (
-                    <div key={u.id} className="member-row">
-                      <div className="member-id">
-                        <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
-                        <div>
-                          <div className="member-name-row">
-                            <strong>{u.displayName}</strong>
-                            {u.role === "admin" && <span className="badge badge-admin">{t.roleAdmin}</span>}
-                            <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
-                              {u.status}
-                            </span>
-                          </div>
-                          <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
-                        </div>
-                      </div>
-                      <div className="row-gap wrap-row">
-                        {isOwner && u.status === "approved" && (
+                    <div className="row-gap wrap-row">
+                      {isOwner && u.status === "approved" && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm btn-nowrap ${u.role === "admin" ? "btn-ghost" : "btn-secondary"}`}
+                          onClick={() => handleToggleUserRole(u)}
+                        >
+                          <ShieldIcon size={13} />
+                          <span>{u.role === "admin" ? t.demoteAdminBtn : t.promoteAdminBtn}</span>
+                        </button>
+                      )}
+                      {(isOwner || u.role !== "admin") && (
+                        <>
                           <button
                             type="button"
-                            className={`btn btn-sm ${u.role === "admin" ? "btn-ghost" : "btn-secondary"} btn-nowrap`}
-                            onClick={() => handleToggleAdminRole(u)}
+                            className="btn btn-sm btn-ghost btn-nowrap"
+                            onClick={() => {
+                              setResetTarget(u);
+                              setResetPwd("");
+                            }}
                           >
-                            {u.role === "admin" ? t.revokeAdminBtn : t.promoteAdminBtn}
+                            <KeyIcon size={13} />
+                            <span>{t.resetPwdBtn}</span>
                           </button>
-                        )}
-                        {canManageAccount && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost btn-nowrap"
-                              onClick={() => {
-                                setResetTarget(u);
-                                setResetPwd("");
-                              }}
-                            >
-                              <KeyIcon size={13} />
-                              <span>{t.resetPwdBtn}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-secondary btn-nowrap"
-                              onClick={() => handleToggleUserStatus(u)}
-                            >
-                              {u.status === "disabled" ? t.enableBtn : t.disableBtn}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger btn-nowrap"
-                              onClick={() => handleDeleteUser(u)}
-                              aria-label={t.rejectDeleteBtn}
-                            >
-                              <TrashIcon size={13} />
-                            </button>
-                          </>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary btn-nowrap"
+                            onClick={() => handleToggleUserStatus(u)}
+                          >
+                            {u.status === "disabled" ? t.enableBtn : t.disableBtn}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger btn-nowrap"
+                            onClick={() => handleDeleteUser(u)}
+                            aria-label={t.rejectDeleteBtn}
+                          >
+                            <TrashIcon size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </section>
@@ -724,16 +854,34 @@ export function AdminDashboard({
 
                   <div className="mr-hit-controls">
                     {h.projectType === "mod" ? (
-                      <select
-                        className="input input-xs"
-                        value={mrSideMap[h.projectId] || "both"}
-                        onChange={(e) =>
-                          setMrSideMap((prev) => ({ ...prev, [h.projectId]: e.target.value as "both" | "client" }))
-                        }
-                      >
-                        <option value="both">{t.sideBoth}</option>
-                        <option value="client">{t.sideClient}</option>
-                      </select>
+                      <>
+                        <select
+                          className="input input-xs"
+                          value={mrSideMap[h.projectId] || "both"}
+                          onChange={(e) => {
+                            const nextSide = e.target.value as "both" | "client";
+                            setMrSideMap((prev) => ({ ...prev, [h.projectId]: nextSide }));
+                            if (nextSide !== "client") {
+                              setMrOptMap((prev) => ({ ...prev, [h.projectId]: false }));
+                            }
+                          }}
+                        >
+                          <option value="both">{t.sideBoth}</option>
+                          <option value="client">{t.sideClient}</option>
+                        </select>
+                        {(mrSideMap[h.projectId] || "both") === "client" && (
+                          <label className="toggle-pill toggle-pill-xs">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(mrOptMap[h.projectId])}
+                              onChange={(e) =>
+                                setMrOptMap((prev) => ({ ...prev, [h.projectId]: e.target.checked }))
+                              }
+                            />
+                            <span>{t.optionalModBadge}</span>
+                          </label>
+                        )}
+                      </>
                     ) : (
                       <select
                         className="input input-xs"
@@ -829,7 +977,11 @@ export function AdminDashboard({
                     <select
                       className="input"
                       value={extKind}
-                      onChange={(e) => setExtKind(e.target.value as typeof extKind)}
+                      onChange={(e) => {
+                        const v = e.target.value as typeof extKind;
+                        setExtKind(v);
+                        if (v !== "mod_client") setExtOptional(false);
+                      }}
                     >
                       <option value="rp_auto">{t.rpAuto} (.zip URL)</option>
                       <option value="rp_optional">{t.rpOptional} (.zip URL)</option>
@@ -859,6 +1011,38 @@ export function AdminDashboard({
                     required
                   />
                 </div>
+                {extKind === "mod_client" && (
+                  <div className="optional-box stack-sm">
+                    <label className="check-inline">
+                      <input
+                        type="checkbox"
+                        checked={extOptional}
+                        onChange={(e) => setExtOptional(e.target.checked)}
+                      />
+                      <span>{t.optionalEnableLabel}</span>
+                    </label>
+                    {extOptional && (
+                      <>
+                        <label className="check-inline">
+                          <input
+                            type="checkbox"
+                            checked={extOptDefault}
+                            onChange={(e) => setExtOptDefault(e.target.checked)}
+                          />
+                          <span>{t.optionalDefaultLabel}</span>
+                        </label>
+                        <input
+                          type="text"
+                          className="input input-sm"
+                          value={extOptDesc}
+                          onChange={(e) => setExtOptDesc(e.target.value)}
+                          placeholder={t.optionalDescLabel}
+                          maxLength={200}
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
                 <button type="submit" className="btn btn-primary">
                   + {t.addToQueue}
                 </button>
@@ -981,29 +1165,51 @@ export function AdminDashboard({
                           }
                         />
                         <div className="min-w-0">
-                          <strong>{rp.name}</strong>{" "}
-                          <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                            {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
-                          </span>
+                          <div className="row-gap wrap-row">
+                            <strong>{rp.name}</strong>
+                            <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                              {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
+                            </span>
+                          </div>
                           <div className="muted-sm mono break-word">{rp.path}</div>
                         </div>
                       </label>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary btn-nowrap"
-                        onClick={() =>
-                          pushQueue([
-                            {
-                              op: "move_rp",
-                              from: rp.path,
-                              to_mode: rp.mode === "auto" ? "optional" : "auto",
-                              name: rp.name
-                            }
-                          ])
-                        }
-                      >
-                        ⇄ {rp.mode === "auto" ? t.moveToOptional : t.moveToAuto}
-                      </button>
+                      <div className="row-gap wrap-row">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost btn-nowrap"
+                          onClick={() =>
+                            openDescModal({
+                              path: rp.path,
+                              name: rp.name,
+                              filename: rp.filename,
+                              kind: "resourcepack",
+                              modrinthProjectId: rp.modrinthProjectId,
+                              descriptionZh: rp.descriptionZh,
+                              descriptionEn: rp.descriptionEn
+                            })
+                          }
+                        >
+                          <EditIcon size={13} />
+                          <span>{t.editDescBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary btn-nowrap"
+                          onClick={() =>
+                            pushQueue([
+                              {
+                                op: "move_rp",
+                                from: rp.path,
+                                to_mode: rp.mode === "auto" ? "optional" : "auto",
+                                name: rp.name
+                              }
+                            ])
+                          }
+                        >
+                          ⇄ {rp.mode === "auto" ? t.moveToOptional : t.moveToAuto}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1013,8 +1219,8 @@ export function AdminDashboard({
               <h3 className="section-title-sm">{t.tabMods}</h3>
               <div className="member-list">
                 {(pack?.mods || []).map((m) => (
-                  <label key={m.path} className="member-row">
-                    <div className="row-gap check-row-label">
+                  <div key={m.path} className="member-row">
+                    <label className="row-gap check-row-label">
                       <input
                         type="checkbox"
                         checked={Boolean(selectedRemovePaths[m.path])}
@@ -1028,12 +1234,49 @@ export function AdminDashboard({
                           <span className={`badge ${m.side === "client" ? "badge-client" : "badge-both"}`}>
                             {m.side === "client" ? t.sideClient : t.sideBoth}
                           </span>
+                          {m.side === "client" && m.optional && (
+                            <span className="badge badge-optional-mod">{t.optionalModBadge}</span>
+                          )}
                         </div>
-                        <div className="muted-sm mono break-word">{m.filename}</div>
+                        <div className="muted-sm mono break-word">{m.versionLabel}</div>
                       </div>
+                    </label>
+                    <div className="row-gap wrap-row">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-nowrap"
+                        onClick={() =>
+                          openDescModal({
+                            path: m.path,
+                            name: m.name,
+                            filename: m.filename,
+                            kind: "mod",
+                            modrinthProjectId: m.modrinthProjectId,
+                            descriptionZh: m.descriptionZh,
+                            descriptionEn: m.descriptionEn
+                          })
+                        }
+                      >
+                        <EditIcon size={13} />
+                        <span>{t.editDescBtn}</span>
+                      </button>
+                      {m.side === "client" && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary btn-nowrap"
+                          onClick={() => {
+                            setOptTarget({ path: m.path, name: m.name, side: m.side });
+                            setOptEnabled(Boolean(m.optional));
+                            setOptDefault(m.optionalDefault !== false);
+                            setOptDesc(m.optionalDescription || "");
+                          }}
+                        >
+                          <SlidersIcon size={13} />
+                          <span>{t.optionalSettingBtn}</span>
+                        </button>
+                      )}
                     </div>
-                    <span className="version-tag">{m.versionLabel}</span>
-                  </label>
+                  </div>
                 ))}
               </div>
             </section>
@@ -1329,6 +1572,127 @@ export function AdminDashboard({
                 {t.resetPwdBtn}
               </button>
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setResetTarget(null)}>
+                {t.cancel}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      {/* Edit Bilingual Description Modal (+ Workers AI Auto-Generate) */}
+      <ModalDialog
+        open={Boolean(descTarget)}
+        title={t.editDescModalTitle}
+        onClose={() => setDescTarget(null)}
+        closeLabel={t.close}
+      >
+        {descTarget && (
+          <form className="stack-md" onSubmit={handleSaveDescription}>
+            <div className="section-toolbar">
+              <div className="min-w-0">
+                <strong>{descTarget.name}</strong>
+                <div className="muted-sm mono break-word">{descTarget.path}</div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary btn-nowrap"
+                onClick={handleAiGenerateDescription}
+                disabled={aiGenerating}
+              >
+                <SparklesIcon size={14} />
+                <span>{aiGenerating ? t.aiGenerating : t.aiGenerateBtn}</span>
+              </button>
+            </div>
+
+            {aiNotice && <div className="alert alert-ok">{aiNotice}</div>}
+
+            <div className="field">
+              <label htmlFor="edit-desc-zh">{t.descZhLabel}</label>
+              <input
+                id="edit-desc-zh"
+                type="text"
+                className="input"
+                maxLength={200}
+                value={descZh}
+                onChange={(e) => setDescZh(e.target.value)}
+                placeholder="留空則回退使用內建／Modrinth 簡介"
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="edit-desc-en">{t.descEnLabel}</label>
+              <input
+                id="edit-desc-en"
+                type="text"
+                className="input"
+                maxLength={200}
+                value={descEn}
+                onChange={(e) => setDescEn(e.target.value)}
+                placeholder="Leave empty to fall back to built-in / Modrinth summary"
+              />
+            </div>
+
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={descSaving}>
+                {descSaving ? "..." : t.saveDescBtn}
+              </button>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setDescTarget(null)}>
+                {t.cancel}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      {/* Client-Only Optional Mod Settings Modal */}
+      <ModalDialog
+        open={Boolean(optTarget)}
+        title={t.optionalModalTitle}
+        onClose={() => setOptTarget(null)}
+        closeLabel={t.close}
+      >
+        {optTarget && (
+          <form className="stack-md" onSubmit={handleQueueOptional}>
+            <div>
+              <strong>{optTarget.name}</strong>
+              <div className="muted-sm mono break-word">{optTarget.path}</div>
+            </div>
+            <label className="check-inline">
+              <input
+                type="checkbox"
+                checked={optEnabled}
+                onChange={(e) => setOptEnabled(e.target.checked)}
+              />
+              <span>{t.optionalEnableLabel}</span>
+            </label>
+            {optEnabled && (
+              <>
+                <label className="check-inline">
+                  <input
+                    type="checkbox"
+                    checked={optDefault}
+                    onChange={(e) => setOptDefault(e.target.checked)}
+                  />
+                  <span>{t.optionalDefaultLabel}</span>
+                </label>
+                <div className="field">
+                  <label htmlFor="opt-mod-desc">{t.optionalDescLabel}</label>
+                  <input
+                    id="opt-mod-desc"
+                    type="text"
+                    className="input"
+                    maxLength={200}
+                    value={optDesc}
+                    onChange={(e) => setOptDesc(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-primary btn-nowrap">
+                + {t.addToQueue}
+              </button>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setOptTarget(null)}>
                 {t.cancel}
               </button>
             </div>

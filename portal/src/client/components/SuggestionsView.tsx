@@ -1,12 +1,11 @@
 import React, { useMemo, useState } from "react";
-import {
-  isAdminRole,
-  type Lang,
-  type ModrinthSearchHit,
-  type PackInventory,
-  type PublicUser,
-  type SuggestionItem,
-  type SuggestionType
+import type {
+  Lang,
+  ModrinthSearchHit,
+  PackInventory,
+  PublicUser,
+  SuggestionItem,
+  SuggestionType
 } from "../../shared/types";
 import { api } from "../api";
 import { getDict, MTR3_LOCKED_WARNING, SAFE_RESOURCE_SITES } from "../i18n";
@@ -72,8 +71,10 @@ export function SuggestionsView({
   const [boardFilter, setBoardFilter] = useState<"all" | "mine">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "updated" | "declined">("all");
 
-  const canSubmit = Boolean(user && (isAdminRole(user.role) || user.status === "approved"));
-  const isPendingMember = Boolean(user && !isAdminRole(user.role) && user.status === "pending");
+  const canSubmit = Boolean(
+    user && (user.role === "owner" || user.role === "admin" || user.status === "approved")
+  );
+  const isPendingMember = Boolean(user && user.role === "member" && user.status === "pending");
 
   const selectedMod = useMemo(() => {
     return (pack?.mods || []).find((m) => m.path === selectedModPath) || null;
@@ -517,14 +518,22 @@ export function SuggestionsView({
                       </span>
                     )}
                     <div className="submitter-mini">
-                      <Avatar
-                        name={s.submitterAnonymous ? t.anonymousMember : s.submitterName}
-                        color={s.submitterAnonymous ? "#64748B" : s.submitterAvatarColor}
-                        initials={s.submitterAnonymous ? "M" : undefined}
-                        src={s.submitterAnonymous ? undefined : s.submitterAvatarUrl}
-                        size={22}
-                      />
-                      <span>{s.submitterAnonymous ? t.anonymousMember : s.submitterName}</span>
+                      {s.isAnonymous ? (
+                        <>
+                          <Avatar name={t.anonymousMember} color="#64748B" initials={lang === "zh" ? "會" : "VM"} size={22} />
+                          <span className="muted-sm">{t.anonymousMember}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Avatar
+                            name={s.submitterName}
+                            color={s.submitterAvatarColor}
+                            src={s.submitterAvatarUrl}
+                            size={22}
+                          />
+                          <span>{s.submitterName}</span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

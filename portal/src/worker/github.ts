@@ -1,4 +1,3 @@
-import { getBuiltinModDescription } from "../shared/modDescriptions";
 import type {
   AternosTodoItem,
   BatchOperation,
@@ -9,16 +8,71 @@ import type {
   SuggestionStatus,
   SuggestionType
 } from "../shared/types";
-import { putKvWithTtl } from "./kv";
-import { fetchModrinthProjectDescriptions, MTR3_LOCKED_SLUGS } from "./modrinth";
+import { getCustomDescriptions, putKvWithTtl } from "./kv";
+import { MTR3_LOCKED_SLUGS } from "./modrinth";
 import type { Env } from "./types";
 
 const GH_API = "https://api.github.com";
+const MODRINTH_API = "https://api.modrinth.com/v2";
 const USER_AGENT = "JustinTse257MTR-Portal/1.0";
 const PACK_CACHE_KEY = "cache:pack_inventory:v2";
-const MODRINTH_DESC_CACHE_PREFIX = "cache:modrinth_desc:v1:";
-const MODRINTH_DESC_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const SUGGESTIONS_CACHE_KEY = "cache:suggestions:v1";
+const MR_DESC_CACHE_KEY = "cache:modrinth_descriptions:v1";
+
+export const BUILTIN_MOD_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
+  "minecraft-transit-railway": {
+    zh: "核心鐵路與大眾運輸系統模組（鎖定 MTR 3.2.2）",
+    en: "Core transit & railway simulation mod (locked to MTR 3.2.2)"
+  },
+  "mtr-ante": {
+    zh: "進階列車模型、OBJ 導入與客製化鐵路擴充（ANTE）",
+    en: "Advanced train models, OBJ import & railway expansion (ANTE)"
+  },
+  "fangsu-mtr-addon": {
+    zh: "方速 MTR 擴充，提供現代車站物件與月台設備",
+    en: "FangSu MTR addon with modern station props & platform equipment"
+  },
+  jcm: {
+    zh: "港鐵風格顯示屏、閘機、車站廣播與裝飾元件",
+    en: "HK-style PIDS displays, ticket barriers, announcements & decor"
+  },
+  "station-decoration": {
+    zh: "額外車站建築裝飾、指示牌與地鐵細節方塊",
+    en: "Extra station building decor, signage & subway detail blocks"
+  },
+  "the-tube": {
+    zh: "倫敦地鐵風格列車、月台標示與地下鐵建築組件",
+    en: "London Underground trains, roundels & tube station blocks"
+  },
+  "reality-city-construction": {
+    zh: "現代城市道路、交通燈、標線與市政建築方塊",
+    en: "Realistic city roads, traffic signals, markings & urban blocks"
+  },
+  "slideshow-fabric": {
+    zh: "於遊戲內投射自訂圖片與車站告示板幻燈片",
+    en: "In-game custom image projector & slideshow display boards"
+  },
+  "sound-physics-remastered": {
+    zh: "真實車站與隧道空間迴音、混響與隔音物理效果",
+    en: "Realistic reverb, echo & acoustic occlusion for stations & tunnels"
+  },
+  "fabric-api": {
+    zh: "Fabric 模組必裝核心基礎函式庫",
+    en: "Essential core hooks & library required by Fabric mods"
+  },
+  "architectury-api": {
+    zh: "跨載入器前置 API（MTR 核心必裝依賴）",
+    en: "Cross-loader intermediary API required by MTR"
+  },
+  paxi: {
+    zh: "開機自動強制載入伺服器資源包，免手動套用（純客戶端）",
+    en: "Auto-loads server resource packs on startup without manual toggling (Client)"
+  },
+  "yungs-api": {
+    zh: "Paxi 必裝前置基礎函式庫（純客戶端）",
+    en: "Required core library dependency for Paxi (Client)"
+  }
+};
 
 function ghHeaders(env: Env, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
@@ -44,28 +98,77 @@ export function parsePwToml(content: string): {
   downloadUrl?: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
+  optional?: boolean;
+  optionalDefault?: boolean;
+  optionalDescription?: string;
 } {
-  const pick = (key: string): string | undefined => {
-    const m = content.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m"));
-    return m ? m[1] : undefined;
+  const pick = (key: string, scope = content): string | undefined => {
+    const m = scope.match(new RegExp(`^${key}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`, "m"));
+    if (!m) return undefined;
+    try {
+      return JSON.parse(`"${m[1]}"`) as string;
+    } catch {
+      return m[1];
+    }
   };
   const sideRaw = pick("side");
   const side = sideRaw === "client" || sideRaw === "server" || sideRaw === "both" ? sideRaw : "both";
+
+  // Extract [option] section if present
+  let optional = false;
+  let optionalDefault: boolean | undefined;
+  let optionalDescription: string | undefined;
+  const optBlockMatch = content.match(/(?:^|\n)\[option\]\s*\n([\s\S]*?)(?=\n\[[^\]]+\]|\s*$)/);
+  if (optBlockMatch) {
+    const block = optBlockMatch[1];
+    const optVal = block.match(/^\s*optional\s*=\s*(true|false)\b/m);
+    const defVal = block.match(/^\s*default\s*=\s*(true|false)\b/m);
+    if (optVal) optional = optVal[1] === "true";
+    if (defVal) optionalDefault = defVal[1] === "true";
+    optionalDescription = pick("description", block);
+  }
+
   return {
     name: pick("name"),
     filename: pick("filename"),
     side,
     downloadUrl: pick("url"),
     modrinthProjectId: pick("mod-id"),
-    modrinthVersionId: pick("version")
+    modrinthVersionId: pick("version"),
+    optional,
+    optionalDefault,
+    optionalDescription
   };
 }
 
-function extractVersionFromFilename(filename: string, slug: string): string {
-  const stem = filename.replace(/\.jar$/i, "").replace(/\.zip$/i, "");
-  // Strip common prefixes to keep version label readable
-  const cleaned = stem.replace(new RegExp(`^${slug.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}[-_]?`, "i"), "");
-  return cleaned || stem;
+export function extractVersionFromFilename(filename: string, slug = ""): string {
+  let s = filename.replace(/\.(jar|zip)$/i, "").trim();
+  const isMtr3Tagged = /^\[MTR3\]/i.test(s);
+  s = s.replace(/^\[[^\]]+\]\s*/, "");
+
+  // Strip known slug prefix first
+  if (slug) {
+    s = s.replace(new RegExp(`^${slug.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}[-_]?`, "i"), "");
+  }
+
+  // Strip trailing noisy build timestamps / snapshot-fix suffixes
+  s = s.replace(/[-_](?:build|SNAPSHOT)[A-Za-z0-9._-]*$/i, "");
+  // Strip trailing +1.19.4 / -fabric / +fabric.1.19.4 etc.
+  s = s.replace(/[+_-](?:mc)?1\.19(?:\.\d+)?(?:[-_+.]fabric)?$/i, "");
+  s = s.replace(/[-_+]fabric$/i, "");
+
+  // Remove embedded MC version & loader tokens (e.g. -fabric-1.19.4- or -mc1.19.4-FABRIC-)
+  s = s.replace(/(?:^|[-_+])(?:fabric|forge|neoforge|quilt)(?=$|[-_+])/gi, "-");
+  s = s.replace(/(?:^|[-_+])(?:mc)?1\.19(?:\.\d+)?(?=$|[-_+])/gi, "-");
+  // For MTR addons like MTR-MSD-Addon-...-3.2.2-1.3.4-enhancement-1, strip intermediate MTR core 3.2.2 if another semver follows
+  s = s.replace(/(?:^|[-_+])3\.2\.2(?=[-_+]\d+\.\d+)/, "-");
+  s = s.replace(/-+/g, "-").replace(/^[-_+]+|[-_+]+$/g, "");
+
+  // Extract from the first semver-like token (e.g. 3.2.2-hotfix-1, 1.0.0-unofficial-7, 2.1.2-hotfix2)
+  const verMatch = s.match(/v?(\d+\.\d+(?:\.\d+)?(?:[-_.](?:hotfix|unofficial|enhancement|beta|alpha|rc|pre|fix)[-_.]?\d*)*)/i);
+  const core = verMatch ? verMatch[1].replace(/[-_.]+$/, "") : s;
+  if (!core) return filename.replace(/\.(jar|zip)$/i, "");
+  return isMtr3Tagged && !core.toUpperCase().startsWith("MTR3") ? `MTR3 ${core}` : core;
 }
 
 async function fetchRawFile(env: Env, path: string): Promise<string> {
@@ -82,13 +185,87 @@ async function fetchRawFile(env: Env, path: string): Promise<string> {
   return res.text();
 }
 
+async function fetchModrinthDescriptions(env: Env, projectIds: string[]): Promise<Record<string, string>> {
+  const uniqueIds = Array.from(new Set(projectIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+
+  let cachedMap: Record<string, string> = {};
+  const rawCached = await env.PORTAL_KV.get(MR_DESC_CACHE_KEY);
+  if (rawCached) {
+    try {
+      const parsed = JSON.parse(rawCached);
+      if (parsed && typeof parsed === "object") cachedMap = parsed as Record<string, string>;
+    } catch {
+      cachedMap = {};
+    }
+  }
+
+  const missing = uniqueIds.filter((id) => !cachedMap[id]);
+  if (missing.length > 0) {
+    try {
+      const idsParam = encodeURIComponent(JSON.stringify(missing));
+      const res = await fetch(`${MODRINTH_API}/projects?ids=${idsParam}`, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" }
+      });
+      if (res.ok) {
+        const projects = (await res.json()) as Array<{ id?: string; description?: string }>;
+        let updated = false;
+        for (const proj of projects) {
+          if (proj?.id && typeof proj.description === "string" && proj.description.trim()) {
+            cachedMap[proj.id] = proj.description.trim().slice(0, 200);
+            updated = true;
+          }
+        }
+        if (updated) {
+          await putKvWithTtl(env.PORTAL_KV, MR_DESC_CACHE_KEY, JSON.stringify(cachedMap), 3600);
+        }
+      }
+    } catch {
+      // Non-fatal: fallback gracefully without Modrinth descriptions
+    }
+  }
+
+  return cachedMap;
+}
+
+function applyDescriptions(
+  inventory: PackInventory,
+  customMap: Record<string, { zh?: string; en?: string }>,
+  mrDescMap: Record<string, string>
+): PackInventory {
+  return {
+    ...inventory,
+    mods: inventory.mods.map((m) => {
+      const custom = customMap[m.path];
+      const builtin = BUILTIN_MOD_DESCRIPTIONS[m.slug];
+      const mrDesc = m.modrinthProjectId ? mrDescMap[m.modrinthProjectId] : undefined;
+      return {
+        ...m,
+        descriptionZh: custom?.zh || builtin?.zh || mrDesc || m.descriptionZh,
+        descriptionEn: custom?.en || builtin?.en || mrDesc || m.descriptionEn
+      };
+    }),
+    resourcePacks: inventory.resourcePacks.map((rp) => {
+      const custom = customMap[rp.path];
+      const mrDesc = rp.modrinthProjectId ? mrDescMap[rp.modrinthProjectId] : undefined;
+      return {
+        ...rp,
+        descriptionZh: custom?.zh || mrDesc || rp.descriptionZh,
+        descriptionEn: custom?.en || mrDesc || rp.descriptionEn
+      };
+    })
+  };
+}
+
 export async function getPackInventory(env: Env, forceRefresh = false): Promise<PackInventory> {
+  const customDescriptions = await getCustomDescriptions(env.PORTAL_KV);
+
   if (!forceRefresh) {
     const cached = await env.PORTAL_KV.get(PACK_CACHE_KEY);
     if (cached) {
       try {
         const parsed = JSON.parse(cached) as PackInventory;
-        return { ...parsed, cached: true };
+        return applyDescriptions({ ...parsed, cached: true }, customDescriptions, {});
       } catch {
         // ignore broken cache
       }
@@ -126,7 +303,6 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
           ? `https://modrinth.com/mod/${parsed.modrinthProjectId}/version/${parsed.modrinthVersionId}`
           : `https://modrinth.com/mod/${parsed.modrinthProjectId}`
         : parsed.downloadUrl || `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/blob/${branch}/${p}`;
-      const builtin = getBuiltinModDescription(slug);
       return {
         path: p,
         slug,
@@ -139,52 +315,12 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         modrinthVersionId: parsed.modrinthVersionId,
         versionLabel: extractVersionFromFilename(filename, slug),
         mtr3Locked: MTR3_LOCKED_SLUGS.has(slug),
-        summaryZh: builtin?.zh,
-        summaryEn: builtin?.en
+        optional: parsed.side === "client" && Boolean(parsed.optional),
+        optionalDefault: parsed.optionalDefault,
+        optionalDescription: parsed.optionalDescription
       };
     })
   );
-
-  // Fallback for newly added Modrinth mods not in BUILTIN_MOD_DESCRIPTIONS: read KV cache or fetch from Modrinth API
-  const modsNeedingDesc = mods.filter((m) => !m.summaryEn && !m.summaryZh && m.modrinthProjectId);
-  if (modsNeedingDesc.length > 0) {
-    const missingProjectIds: string[] = [];
-    await Promise.all(
-      modsNeedingDesc.map(async (m) => {
-        const cachedDesc = await env.PORTAL_KV.get(`${MODRINTH_DESC_CACHE_PREFIX}${m.modrinthProjectId}`);
-        if (cachedDesc) {
-          m.summaryEn = cachedDesc;
-          m.summaryZh = cachedDesc;
-        } else if (m.modrinthProjectId) {
-          missingProjectIds.push(m.modrinthProjectId);
-        }
-      })
-    );
-    if (missingProjectIds.length > 0) {
-      const fetched = await fetchModrinthProjectDescriptions(missingProjectIds);
-      const cacheOps: Promise<unknown>[] = [];
-      for (const m of modsNeedingDesc) {
-        if (!m.summaryEn && m.modrinthProjectId) {
-          const desc = fetched.get(m.modrinthProjectId);
-          if (desc) {
-            m.summaryEn = desc;
-            m.summaryZh = desc;
-            cacheOps.push(
-              putKvWithTtl(
-                env.PORTAL_KV,
-                `${MODRINTH_DESC_CACHE_PREFIX}${m.modrinthProjectId}`,
-                desc,
-                MODRINTH_DESC_TTL_SECONDS
-              )
-            );
-          }
-        }
-      }
-      if (cacheOps.length > 0) {
-        await Promise.all(cacheOps);
-      }
-    }
-  }
 
   const buildRpItem = async (p: string, mode: "auto" | "optional"): Promise<PackResourcePackItem> => {
     const baseName = p.split("/").pop() || p;
@@ -226,15 +362,26 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     ...(await Promise.all(rpOptPaths.map((p) => buildRpItem(p, "optional"))))
   ];
 
-  const inventory: PackInventory = {
-    fetchedAt: new Date().toISOString(),
-    cached: false,
-    mods,
-    resourcePacks
-  };
+  // Batch fetch Modrinth descriptions only for items lacking built-in descriptions
+  const mrIdsNeedingDesc = [
+    ...mods.filter((m) => !BUILTIN_MOD_DESCRIPTIONS[m.slug] && m.modrinthProjectId).map((m) => m.modrinthProjectId!),
+    ...resourcePacks.filter((rp) => rp.modrinthProjectId).map((rp) => rp.modrinthProjectId!)
+  ];
+  const mrDescMap = await fetchModrinthDescriptions(env, mrIdsNeedingDesc);
 
-  await putKvWithTtl(env.PORTAL_KV, PACK_CACHE_KEY, JSON.stringify(inventory), 60);
-  return inventory;
+  const baseInventory: PackInventory = applyDescriptions(
+    {
+      fetchedAt: new Date().toISOString(),
+      cached: false,
+      mods,
+      resourcePacks
+    },
+    {},
+    mrDescMap
+  );
+
+  await putKvWithTtl(env.PORTAL_KV, PACK_CACHE_KEY, JSON.stringify(baseInventory), 60);
+  return applyDescriptions(baseInventory, customDescriptions, mrDescMap);
 }
 
 export async function invalidatePackCache(env: Env): Promise<void> {

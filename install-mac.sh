@@ -9,7 +9,109 @@ MIN_FABRIC_VER="0.18.4"
 DEFAULT_FABRIC_ID="fabric-loader-${MIN_FABRIC_VER}-1.19.4"
 PROFILES="$MC_DIR/launcher_profiles.json"
 
+# 偵測系統硬體規格（CPU / GPU 類型 / 總 RAM）並依硬體分級計算建議 RAM
+detect_hardware_specs() {
+  local cpu_name=""
+  local gpu_raw=""
+  local gpu_name=""
+  local gpu_type="integrated"
+  local gpu_type_label="核顯"
+  local mem_bytes=""
+  local mem_gb=0
+  local rec_ram="4G"
+  local low_ram_warn=0
+
+  if [ -n "${JTMTR_TEST_CPU:-}" ]; then
+    cpu_name="$JTMTR_TEST_CPU"
+  else
+    cpu_name="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+    if [ -z "$cpu_name" ]; then
+      cpu_name="$(uname -m 2>/dev/null || echo '未知 CPU')"
+    fi
+  fi
+
+  if [ -n "${JTMTR_TEST_GPU:-}" ]; then
+    gpu_raw="$JTMTR_TEST_GPU"
+  else
+    gpu_raw="$(system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Chipset Model:/{gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}' || true)"
+  fi
+
+  if [ -n "$gpu_raw" ]; then
+    gpu_name="$(printf '%s\n' "$gpu_raw" | paste -sd ' + ' - 2>/dev/null || printf '%s' "$gpu_raw" | tr '\n' ' ')"
+  else
+    gpu_name="未知顯示卡"
+  fi
+
+  # 識別 Apple Silicon 統一記憶體 / 獨立顯卡 / 核顯
+  local gpu_lc cpu_lc arch_name
+  gpu_lc="$(printf '%s' "$gpu_name" | tr '[:upper:]' '[:lower:]')"
+  cpu_lc="$(printf '%s' "$cpu_name" | tr '[:upper:]' '[:lower:]')"
+  arch_name="$(uname -m 2>/dev/null || true)"
+
+  if [[ "$gpu_lc" == *"nvidia"* ]] || [[ "$gpu_lc" == *"geforce"* ]] || [[ "$gpu_lc" == *"quadro"* ]] || [[ "$gpu_lc" == *"rtx"* ]] || [[ "$gpu_lc" == *"gtx"* ]] || [[ "$gpu_lc" == *"radeon pro"* ]] || [[ "$gpu_lc" == *"radeon rx"* ]] || [[ "$gpu_lc" == *"amd radeon"* ]] || [[ "$gpu_lc" == *"firepro"* ]]; then
+    gpu_type="dedicated"
+    gpu_type_label="獨立顯卡"
+  elif [[ "$gpu_lc" == *"apple"* ]] || [[ "$cpu_lc" == *"apple"* ]] || [ "$arch_name" = "arm64" ]; then
+    gpu_type="unified"
+    gpu_type_label="Apple Silicon 統一記憶體"
+  else
+    gpu_type="integrated"
+    gpu_type_label="核顯"
+  fi
+
+  if [ -n "${JTMTR_TEST_RAM_BYTES:-}" ]; then
+    mem_bytes="$JTMTR_TEST_RAM_BYTES"
+  else
+    mem_bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
+  fi
+
+  if [[ "$mem_bytes" =~ ^[0-9]+$ ]] && [ "$mem_bytes" -gt 0 ]; then
+    # 四捨五入至最接近整數 GB
+    mem_gb=$(( (mem_bytes + 536870912) / 1073741824 ))
+  fi
+
+  if [ "$mem_gb" -gt 0 ]; then
+    if [ "$mem_gb" -lt 8 ]; then
+      rec_ram="3G"
+      low_ram_warn=1
+    elif [ "$mem_gb" -lt 16 ]; then
+      if [ "$gpu_type" = "dedicated" ]; then
+        rec_ram="4G"
+      else
+        rec_ram="3G"
+      fi
+    elif [ "$mem_gb" -lt 32 ]; then
+      rec_ram="6G"
+    else
+      rec_ram="8G"
+    fi
+  else
+    rec_ram="4G"
+  fi
+
+  SYS_CPU_NAME="$cpu_name"
+  SYS_GPU_NAME="$gpu_name"
+  SYS_GPU_TYPE="$gpu_type"
+  SYS_GPU_LABEL="$gpu_type_label"
+  SYS_RAM_GB="$mem_gb"
+  RECOMMENDED_RAM="$rec_ram"
+  LOW_RAM_WARN="$low_ram_warn"
+}
+
+detect_hardware_specs
+
 echo "=== JustinTse257MTR 安裝程式 (macOS) ==="
+echo "  CPU: ${SYS_CPU_NAME}"
+echo "  GPU: ${SYS_GPU_NAME} (${SYS_GPU_LABEL})"
+if [ "$SYS_RAM_GB" -gt 0 ]; then
+  echo "  RAM: ${SYS_RAM_GB} GB (建議分配: ${RECOMMENDED_RAM})"
+else
+  echo "  RAM: 未能偵測 (建議分配: ${RECOMMENDED_RAM})"
+fi
+if [ "$LOW_RAM_WARN" -eq 1 ]; then
+  echo "⚠️  提示：偵測到系統記憶體低於 8 GB，遊玩 MTR 大型地圖時可能較易疾機（已建議 3G）。"
+fi
+echo ""
 echo "⚠️  提醒：建議先完全關閉 Minecraft 啟動器，再執行本安裝程式。"
 echo "    (Tip: Please close your Minecraft Launcher completely before continuing.)"
 echo ""
@@ -147,10 +249,10 @@ FABRIC_WARN=""
 if [ -n "$FOUND_FABRIC_ID" ]; then
   FABRIC_VER="$FOUND_FABRIC_ID"
   if [ "$(ver_cmp "$FOUND_FABRIC_VER" "$MIN_FABRIC_VER")" -lt 0 ]; then
-    FABRIC_WARN="偵測到已安裝嘅 Fabric Loader 版本為 ${FOUND_FABRIC_VER}，低於本伺服器要求嘅 >= ${MIN_FABRIC_VER}（FangSu MTR Addon 必需）。"
+    FABRIC_WARN="偵測到已安裝嘅 Fabric Loader 版本為 ${FOUND_FABRIC_VER}，低於本伺服器要求嘅 ≥ ${MIN_FABRIC_VER}（FangSu MTR Addon 必需）。"
   fi
 else
-  FABRIC_WARN="未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 >= ${MIN_FABRIC_VER}）。"
+  FABRIC_WARN="未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 ≥ ${MIN_FABRIC_VER}）。"
 fi
 
 # 從 /dev/tty 安全讀取互動輸入（支援 curl ... | bash；無 /dev/tty 時回傳失敗自動用預設 0；相容 macOS Bash 3.2）
@@ -171,6 +273,87 @@ read_tty_choice() {
   ans="${ans%"${ans##*[![:space:]]}"}"
   TTY_CHOICE="$ans"
   return 0
+}
+
+# 互動選擇 RAM 分配檔位（預設 [0] 系統建議值，並支援自訂輸入 >= 2G 且 <= 系統總 RAM）
+SELECTED_RAM="$RECOMMENDED_RAM"
+prompt_ram_selection() {
+  local max_ram_gb=64
+  if [ "$SYS_RAM_GB" -gt 0 ]; then
+    max_ram_gb="$SYS_RAM_GB"
+  fi
+
+  local -a ram_opts=()
+  local cand cand_num
+  for cand in "3G" "4G" "6G" "8G"; do
+    cand_num="${cand%G}"
+    if [ "$cand" != "$RECOMMENDED_RAM" ] && [ "$cand_num" -le "$max_ram_gb" ]; then
+      ram_opts+=("$cand")
+    fi
+  done
+
+  echo ""
+  echo "請選擇 Minecraft 記憶體分配 (-Xmx)："
+  echo "  [0] ${RECOMMENDED_RAM}（系統依你嘅硬體建議，直接按 Enter 預設）"
+  local ridx=1
+  local i
+  for ((i = 0; i < ${#ram_opts[@]}; i++)); do
+    echo "  [$ridx] ${ram_opts[$i]}"
+    ridx=$((ridx + 1))
+  done
+  local custom_idx="$ridx"
+  echo "  [$custom_idx] 自訂輸入（例如 5G、10G；須 >= 2G 且 <= ${max_ram_gb}G）"
+  echo ""
+
+  local attempt=0
+  while [ "$attempt" -lt 3 ]; do
+    if read_tty_choice "請輸入記憶體選項 [0-${custom_idx}，直接按 Enter 預設 ${RECOMMENDED_RAM}]: "; then
+      local raw="$TTY_CHOICE"
+      if [ -z "$raw" ] || [ "$raw" = "0" ]; then
+        SELECTED_RAM="$RECOMMENDED_RAM"
+        return 0
+      elif [[ "$raw" =~ ^[0-9]+$ ]] && [ "$raw" -ge 1 ] && [ "$raw" -lt "$custom_idx" ]; then
+        SELECTED_RAM="${ram_opts[$((raw - 1))]}"
+        return 0
+      elif [ "$raw" = "$custom_idx" ]; then
+        local c_attempt=0
+        while [ "$c_attempt" -lt 3 ]; do
+          if read_tty_choice "請輸入自訂記憶體大小（例如 5G 或 5，範圍 2G-${max_ram_gb}G）: "; then
+            local cram
+            cram="$(printf '%s' "$TTY_CHOICE" | tr '[:lower:]' '[:upper:]')"
+            if [[ "$cram" =~ ^([0-9]+)G?$ ]]; then
+              local cnum="${BASH_REMATCH[1]}"
+              if [ "$cnum" -ge 2 ] && [ "$cnum" -le "$max_ram_gb" ]; then
+                SELECTED_RAM="${cnum}G"
+                return 0
+              else
+                echo "⚠️  記憶體數值「${cnum}G」超出安全範圍（須 >= 2G 且 <= ${max_ram_gb}G）。"
+              fi
+            else
+              echo "⚠️  格式無效「$TTY_CHOICE」，請輸入如 5G 或 6G。"
+            fi
+            c_attempt=$((c_attempt + 1))
+          else
+            SELECTED_RAM="$RECOMMENDED_RAM"
+            return 0
+          fi
+        done
+        echo "ℹ️  自訂輸入次數已達上限，自動採用系統建議 ${RECOMMENDED_RAM}。"
+        SELECTED_RAM="$RECOMMENDED_RAM"
+        return 0
+      else
+        echo "⚠️  輸入無效「$raw」，請輸入 0 至 ${custom_idx} 之間嘅數字。"
+        attempt=$((attempt + 1))
+      fi
+    else
+      echo "ℹ️  非互動終端，自動套用系統建議記憶體 ${RECOMMENDED_RAM}。"
+      SELECTED_RAM="$RECOMMENDED_RAM"
+      return 0
+    fi
+  done
+
+  echo "ℹ️  多次輸入無效，自動採用系統建議 ${RECOMMENDED_RAM}。"
+  SELECTED_RAM="$RECOMMENDED_RAM"
 }
 
 # 檢查官方啟動器 launcher_profiles.json（提供互動選單，預設 0 建立全新獨立安裝檔）
@@ -285,6 +468,9 @@ JXA
     fi
   fi
 
+  # 選擇 RAM 分配大小（預設系統建議值，支援自訂）
+  prompt_ram_selection
+
   # 保留 launcher_profiles.json.bak 備份（首次保留原始 .bak，之後加時間戳避免覆蓋原備份）
   if [ ! -f "$PROFILES.bak" ]; then
     cp -p "$PROFILES" "$PROFILES.bak"
@@ -301,9 +487,10 @@ JXA
     inherit_user_configs "$INST_DIR"
 
     if [ "$HAS_PYTHON3" -eq 1 ]; then
-      python3 - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'PY'
-import datetime, json, sys
-inst_dir, prof_path, tmp_path, fabric_ver = sys.argv[1:5]
+      python3 - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" "$SELECTED_RAM" << 'PY'
+import datetime, json, re, sys
+
+inst_dir, prof_path, tmp_path, fabric_ver, sel_ram = sys.argv[1:6]
 with open(prof_path, "r", encoding="utf-8-sig") as f:
     data = json.load(f)
 if not isinstance(data, dict):
@@ -313,9 +500,32 @@ if not isinstance(profiles, dict):
     profiles = {}
     data["profiles"] = profiles
 
+def merge_java_args(cur_args: str, ram: str) -> str:
+    tokens = cur_args.strip().split()
+    out = []
+    has_agent = False
+    xmx_done = False
+    for tok in tokens:
+        if re.match(r'^-javaagent:(?:"unsup\.jar"|unsup\.jar)$', tok):
+            if not has_agent:
+                out.append(tok)
+                has_agent = True
+        elif re.match(r'^-Xmx[0-9]+[mMgG]$', tok):
+            if not xmx_done:
+                out.append(f"-Xmx{ram}")
+                xmx_done = True
+        else:
+            out.append(tok)
+    if not has_agent:
+        out.insert(0, "-javaagent:unsup.jar")
+    if not xmx_done:
+        out.append(f"-Xmx{ram}")
+    return " ".join(out)
+
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 existing = profiles.get("JustinTse257MTR")
 created = existing.get("created", now) if isinstance(existing, dict) else now
+prev_args = str(existing.get("javaArgs") or "") if isinstance(existing, dict) else ""
 profiles["JustinTse257MTR"] = {
     "name": "JustinTse257MTR",
     "type": "custom",
@@ -324,17 +534,36 @@ profiles["JustinTse257MTR"] = {
     "icon": "Rail",
     "lastVersionId": fabric_ver,
     "gameDir": inst_dir,
-    "javaArgs": "-javaagent:unsup.jar -Xmx4G"
+    "javaArgs": merge_java_args(prev_args, sel_ram)
 }
 with open(tmp_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
     else
-      osascript -l JavaScript - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'JXA'
+      osascript -l JavaScript - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" "$SELECTED_RAM" << 'JXA'
 ObjC.import("Foundation");
+function mergeJavaArgs(curArgs, ram) {
+  var tokens = String(curArgs || "").trim().split(/\s+/).filter(Boolean);
+  var out = [];
+  var hasAgent = false;
+  var xmxDone = false;
+  for (var i = 0; i < tokens.length; i++) {
+    var tok = tokens[i];
+    if (/^-javaagent:(?:"unsup\.jar"|unsup\.jar)$/.test(tok)) {
+      if (!hasAgent) { out.push(tok); hasAgent = true; }
+    } else if (/^-Xmx[0-9]+[mMgG]$/.test(tok)) {
+      if (!xmxDone) { out.push("-Xmx" + ram); xmxDone = true; }
+    } else {
+      out.push(tok);
+    }
+  }
+  if (!hasAgent) out.unshift("-javaagent:unsup.jar");
+  if (!xmxDone) out.push("-Xmx" + ram);
+  return out.join(" ");
+}
 function run(argv) {
-  var instDir = argv[0], profPath = argv[1], tmpPath = argv[2], fabricVer = argv[3];
+  var instDir = argv[0], profPath = argv[1], tmpPath = argv[2], fabricVer = argv[3], selRam = argv[4];
   var raw = $.NSString.stringWithContentsOfFileEncodingError(profPath, $.NSUTF8StringEncoding, null);
   var data = JSON.parse(raw.js.replace(/^\uFEFF/, ""));
   if (!data || typeof data !== "object") data = {};
@@ -342,6 +571,7 @@ function run(argv) {
   var now = new Date().toISOString();
   var existing = data.profiles["JustinTse257MTR"];
   var created = (existing && existing.created) ? existing.created : now;
+  var prevArgs = (existing && existing.javaArgs) ? existing.javaArgs : "";
   data.profiles["JustinTse257MTR"] = {
     name: "JustinTse257MTR",
     type: "custom",
@@ -350,7 +580,7 @@ function run(argv) {
     icon: "Rail",
     lastVersionId: fabricVer,
     gameDir: instDir,
-    javaArgs: "-javaagent:unsup.jar -Xmx4G"
+    javaArgs: mergeJavaArgs(prevArgs, selRam)
   };
   var out = JSON.stringify(data, null, 2) + "\n";
   $.NSString.stringWithString(out).writeToFileAtomicallyEncodingError(tmpPath, true, $.NSUTF8StringEncoding, null);
@@ -358,7 +588,7 @@ function run(argv) {
 JXA
     fi
     mv -f "$TMP_PROF" "$PROFILES"
-    echo "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FABRIC_VER)"
+    echo "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FABRIC_VER，記憶體 -Xmx${SELECTED_RAM})"
   else
     ARR_IDX=$((CHOSEN_IDX - 1))
     SEL_KEY="${PROF_KEYS[$ARR_IDX]}"
@@ -384,51 +614,76 @@ JXA
       cp -f "$SRC_REAL/unsup.ini" "$DST_REAL/unsup.ini"
     fi
 
-    # 僅在所選 profile 的 javaArgs 安全補上 -javaagent:unsup.jar（避免重複，保留原有參數，不動其他 profiles）
+    # 僅更新所選 profile 的 -Xmx 與冪等保留 -javaagent:unsup.jar 及所有其他既有參數
     if [ "$HAS_PYTHON3" -eq 1 ]; then
-      python3 - "$PROFILES" "$TMP_PROF" "$SEL_KEY" << 'PY'
+      python3 - "$PROFILES" "$TMP_PROF" "$SEL_KEY" "$SELECTED_RAM" << 'PY'
 import json, re, sys
-prof_path, tmp_path, sel_key = sys.argv[1:4]
+
+prof_path, tmp_path, sel_key, sel_ram = sys.argv[1:5]
 with open(prof_path, "r", encoding="utf-8-sig") as f:
     data = json.load(f)
 profile = data.get("profiles", {}).get(sel_key)
 if not isinstance(profile, dict):
     sys.exit("Selected profile not found")
-cur_args = str(profile.get("javaArgs") or "").strip()
-if not cur_args:
-    new_args = "-javaagent:unsup.jar -Xmx4G"
-elif re.search(r'(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)', cur_args):
-    new_args = cur_args
-else:
-    new_args = "-javaagent:unsup.jar " + cur_args
-profile["javaArgs"] = new_args
+
+tokens = str(profile.get("javaArgs") or "").strip().split()
+out = []
+has_agent = False
+xmx_done = False
+for tok in tokens:
+    if re.match(r'^-javaagent:(?:"unsup\.jar"|unsup\.jar)$', tok):
+        if not has_agent:
+            out.append(tok)
+            has_agent = True
+    elif re.match(r'^-Xmx[0-9]+[mMgG]$', tok):
+        if not xmx_done:
+            out.append(f"-Xmx{sel_ram}")
+            xmx_done = True
+    else:
+        out.append(tok)
+if not has_agent:
+    out.insert(0, "-javaagent:unsup.jar")
+if not xmx_done:
+    out.append(f"-Xmx{sel_ram}")
+
+profile["javaArgs"] = " ".join(out)
 with open(tmp_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
     else
-      osascript -l JavaScript - "$PROFILES" "$TMP_PROF" "$SEL_KEY" << 'JXA'
+      osascript -l JavaScript - "$PROFILES" "$TMP_PROF" "$SEL_KEY" "$SELECTED_RAM" << 'JXA'
 ObjC.import("Foundation");
 function run(argv) {
-  var profPath = argv[0], tmpPath = argv[1], selKey = argv[2];
+  var profPath = argv[0], tmpPath = argv[1], selKey = argv[2], selRam = argv[3];
   var raw = $.NSString.stringWithContentsOfFileEncodingError(profPath, $.NSUTF8StringEncoding, null);
   var data = JSON.parse(raw.js.replace(/^\uFEFF/, ""));
   var profile = data.profiles[selKey];
-  var curArgs = String(profile.javaArgs || "").trim();
-  var hasAgent = /(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)/.test(curArgs);
-  if (!curArgs) {
-    profile.javaArgs = "-javaagent:unsup.jar -Xmx4G";
-  } else if (!hasAgent) {
-    profile.javaArgs = "-javaagent:unsup.jar " + curArgs;
+  var tokens = String(profile.javaArgs || "").trim().split(/\s+/).filter(Boolean);
+  var out = [];
+  var hasAgent = false;
+  var xmxDone = false;
+  for (var i = 0; i < tokens.length; i++) {
+    var tok = tokens[i];
+    if (/^-javaagent:(?:"unsup\.jar"|unsup\.jar)$/.test(tok)) {
+      if (!hasAgent) { out.push(tok); hasAgent = true; }
+    } else if (/^-Xmx[0-9]+[mMgG]$/.test(tok)) {
+      if (!xmxDone) { out.push("-Xmx" + selRam); xmxDone = true; }
+    } else {
+      out.push(tok);
+    }
   }
-  var out = JSON.stringify(data, null, 2) + "\n";
-  $.NSString.stringWithString(out).writeToFileAtomicallyEncodingError(tmpPath, true, $.NSUTF8StringEncoding, null);
+  if (!hasAgent) out.unshift("-javaagent:unsup.jar");
+  if (!xmxDone) out.push("-Xmx" + selRam);
+  profile.javaArgs = out.join(" ");
+  var outStr = JSON.stringify(data, null, 2) + "\n";
+  $.NSString.stringWithString(outStr).writeToFileAtomicallyEncodingError(tmpPath, true, $.NSUTF8StringEncoding, null);
 }
 JXA
     fi
     mv -f "$TMP_PROF" "$PROFILES"
 
-    echo "✅ 已為現有安裝檔「$SEL_NAME」設定自動更新（已安全補上 -javaagent:unsup.jar）"
+    echo "✅ 已為現有安裝檔「$SEL_NAME」設定自動更新（保留原有參數，設定 -Xmx${SELECTED_RAM} 與 -javaagent:unsup.jar）"
     echo "   目標目錄：$DST_REAL"
     if [ "$IS_ROOT_MC" -eq 1 ]; then
       echo ""
@@ -440,7 +695,7 @@ JXA
       echo "⚠️  提醒：偵測到目標目錄 mods/ 內可能有舊版 NTE，請先清走舊版 NTE 免與 ANTE 撞 Mod ID（mtrsteamloco）！"
     fi
     if [[ "$SEL_VER" != fabric-loader-*-1.19.4 ]]; then
-      echo "⚠️  提醒：此安裝檔目前綁定版本為「$SEL_VER」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader >= $MIN_FABRIC_VER。"
+      echo "⚠️  提醒：此安裝檔目前綁定版本為「$SEL_VER」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader ≥ $MIN_FABRIC_VER。"
     fi
   fi
 
@@ -450,12 +705,13 @@ else
   inherit_user_configs "$INST_DIR"
   echo "ℹ️  未偵測到官方啟動器設定檔 ($PROFILES)。"
   echo "   若你使用 Prism Launcher / HMCL / TLauncher 等第三方啟動器，此屬正常現象，請使用桌面更新器同步獨立資料夾。"
+  echo "   👉 建議於第三方啟動器將記憶體上限 (-Xmx) 設為 ${RECOMMENDED_RAM}。"
 fi
 
 if [ -n "$FABRIC_WARN" ]; then
   echo ""
   echo "⚠️  $FABRIC_WARN"
-  echo "   請先安裝 Fabric Loader >= $MIN_FABRIC_VER（對應 Minecraft 1.19.4）："
+  echo "   請先安裝 Fabric Loader ≥ $MIN_FABRIC_VER（對應 Minecraft 1.19.4）："
   echo "   👉 https://fabricmc.net/use/installer/"
 fi
 
@@ -644,8 +900,8 @@ chmod +x "$SHORTCUT"
 echo ""
 echo "✅ 全部設定完成！"
 if [ "$SELECTED_MODE" = "existing" ]; then
-  echo "   - 官方啟動器：重開啟動器後直接啟動「$SELECTED_PROFILE_NAME」即可自動同步。"
+  echo "   - 官方啟動器：重開啟動器後直接啟動「$SELECTED_PROFILE_NAME」即可自動同步（記憶體 -Xmx${SELECTED_RAM}）。"
 else
-  echo "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，不覆蓋原有存檔／Mod）。"
+  echo "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（獨立資料夾，記憶體 -Xmx${SELECTED_RAM}，不覆蓋原有存檔／Mod）。"
 fi
 echo "   - 其他啟動器：雙擊桌面「更新JustinTse257MTR.command」即可一鍵同步（自動記憶上次路徑）。"

@@ -1,12 +1,7 @@
 export type Lang = "zh" | "en";
 
-export type UserRole = "owner" | "admin" | "member";
-export type MemberRole = "member" | "admin";
+export type UserRole = "member" | "admin" | "owner";
 export type UserStatus = "pending" | "approved" | "disabled";
-
-export function isAdminRole(role?: UserRole | null): boolean {
-  return role === "owner" || role === "admin";
-}
 
 export interface PublicUser {
   id: string;
@@ -49,8 +44,11 @@ export interface PackModItem {
   modrinthVersionId?: string;
   versionLabel: string;
   mtr3Locked: boolean;
-  summaryZh?: string;
-  summaryEn?: string;
+  optional?: boolean;
+  optionalDefault?: boolean;
+  optionalDescription?: string;
+  descriptionZh?: string;
+  descriptionEn?: string;
 }
 
 export interface PackResourcePackItem {
@@ -63,6 +61,8 @@ export interface PackResourcePackItem {
   sourceUrl: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
+  descriptionZh?: string;
+  descriptionEn?: string;
 }
 
 export interface PackInventory {
@@ -82,10 +82,10 @@ export interface SuggestionItem {
   type: SuggestionType;
   status: SuggestionStatus;
   submitterName: string;
-  submitterAnonymous?: boolean;
   submitterId?: string;
   submitterAvatarUrl?: string;
   submitterAvatarColor?: string;
+  isAnonymous?: boolean;
   targetName: string;
   targetUrl?: string;
   modFile?: string;
@@ -158,6 +158,9 @@ export type BatchOperation =
       side?: "both" | "client";
       meta_folder?: "mods" | "config/paxi/resourcepacks" | "resourcepacks";
       mtr4Risk?: boolean;
+      optional?: boolean;
+      optional_default?: boolean;
+      optional_description?: string;
     }
   | {
       op: "modrinth_update";
@@ -173,6 +176,9 @@ export type BatchOperation =
       url: string;
       name?: string;
       side?: "both" | "client";
+      optional?: boolean;
+      optional_default?: boolean;
+      optional_description?: string;
     }
   | {
       op: "url_add_rp_auto" | "url_add_rp_optional";
@@ -184,6 +190,18 @@ export type BatchOperation =
       url: string;
       name?: string;
       side?: "both" | "client";
+      optional?: boolean;
+      optional_default?: boolean;
+      optional_description?: string;
+    }
+  | {
+      op: "set_optional";
+      path: string;
+      name?: string;
+      side?: "both" | "client" | "server";
+      optional: boolean;
+      default?: boolean;
+      description?: string;
     }
   | {
       op: "move_rp";

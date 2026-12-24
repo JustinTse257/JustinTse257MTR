@@ -52,6 +52,194 @@ function Copy-InheritedConfigs {
     }
 }
 
+function Get-WmiOrCim {
+    param([Parameter(Mandatory = $true)][string]$ClassName)
+    try {
+        if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+            return Get-CimInstance -ClassName $ClassName -ErrorAction Stop
+        }
+    } catch { }
+    try {
+        return Get-WmiObject -Class $ClassName -ErrorAction Stop
+    } catch {
+        return $null
+    }
+}
+
+function Get-HardwareSpecs {
+    $cpuName = "未知 CPU"
+    $gpuNames = @()
+    $gpuType = "integrated"
+    $gpuLabel = "核顯"
+    $ramGb = 0
+    $recRam = "4G"
+    $lowRamWarn = $false
+
+    $procs = @(Get-WmiOrCim -ClassName "Win32_Processor")
+    if ($procs.Count -gt 0 -and $procs[0].Name) {
+        $cpuName = ([string]$procs[0].Name).Trim()
+    }
+
+    $gpus = @(Get-WmiOrCim -ClassName "Win32_VideoController")
+    foreach ($g in $gpus) {
+        if ($g -and $g.Name) {
+            $n = ([string]$g.Name).Trim()
+            if ($n -and ($n -notmatch 'Microsoft Basic Display|Parsec|Virtual Display|Remote Desktop|Citrix')) {
+                $gpuNames += $n
+            }
+        }
+    }
+    if ($gpuNames.Count -eq 0 -and $gpus.Count -gt 0 -and $gpus[0].Name) {
+        $gpuNames += ([string]$gpus[0].Name).Trim()
+    }
+    $gpuDisplay = if ($gpuNames.Count -gt 0) { ($gpuNames | Select-Object -Unique) -join " + " } else { "未知顯示卡" }
+
+    # 區分 NVIDIA / AMD 獨顯 vs Intel / AMD 核顯
+    foreach ($gn in $gpuNames) {
+        if ($gn -match '(?i)NVIDIA|GeForce|RTX|GTX|Quadro|Tesla|Radeon\s*(RX|Pro|VII|R9|R7|HD)|FirePro|Intel\(R\)\s*Arc') {
+            $gpuType = "dedicated"
+            $gpuLabel = "獨立顯卡"
+            break
+        }
+    }
+
+    $cs = Get-WmiOrCim -ClassName "Win32_ComputerSystem" | Select-Object -First 1
+    if ($cs -and $cs.TotalPhysicalMemory) {
+        $ramGb = [int][Math]::Round(([double]$cs.TotalPhysicalMemory) / 1GB)
+    }
+
+    if ($ramGb -gt 0) {
+        if ($ramGb -lt 8) {
+            $recRam = "3G"
+            $lowRamWarn = $true
+        } elseif ($ramGb -lt 16) {
+            if ($gpuType -eq "dedicated") { $recRam = "4G" } else { $recRam = "3G" }
+        } elseif ($ramGb -lt 32) {
+            $recRam = "6G"
+        } else {
+            $recRam = "8G"
+        }
+    } else {
+        $recRam = "4G"
+    }
+
+    return [PSCustomObject]@{
+        CpuName        = $cpuName
+        GpuDisplay     = $gpuDisplay
+        GpuType        = $gpuType
+        GpuLabel       = $gpuLabel
+        RamGb          = $ramGb
+        RecommendedRam = $recRam
+        LowRamWarn     = $lowRamWarn
+    }
+}
+
+function Merge-JavaArgs {
+    param(
+        [string]$CurrentArgs,
+        [Parameter(Mandatory = $true)][string]$TargetRam
+    )
+    $tokens = @()
+    if (-not [string]::IsNullOrWhiteSpace($CurrentArgs)) {
+        $tokens = @($CurrentArgs.Trim() -split '\s+' | Where-Object { $_ -ne "" })
+    }
+    $out = New-Object System.Collections.Generic.List[string]
+    $hasAgent = $false
+    $xmxDone = $false
+    foreach ($tok in $tokens) {
+        if ($tok -match '^-javaagent:(?:"unsup\.jar"|unsup\.jar)$') {
+            if (-not $hasAgent) {
+                $out.Add($tok)
+                $hasAgent = $true
+            }
+        } elseif ($tok -match '^-Xmx[0-9]+[mMgG]$') {
+            if (-not $xmxDone) {
+                $out.Add("-Xmx$TargetRam")
+                $xmxDone = $true
+            }
+        } else {
+            $out.Add($tok)
+        }
+    }
+    if (-not $hasAgent) {
+        $out.Insert(0, "-javaagent:unsup.jar")
+    }
+    if (-not $xmxDone) {
+        $out.Add("-Xmx$TargetRam")
+    }
+    return ($out -join " ")
+}
+
+function Select-RamAllocation {
+    param(
+        [Parameter(Mandatory = $true)]$Specs,
+        [bool]$IsInteractive
+    )
+    $rec = $Specs.RecommendedRam
+    $maxRamGb = if ($Specs.RamGb -gt 0) { $Specs.RamGb } else { 64 }
+
+    $ramOpts = @()
+    foreach ($cand in @("3G", "4G", "6G", "8G")) {
+        $num = [int]($cand -replace 'G$', '')
+        if ($cand -ne $rec -and $num -le $maxRamGb) {
+            $ramOpts += $cand
+        }
+    }
+
+    Write-Host ""
+    Write-Host "請選擇 Minecraft 記憶體分配 (-Xmx)：" -ForegroundColor Cyan
+    Write-Host "  [0] $rec（系統依你嘅硬體建議，直接按 Enter 預設）" -ForegroundColor Green
+    for ($i = 0; $i -lt $ramOpts.Count; $i++) {
+        Write-Host ("  [{0}] {1}" -f ($i + 1), $ramOpts[$i])
+    }
+    $customIdx = $ramOpts.Count + 1
+    Write-Host ("  [{0}] 自訂輸入（例如 5G、10G；須 >= 2G 且 <= {1}G）" -f $customIdx, $maxRamGb)
+    Write-Host ""
+
+    if (-not $IsInteractive) {
+        Write-Host "ℹ️  非互動環境，自動套用系統建議記憶體 $rec。" -ForegroundColor Yellow
+        return $rec
+    }
+
+    $attempt = 0
+    while ($attempt -lt 3) {
+        $raw = Read-Host "請輸入記憶體選項 [0-$customIdx，直接按 Enter 預設 $rec]"
+        if ($null -eq $raw) { return $rec }
+        $trimmed = $raw.Trim()
+        if ($trimmed -eq "" -or $trimmed -eq "0") {
+            return $rec
+        } elseif ($trimmed -match '^\d+$') {
+            $num = [int]$trimmed
+            if ($num -ge 1 -and $num -lt $customIdx) {
+                return $ramOpts[$num - 1]
+            } elseif ($num -eq $customIdx) {
+                $cAttempt = 0
+                while ($cAttempt -lt 3) {
+                    $cRaw = Read-Host "請輸入自訂記憶體大小（例如 5G 或 5，範圍 2G-${maxRamGb}G）"
+                    if ($null -eq $cRaw) { return $rec }
+                    $cTrim = $cRaw.Trim().ToUpperInvariant()
+                    if ($cTrim -match '^(\d+)G?$') {
+                        $cNum = [int]$Matches[1]
+                        if ($cNum -ge 2 -and $cNum -le $maxRamGb) {
+                            return "${cNum}G"
+                        }
+                        Write-Host "⚠️  記憶體數值「${cNum}G」超出安全範圍（須 >= 2G 且 <= ${maxRamGb}G）。" -ForegroundColor Yellow
+                    } else {
+                        Write-Host "⚠️  格式無效「$cRaw」，請輸入如 5G 或 6G。" -ForegroundColor Yellow
+                    }
+                    $cAttempt++
+                }
+                Write-Host "ℹ️  自訂輸入次數已達上限，自動採用系統建議 $rec。" -ForegroundColor Yellow
+                return $rec
+            }
+        }
+        Write-Host "⚠️  輸入無效「$trimmed」，請輸入 0 至 $customIdx 之間嘅數字。" -ForegroundColor Yellow
+        $attempt++
+    }
+    Write-Host "ℹ️  多次輸入無效，自動採用系統建議 $rec。" -ForegroundColor Yellow
+    return $rec
+}
+
 $McDir = Join-Path $env:APPDATA ".minecraft"
 $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
 $StateFile = Join-Path $InstDir "last_target.txt"
@@ -59,7 +247,19 @@ $PackUrl = "https://justintse257.github.io/JustinTse257MTR/pack.toml"
 $MinFabricVer = "0.18.4"
 $DefaultFabricId = "fabric-loader-$MinFabricVer-1.19.4"
 
+$Specs = Get-HardwareSpecs
 Write-Host "=== JustinTse257MTR 安裝程式 (Windows) ===" -ForegroundColor Cyan
+Write-Host ("  CPU: {0}" -f $Specs.CpuName)
+Write-Host ("  GPU: {0} ({1})" -f $Specs.GpuDisplay, $Specs.GpuLabel)
+if ($Specs.RamGb -gt 0) {
+    Write-Host ("  RAM: {0} GB (建議分配: {1})" -f $Specs.RamGb, $Specs.RecommendedRam)
+} else {
+    Write-Host ("  RAM: 未能偵測 (建議分配: {0})" -f $Specs.RecommendedRam)
+}
+if ($Specs.LowRamWarn) {
+    Write-Host "⚠️  提示：偵測到系統記憶體低於 8 GB，遊玩 MTR 大型地圖時可能較易疾機（已建議 3G）。" -ForegroundColor Yellow
+}
+Write-Host ""
 Write-Host "⚠️  提醒：建議先完全關閉 Minecraft 啟動器，再執行本安裝程式。" -ForegroundColor Yellow
 Write-Host "    (Tip: Please close your Minecraft Launcher completely before continuing.)" -ForegroundColor Yellow
 Write-Host ""
@@ -133,19 +333,20 @@ if (Test-Path -LiteralPath $VersionsDir) {
         $FabricVer = $BestDir
         $FoundFabricVer = $BestVer
         if ((Compare-SemVer $FoundFabricVer $MinFabricVer) -lt 0) {
-            $FabricWarn = "偵測到已安裝嘅 Fabric Loader 版本為 $FoundFabricVer，低於本伺服器要求嘅 >= $MinFabricVer（FangSu MTR Addon 必需）。"
+            $FabricWarn = "偵測到已安裝嘅 Fabric Loader 版本為 $FoundFabricVer，低於本伺服器要求嘅 ≥ $MinFabricVer（FangSu MTR Addon 必需）。"
         }
     } else {
-        $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 >= $MinFabricVer）。"
+        $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 ≥ $MinFabricVer）。"
     }
 } else {
-    $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 >= $MinFabricVer）。"
+    $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 ≥ $MinFabricVer）。"
 }
 
 # 更新官方啟動器 launcher_profiles.json（提供互動選單，預設 0 建立全新獨立安裝檔）
 $SelectedMode = "standalone"
 $SelectedProfileName = "JustinTse257MTR"
 $SelectedTargetDir = $InstDir
+$SelectedRam = $Specs.RecommendedRam
 $ProfPath = Join-Path $McDir "launcher_profiles.json"
 
 if (Test-Path -LiteralPath $ProfPath) {
@@ -186,15 +387,15 @@ if (Test-Path -LiteralPath $ProfPath) {
     }
     Write-Host ""
 
+    $IsInteractive = $true
+    try {
+        if ([Console]::IsInputRedirected) { $IsInteractive = $false }
+    } catch {
+        $IsInteractive = $false
+    }
+
     $ChosenIdx = 0
     if ($ProfileEntries.Count -gt 0) {
-        $IsInteractive = $true
-        try {
-            if ([Console]::IsInputRedirected) { $IsInteractive = $false }
-        } catch {
-            $IsInteractive = $false
-        }
-
         if (-not $IsInteractive) {
             Write-Host "ℹ️  偵測到非互動環境，自動採用預設選項 [0]。" -ForegroundColor Yellow
         } else {
@@ -227,6 +428,9 @@ if (Test-Path -LiteralPath $ProfPath) {
         }
     }
 
+    # 互動選擇 RAM 檔位（支援自訂）
+    $SelectedRam = Select-RamAllocation -Specs $Specs -IsInteractive $IsInteractive
+
     # 保留 launcher_profiles.json.bak 備份（不覆蓋初次 .bak）
     $BakPath = "$ProfPath.bak"
     if (Test-Path -LiteralPath $BakPath) {
@@ -243,8 +447,14 @@ if (Test-Path -LiteralPath $ProfPath) {
 
         $Now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z")
         $Created = $Now
-        if (($Data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $Data.profiles.JustinTse257MTR.created) {
-            $Created = $Data.profiles.JustinTse257MTR.created
+        $PrevArgs = ""
+        if (($Data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $Data.profiles.JustinTse257MTR) {
+            if ($Data.profiles.JustinTse257MTR.created) {
+                $Created = $Data.profiles.JustinTse257MTR.created
+            }
+            if ($Data.profiles.JustinTse257MTR.javaArgs) {
+                $PrevArgs = [string]$Data.profiles.JustinTse257MTR.javaArgs
+            }
         }
 
         $NewProfile = [PSCustomObject]@{
@@ -255,13 +465,13 @@ if (Test-Path -LiteralPath $ProfPath) {
             icon          = "Rail"
             lastVersionId = $FabricVer
             gameDir       = $InstDir
-            javaArgs      = "-javaagent:unsup.jar -Xmx4G"
+            javaArgs      = (Merge-JavaArgs -CurrentArgs $PrevArgs -TargetRam $SelectedRam)
         }
         $Data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $NewProfile -Force
 
         $OutJson = ($Data | ConvertTo-Json -Depth 20) + "`n"
         Write-Utf8NoBom -Path $ProfPath -Content $OutJson
-        Write-Host "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FabricVer)" -ForegroundColor Green
+        Write-Host "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FabricVer，記憶體 -Xmx$SelectedRam)" -ForegroundColor Green
     } else {
         $SelEntry = $ProfileEntries[$ChosenIdx - 1]
         $SelectedMode = "existing"
@@ -277,24 +487,18 @@ if (Test-Path -LiteralPath $ProfPath) {
             Copy-Item -LiteralPath (Join-Path $InstDir "unsup.ini") -Destination (Join-Path $SelectedTargetDir "unsup.ini") -Force
         }
 
-        # 僅為所選 profile 安全補上 -javaagent:unsup.jar（避免重複，保留所有原有參數與其他 profiles）
+        # 僅更新所選 profile 的 -Xmx 並冪等保留 -javaagent:unsup.jar 與既有參數，不動其他 profiles
         $TargetProfile = $Data.profiles.PSObject.Properties[$SelEntry.Key].Value
         $CurArgs = ""
         if (($TargetProfile.PSObject.Properties.Name -contains "javaArgs") -and $TargetProfile.javaArgs) {
             $CurArgs = ([string]$TargetProfile.javaArgs).Trim()
         }
-        if (-not $CurArgs) {
-            $NewArgs = "-javaagent:unsup.jar -Xmx4G"
-        } elseif ($CurArgs -match '(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)') {
-            $NewArgs = $CurArgs
-        } else {
-            $NewArgs = "-javaagent:unsup.jar $CurArgs"
-        }
+        $NewArgs = Merge-JavaArgs -CurrentArgs $CurArgs -TargetRam $SelectedRam
         $TargetProfile | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $NewArgs -Force
 
         $OutJson = ($Data | ConvertTo-Json -Depth 20) + "`n"
         Write-Utf8NoBom -Path $ProfPath -Content $OutJson
-        Write-Host "✅ 已為現有安裝檔「$SelectedProfileName」設定自動更新（已安全補上 -javaagent:unsup.jar）" -ForegroundColor Green
+        Write-Host "✅ 已為現有安裝檔「$SelectedProfileName」設定自動更新（保留原有參數，設定 -Xmx$SelectedRam 與 -javaagent:unsup.jar）" -ForegroundColor Green
         Write-Host "   目標目錄：$DstFull"
 
         if ($IsRootMc) {
@@ -310,7 +514,7 @@ if (Test-Path -LiteralPath $ProfPath) {
             }
         }
         if ($SelEntry.LastVersionId -notlike "fabric-loader-*-1.19.4") {
-            Write-Host "⚠️  提醒：此安裝檔目前綁定版本為「$($SelEntry.LastVersionId)」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader >= $MinFabricVer。" -ForegroundColor Yellow
+            Write-Host "⚠️  提醒：此安裝檔目前綁定版本為「$($SelEntry.LastVersionId)」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader ≥ $MinFabricVer。" -ForegroundColor Yellow
         }
     }
 
@@ -321,12 +525,13 @@ if (Test-Path -LiteralPath $ProfPath) {
     Copy-InheritedConfigs -SourceMcDir $McDir -TargetDir $InstDir
     Write-Host "ℹ️  未偵測到官方啟動器設定檔 ($ProfPath)。" -ForegroundColor Yellow
     Write-Host "   若你使用 TLauncher / Prism Launcher / HMCL / PCL2 等第三方啟動器，此屬正常現象，請使用桌面批次檔同步獨立資料夾。"
+    Write-Host ("   👉 建議於第三方啟動器將記憶體上限 (-Xmx) 設為 {0}。" -f $Specs.RecommendedRam) -ForegroundColor Cyan
 }
 
 if ($FabricWarn) {
     Write-Host ""
     Write-Host "⚠️  $FabricWarn" -ForegroundColor Yellow
-    Write-Host "   請先安裝 Fabric Loader >= $MinFabricVer（對應 Minecraft 1.19.4）：" -ForegroundColor Yellow
+    Write-Host "   請先安裝 Fabric Loader ≥ $MinFabricVer（對應 Minecraft 1.19.4）：" -ForegroundColor Yellow
     Write-Host "   👉 https://fabricmc.net/use/installer/" -ForegroundColor Cyan
 }
 
@@ -530,8 +735,8 @@ Write-Utf8NoBom -Path $DesktopBat -Content $BatContent
 Write-Host ""
 Write-Host "✅ 全部設定完成！" -ForegroundColor Green
 if ($SelectedMode -eq "existing") {
-    Write-Host "   - 官方啟動器：重開啟動器後直接啟動「$SelectedProfileName」即可自動同步。"
+    Write-Host "   - 官方啟動器：重開啟動器後直接啟動「$SelectedProfileName」即可自動同步（記憶體 -Xmx$SelectedRam）。"
 } else {
-    Write-Host "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，絕不覆蓋原有存檔／Mod）。"
+    Write-Host "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（獨立資料夾，記憶體 -Xmx$SelectedRam，絕不覆蓋原有存檔／Mod）。"
 }
 Write-Host "   - TLauncher / Prism / HMCL / PCL2：雙擊桌面「更新JustinTse257MTR.bat」即可一鍵同步（自動記憶上次路徑）。"

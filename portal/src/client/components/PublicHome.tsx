@@ -1,48 +1,61 @@
 import React, { useMemo, useState } from "react";
-import { getBuiltinModDescription } from "../../shared/modDescriptions";
-import type { Lang, PackInventory, PortalConfig } from "../../shared/types";
+import type { Lang, PackInventory, PortalConfig, PublicUser } from "../../shared/types";
 import { getDict } from "../i18n";
 import {
   AppleIcon,
   ChevronDownIcon,
+  ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
   HelpCircleIcon,
   InfoTipIcon,
+  LockIcon,
   RefreshIcon,
   WindowsIcon
 } from "./Icons";
 
 interface PublicHomeProps {
   lang: Lang;
+  user: PublicUser | null;
   config: PortalConfig;
   pack: PackInventory | null;
   loading: boolean;
   onRefresh: () => void;
+  onOpenAuth: (tab: "login" | "register") => void;
   onCopy: (text: string, label?: string) => void;
 }
 
-export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: PublicHomeProps) {
+export function PublicHome({
+  lang,
+  user,
+  config,
+  pack,
+  loading,
+  onRefresh,
+  onOpenAuth,
+  onCopy
+}: PublicHomeProps) {
   const t = getDict(lang);
   const [tab, setTab] = useState<"mods" | "rps">("mods");
   const [filter, setFilter] = useState("");
+  const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
+
+  const toggleDesc = (path: string) => {
+    setExpandedDesc((prev) => ({ ...prev, [path]: !prev[path] }));
+  };
 
   const filteredMods = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const list = pack?.mods || [];
     if (!q) return list;
-    return list.filter((m) => {
-      const builtin = getBuiltinModDescription(m.slug);
-      const zh = (m.summaryZh || builtin?.zh || "").toLowerCase();
-      const en = (m.summaryEn || builtin?.en || "").toLowerCase();
-      return (
+    return list.filter(
+      (m) =>
         m.name.toLowerCase().includes(q) ||
         m.filename.toLowerCase().includes(q) ||
         m.slug.toLowerCase().includes(q) ||
-        zh.includes(q) ||
-        en.includes(q)
-      );
-    });
+        (m.descriptionZh || "").toLowerCase().includes(q) ||
+        (m.descriptionEn || "").toLowerCase().includes(q)
+    );
   }, [pack, filter]);
 
   const filteredRps = useMemo(() => {
@@ -53,19 +66,22 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
       (r) =>
         r.name.toLowerCase().includes(q) ||
         r.filename.toLowerCase().includes(q) ||
-        r.path.toLowerCase().includes(q)
+        r.path.toLowerCase().includes(q) ||
+        (r.descriptionZh || "").toLowerCase().includes(q) ||
+        (r.descriptionEn || "").toLowerCase().includes(q)
     );
   }, [pack, filter]);
 
   const faqItems = [
     { q: t.faqQ1, a: t.faqA1 },
     { q: t.faqQ2, a: t.faqA2 },
-    { q: t.faqQ3, a: t.faqA3 }
+    { q: t.faqQ3, a: t.faqA3 },
+    { q: t.faqQ4, a: t.faqA4 }
   ];
 
   return (
     <div className="stack-lg">
-      {/* Hero & One-Line Install */}
+      {/* Hero & One-Line Install (login-gated for guests; visible to pending, approved, admin & owner) */}
       <section className="card hero-card">
         <div className="hero-top">
           <div className="hero-copy">
@@ -89,67 +105,103 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
           </div>
         </div>
 
-        <div className="install-grid">
-          <div className="cmd-card">
-            <div className="cmd-header">
-              <span className="cmd-title">
-                <AppleIcon size={16} />
-                <span>{t.macInstallLabel}</span>
-              </span>
+        {!user ? (
+          <div className="install-gate">
+            <div className="install-gate-copy">
+              <div className="install-gate-title-row">
+                <LockIcon size={16} className="install-gate-icon" />
+                <strong>{t.installGateTitle}</strong>
+              </div>
+              <p className="muted-note">{t.installGateDesc}</p>
+            </div>
+            <div className="row-gap wrap-row">
               <button
                 type="button"
-                className="btn btn-sm btn-primary btn-nowrap"
-                onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                className="btn btn-primary btn-sm btn-nowrap"
+                onClick={() => onOpenAuth("login")}
               >
-                <CopyIcon size={13} />
-                <span>{t.copy}</span>
+                {t.authTabLogin}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm btn-nowrap"
+                onClick={() => onOpenAuth("register")}
+              >
+                {t.authTabRegister}
               </button>
             </div>
-            <pre className="cmd-code">
-              <code>{config.macInstallCmd}</code>
-            </pre>
-            <details className="install-help">
-              <summary className="install-help-summary">
-                <span>{t.macHelpSummary}</span>
-                <ChevronDownIcon size={14} className="details-chevron" />
-              </summary>
-              <ol className="install-help-steps">
-                <li>{t.macHelpStep1}</li>
-                <li>{t.macHelpStep2}</li>
-              </ol>
-            </details>
           </div>
+        ) : (
+          <>
+            {user.status === "pending" && (
+              <div className="install-pending-bar">
+                <ClockIcon size={14} />
+                <span>{t.installPendingNote}</span>
+              </div>
+            )}
+            <div className="install-grid">
+              <div className="cmd-card">
+                <div className="cmd-header">
+                  <span className="cmd-title">
+                    <AppleIcon size={16} />
+                    <span>{t.macInstallLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary btn-nowrap"
+                    onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                  >
+                    <CopyIcon size={13} />
+                    <span>{t.copy}</span>
+                  </button>
+                </div>
+                <pre className="cmd-code">
+                  <code>{config.macInstallCmd}</code>
+                </pre>
+                <details className="install-help">
+                  <summary className="install-help-summary">
+                    <span>{t.macHelpSummary}</span>
+                    <ChevronDownIcon size={14} className="details-chevron" />
+                  </summary>
+                  <ol className="install-help-steps">
+                    <li>{t.macHelpStep1}</li>
+                    <li>{t.macHelpStep2}</li>
+                  </ol>
+                </details>
+              </div>
 
-          <div className="cmd-card">
-            <div className="cmd-header">
-              <span className="cmd-title">
-                <WindowsIcon size={15} />
-                <span>{t.winInstallLabel}</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary btn-nowrap"
-                onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
-              >
-                <CopyIcon size={13} />
-                <span>{t.copy}</span>
-              </button>
+              <div className="cmd-card">
+                <div className="cmd-header">
+                  <span className="cmd-title">
+                    <WindowsIcon size={15} />
+                    <span>{t.winInstallLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary btn-nowrap"
+                    onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
+                  >
+                    <CopyIcon size={13} />
+                    <span>{t.copy}</span>
+                  </button>
+                </div>
+                <pre className="cmd-code">
+                  <code>{config.winInstallCmd}</code>
+                </pre>
+                <details className="install-help">
+                  <summary className="install-help-summary">
+                    <span>{t.winHelpSummary}</span>
+                    <ChevronDownIcon size={14} className="details-chevron" />
+                  </summary>
+                  <ol className="install-help-steps">
+                    <li>{t.winHelpStep1}</li>
+                    <li>{t.winHelpStep2}</li>
+                  </ol>
+                </details>
+              </div>
             </div>
-            <pre className="cmd-code">
-              <code>{config.winInstallCmd}</code>
-            </pre>
-            <details className="install-help">
-              <summary className="install-help-summary">
-                <span>{t.winHelpSummary}</span>
-                <ChevronDownIcon size={14} className="details-chevron" />
-              </summary>
-              <ol className="install-help-steps">
-                <li>{t.winHelpStep1}</li>
-                <li>{t.winHelpStep2}</li>
-              </ol>
-            </details>
-          </div>
-        </div>
+          </>
+        )}
 
         <div className="hero-footer">
           <p className="tip-row muted-note">
@@ -251,13 +303,8 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
         ) : tab === "mods" ? (
           <div className="inventory-grid">
             {filteredMods.map((mod) => {
-              const showSeparateFilename =
-                mod.filename.replace(/\.jar$/i, "").toLowerCase() !== mod.versionLabel.toLowerCase();
-              const builtin = getBuiltinModDescription(mod.slug);
-              const summary =
-                lang === "zh"
-                  ? mod.summaryZh || builtin?.zh || mod.summaryEn || builtin?.en
-                  : mod.summaryEn || builtin?.en || mod.summaryZh || builtin?.zh;
+              const desc = lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
+              const isExpanded = Boolean(expandedDesc[mod.path]);
               return (
                 <article key={mod.path} className="item-card">
                   <div className="item-card-top">
@@ -266,24 +313,35 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
                       {mod.side === "client" ? t.sideClient : t.sideBoth}
                     </span>
                   </div>
-                  {summary && (
-                    <p className="item-desc" title={summary}>
-                      {summary}
-                    </p>
-                  )}
-                  {showSeparateFilename && (
-                    <p className="item-meta mono" title={mod.filename}>
-                      {mod.filename}
-                    </p>
+                  {desc && (
+                    <button
+                      type="button"
+                      className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleDesc(mod.path)}
+                      title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                    >
+                      {desc}
+                    </button>
                   )}
                   <div className="item-card-bottom">
-                    <div className="item-card-tags">
-                      <span className="version-tag" title={mod.versionLabel}>
+                    <div className="item-bottom-left">
+                      <span className="version-tag" title={mod.filename}>
                         {mod.versionLabel}
                       </span>
                       {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
+                      {mod.side === "client" && mod.optional && (
+                        <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
+                          {t.optionalModBadge}
+                        </span>
+                      )}
                     </div>
-                    <a href={mod.sourceUrl} target="_blank" rel="noreferrer" className="text-link item-source-link">
+                    <a
+                      href={mod.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-link link-nowrap item-source-link"
+                    >
                       <span>{t.sourceLink}</span>
                       <ExternalLinkIcon size={12} />
                     </a>
@@ -298,30 +356,47 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
           </div>
         ) : (
           <div className="inventory-grid">
-            {filteredRps.map((rp) => (
-              <article key={rp.path} className="item-card">
-                <div className="item-card-top">
-                  <h3 className="item-name">{rp.name}</h3>
-                  <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                    {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
-                  </span>
-                </div>
-                <p className="item-meta mono" title={rp.filename}>
-                  {rp.filename}
-                </p>
-                <div className="item-card-bottom">
-                  <div className="item-card-tags">
-                    <span className="version-tag" title={rp.path}>
-                      {rp.path}
+            {filteredRps.map((rp) => {
+              const desc = lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
+              const isExpanded = Boolean(expandedDesc[rp.path]);
+              return (
+                <article key={rp.path} className="item-card">
+                  <div className="item-card-top">
+                    <h3 className="item-name">{rp.name}</h3>
+                    <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                      {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                     </span>
                   </div>
-                  <a href={rp.sourceUrl} target="_blank" rel="noreferrer" className="text-link item-source-link">
-                    <span>{t.sourceLink}</span>
-                    <ExternalLinkIcon size={12} />
-                  </a>
-                </div>
-              </article>
-            ))}
+                  {desc && (
+                    <button
+                      type="button"
+                      className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleDesc(rp.path)}
+                      title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                    >
+                      {desc}
+                    </button>
+                  )}
+                  <div className="item-card-bottom">
+                    <div className="item-bottom-left">
+                      <span className="version-tag" title={rp.filename}>
+                        {rp.filename.replace(/\.zip$/i, "")}
+                      </span>
+                    </div>
+                    <a
+                      href={rp.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-link link-nowrap item-source-link"
+                    >
+                      <span>{t.sourceLink}</span>
+                      <ExternalLinkIcon size={12} />
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

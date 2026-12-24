@@ -245,3 +245,32 @@ export function SlidersIcon({ size = 14, className }: IconProps) {
   );
 }
 
+export function EditIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+export function LogOutIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </svg>
+  );
+}
+
+export function SparklesIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m12 3-1.9 5.1L5 10l5.1 1.9L12 17l1.9-5.1L19 10l-5.1-1.9L12 3Z" />
+      <path d="M5 3v4M3 5h4M19 17v4M17 19h4" />
+    </svg>
+  );
+}
+
+

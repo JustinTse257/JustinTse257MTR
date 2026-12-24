@@ -217,29 +217,23 @@ a {
 .user-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  background: rgba(255, 255, 255, 0.13);
-  padding: 0.18rem 0.38rem 0.18rem 0.2rem;
+  gap: 0.42rem;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 0.2rem 0.55rem 0.2rem 0.22rem;
   border-radius: 999px;
-  max-width: 250px;
+  max-width: 220px;
 }
 
-.user-profile-trigger {
-  border: none;
-  background: transparent;
+.user-pill-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
   color: inherit;
-  padding: 0.08rem 0.25rem 0.08rem 0.05rem;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
   cursor: pointer;
-  min-width: 0;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.user-profile-trigger:hover {
-  background: rgba(255, 255, 255, 0.16);
+.user-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.4);
 }
 
 .user-pill-text {
@@ -425,6 +419,52 @@ a {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.install-gate {
+  margin-top: 0.95rem;
+  padding: 1rem 1.1rem;
+  border-radius: 12px;
+  border: 1px dashed #b9c9dd;
+  background: linear-gradient(135deg, #f3f7fc 0%, #ffffff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+}
+
+.install-gate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.install-gate-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--navy);
+  font-size: 0.96rem;
+}
+
+.install-gate-icon {
+  color: var(--rail-red);
+}
+
+.install-pending-bar {
+  margin-top: 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 .install-grid {
@@ -773,16 +813,6 @@ details[open] > summary .details-chevron {
   word-break: break-word;
 }
 
-.item-desc {
-  margin: 0;
-  font-size: 0.81rem;
-  color: var(--muted);
-  line-height: 1.42;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .item-meta {
   margin: 0;
   color: var(--muted);
@@ -791,23 +821,65 @@ details[open] > summary .details-chevron {
   white-space: nowrap;
 }
 
+.item-desc-btn {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  text-align: left;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+  transition: color 0.15s ease;
+}
+
+.item-desc-btn:hover {
+  color: var(--navy);
+}
+
+.item-desc-btn.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  color: var(--text);
+}
+
 .item-card-bottom {
   display: flex;
   flex-wrap: nowrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0.6rem;
   margin-top: auto;
-  padding-top: 0.25rem;
+  padding-top: 0.35rem;
 }
 
-.item-card-tags {
+.item-bottom-left {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 0.35rem;
   min-width: 0;
   flex: 1;
+}
+
+.item-source-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
+  align-self: flex-end;
+}
+
+.badge-optional-mod {
+  background: #e0f2fe;
+  color: #0369a1;
 }
 
 .version-tag {
@@ -830,12 +902,6 @@ details[open] > summary .details-chevron {
   gap: 0.45rem;
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-.item-source-link {
-  flex-shrink: 0;
-  white-space: nowrap;
-  margin-left: auto;
 }
 
 .text-link {
@@ -878,28 +944,6 @@ details[open] > summary .details-chevron {
 .badge-client {
   background: var(--green-soft);
   color: var(--green);
-}
-
-.badge-owner {
-  background: var(--rail-red-soft);
-  color: #9f0a34;
-}
-
-.badge-admin {
-  background: #ede9fe;
-  color: #5b21b6;
-}
-
-.member-name-row {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.member-row-owner {
-  border-color: #f3c4cf;
-  background: #fff9fa;
 }
 
 .badge-paxi {
@@ -1710,6 +1754,50 @@ dialog.portal-dialog::backdrop {
   transform: scale(1.08);
 }
 
+.profile-header-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.profile-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.optional-box {
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.check-inline {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-size: 0.86rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.check-inline input[type="checkbox"] {
+  margin-top: 0.22rem;
+  flex-shrink: 0;
+}
+
+.toggle-pill-xs {
+  padding: 0.22rem 0.5rem;
+  font-size: 0.74rem;
+}
+
 /* Utilities */
 .row-gap {
   display: inline-flex;
@@ -1982,60 +2070,21 @@ dialog.portal-dialog::backdrop {
   }
 }
 
-.profile-modal-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--border);
-}
-
-.seg-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-}
-
-.seg-2 .seg-btn {
-  text-align: center;
-}
-
+/* Narrow Portrait Mobile (< 560px): keep Header right side ultra-clean ([EN] + circular avatar only) */
 @media (max-width: 560px) {
-  .topbar-inner {
-    padding: 0.5rem 0.65rem 0.48rem;
-  }
-
-  .brand {
-    gap: 0.42rem;
-    flex: 1 1 auto;
-  }
-
-  .brand-logo {
-    height: 26px;
-  }
-
-  .brand-title {
-    font-size: 0.9rem;
-  }
-
-  .topbar-right {
-    gap: 0.35rem;
-  }
-
   .user-pill {
-    padding: 2px;
-    background: rgba(255, 255, 255, 0.16);
+    padding: 0.12rem;
     gap: 0;
-  }
-
-  .user-profile-trigger {
-    padding: 0;
-    gap: 0;
+    background: transparent;
+    border-color: rgba(255, 255, 255, 0.32);
   }
 
   .user-pill-text {
     display: none;
   }
+
+  .brand-title {
+    font-size: 0.96rem;
+  }
 }
+

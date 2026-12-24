@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { isAdminRole, type Lang, type PackInventory, type PortalConfig, type PublicUser, type SuggestionItem } from "../shared/types";
+import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
 import { api } from "./api";
 import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
@@ -10,6 +10,7 @@ import {
   ExternalLinkIcon,
   ImageIcon,
   LockIcon,
+  LogOutIcon,
   RefreshIcon
 } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
@@ -29,6 +30,10 @@ const DEFAULT_CONFIG: PortalConfig = {
   repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
   aternosModsUrl: "https://aternos.org/addons/"
 };
+
+function isStaffUser(user: PublicUser | null): boolean {
+  return user?.role === "owner" || user?.role === "admin";
+}
 
 export function App() {
   const [lang, setLang] = useState<Lang>(() => loadSavedLang());
@@ -51,7 +56,7 @@ export function App() {
   const logoClicksRef = useRef<number[]>([]);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
-  // Unified 2-Tab Auth Modal (Sign In / Register)
+  // Unified 2-tab Auth Modal (Sign In / Register — works for Owner, Admin, Approved & Pending members)
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [displayName, setDisplayName] = useState("");
@@ -65,7 +70,7 @@ export function App() {
     en: string;
   } | null>(null);
 
-  // Profile Settings Modal (both members and admins)
+  // Profile Settings Modal (both members and staff, includes Sign Out button)
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
   const [profileColor, setProfileColor] = useState(AVATAR_PALETTE[0]);
@@ -139,7 +144,7 @@ export function App() {
     try {
       const me = await api.getMe();
       setUser(me.user);
-      if (isAdminRole(me.user?.role)) {
+      if (isStaffUser(me.user)) {
         api
           .adminListUsers()
           .then((res) => setPendingMemberCount(res.pendingCount))
@@ -164,7 +169,7 @@ export function App() {
     loadSession().then((u) => {
       if (window.location.hash === "#admin-members") {
         setAdminInitialTab("members");
-        if (isAdminRole(u?.role)) {
+        if (isStaffUser(u)) {
           setPage("admin");
         } else {
           setAuthTab("login");
@@ -257,27 +262,31 @@ export function App() {
         });
         setPassword("");
         setInviteCode("");
+        loadSuggestions(false);
       } else {
         const res = await api.login({ displayName: displayName.trim(), password });
         setUser(res.user);
         setAuthModalOpen(false);
         setPassword("");
-        if (isAdminRole(res.user.role)) {
-          if (window.location.hash === "#admin-members") {
-            setPage("admin");
-          }
+        loadSuggestions(false);
+        if (isStaffUser(res.user)) {
+          showToast(
+            lang === "zh" ? `歡迎回來，${res.user.displayName}（管理員）！` : `Welcome back, ${res.user.displayName} (Admin)!`,
+            "ok"
+          );
           api
             .adminListUsers()
             .then((u) => setPendingMemberCount(u.pendingCount))
             .catch(() => {});
+          if (window.location.hash === "#admin-members") {
+            setPage("admin");
+          }
         } else {
-          setPendingMemberCount(0);
+          showToast(
+            lang === "zh" ? `歡迎回來，${res.user.displayName}！` : `Welcome back, ${res.user.displayName}!`,
+            "ok"
+          );
         }
-        loadSuggestions(false);
-        showToast(
-          lang === "zh" ? `歡迎回來，${res.user.displayName}！` : `Welcome back, ${res.user.displayName}!`,
-          "ok"
-        );
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Authentication failed");
@@ -296,7 +305,7 @@ export function App() {
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
 
-  const isAdmin = isAdminRole(user?.role);
+  const isStaff = isStaffUser(user);
 
   return (
     <div className="app-shell">
@@ -330,29 +339,27 @@ export function App() {
               </button>
 
               {user ? (
-                <div className="user-pill">
-                  <button
-                    type="button"
-                    className="user-profile-trigger"
-                    onClick={openProfileModal}
-                    title={t.profileOpenTitle}
-                    aria-label={t.profileOpenTitle}
-                  >
-                    <Avatar
-                      name={user.displayName}
-                      color={user.avatarColor}
-                      initials={user.initials}
-                      src={user.avatarDataUrl}
-                      size={28}
-                    />
-                    <span className="user-pill-text">
-                      <strong className="user-pill-name">{user.displayName}</strong>
-                      {user.status === "pending" && (
-                        <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
-                      )}
-                    </span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="user-pill user-pill-btn"
+                  onClick={openProfileModal}
+                  title={t.profileOpenTitle}
+                  aria-label={t.profileOpenTitle}
+                >
+                  <Avatar
+                    name={user.displayName}
+                    color={user.avatarColor}
+                    initials={user.initials}
+                    src={user.avatarDataUrl}
+                    size={28}
+                  />
+                  <span className="user-pill-text">
+                    <strong className="user-pill-name">{user.displayName}</strong>
+                    {user.status === "pending" && (
+                      <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
+                    )}
+                  </span>
+                </button>
               ) : (
                 <button
                   type="button"
@@ -366,7 +373,7 @@ export function App() {
             </div>
           </div>
 
-          <nav className={`main-nav ${isAdmin ? "has-admin-tab" : ""}`} aria-label="Main navigation">
+          <nav className={`main-nav ${isStaff ? "has-admin-tab" : ""}`} aria-label="Main navigation">
             <button
               type="button"
               className={`nav-btn ${page === "home" ? "active" : ""}`}
@@ -381,7 +388,7 @@ export function App() {
             >
               <span>{t.navSuggestions}</span>
             </button>
-            {isAdmin && (
+            {isStaff && (
               <button
                 type="button"
                 className={`nav-btn ${page === "admin" ? "active" : ""}`}
@@ -401,10 +408,12 @@ export function App() {
         {page === "home" && (
           <PublicHome
             lang={lang}
+            user={user}
             config={config}
             pack={pack}
             loading={loadingPack}
-            onRefresh={() => loadPack(isAdmin)}
+            onRefresh={() => loadPack(isStaff)}
+            onOpenAuth={openAuthModal}
             onCopy={handleCopy}
           />
         )}
@@ -416,14 +425,14 @@ export function App() {
             pack={pack}
             suggestions={suggestions}
             loading={loadingSuggestions}
-            onRefreshSuggestions={() => loadSuggestions(isAdmin)}
-            onOpenAuth={(tab) => openAuthModal(tab)}
+            onRefreshSuggestions={() => loadSuggestions(isStaff)}
+            onOpenAuth={openAuthModal}
             onToast={showToast}
             onCopy={handleCopy}
           />
         )}
 
-        {page === "admin" && isAdmin && user && (
+        {page === "admin" && isStaff && user && (
           <AdminDashboard
             lang={lang}
             currentUser={user}
@@ -452,7 +461,7 @@ export function App() {
         </p>
       </footer>
 
-      {/* Unified 2-Tab Auth Modal: Sign In / Register */}
+      {/* Unified 2-tab Auth Modal: Sign In / Register */}
       <ModalDialog
         open={authModalOpen}
         title={t.authModalTitle}
@@ -487,7 +496,7 @@ export function App() {
           </div>
         ) : (
           <div className="stack-md">
-            <div className="seg-control seg-2" role="tablist" aria-label="Authentication Mode">
+            <div className="seg-control" role="tablist" aria-label="Authentication Mode">
               <button
                 type="button"
                 role="tab"
@@ -517,7 +526,7 @@ export function App() {
             <form className="stack-sm" onSubmit={handleAuthSubmit}>
               <div className="field">
                 <label htmlFor="auth-display-name">
-                  {authTab === "register" ? t.displayNameLabel : t.loginDisplayNameLabel}
+                  {authTab === "register" ? t.registerDisplayNameLabel : t.displayNameLabel}
                 </label>
                 <input
                   id="auth-display-name"
@@ -535,7 +544,7 @@ export function App() {
 
               <div className="field">
                 <label htmlFor="auth-password">
-                  {authTab === "register" ? t.passwordLabel : t.loginPasswordLabel}
+                  {authTab === "register" ? t.registerPasswordLabel : t.passwordLabel}
                 </label>
                 <input
                   id="auth-password"
@@ -582,7 +591,7 @@ export function App() {
         )}
       </ModalDialog>
 
-      {/* Profile Settings Modal (Display Name + Custom Avatar + Color + Logout) */}
+      {/* Profile Settings Modal (Display Name + Custom Avatar + Color + Sign Out) */}
       <ModalDialog
         open={profileModalOpen}
         title={t.profileTitle}
@@ -590,7 +599,14 @@ export function App() {
         closeLabel={t.close}
       >
         <form className="stack-md" onSubmit={handleProfileSave}>
-          <p className="muted-note">{t.profileSubtitle}</p>
+          <div className="profile-header-meta">
+            <p className="muted-note">{t.profileSubtitle}</p>
+            {user?.role === "owner" && <span className="badge badge-danger">{t.roleOwnerBadge}</span>}
+            {user?.role === "admin" && <span className="badge badge-both">{t.roleAdminBadge}</span>}
+            {user?.status === "pending" && (
+              <span className="badge badge-warn-subtle">{lang === "zh" ? "待批核" : "Pending"}</span>
+            )}
+          </div>
 
           <div className="profile-avatar-editor">
             <Avatar
@@ -687,10 +703,11 @@ export function App() {
             </div>
             <button
               type="button"
-              className="btn btn-danger btn-nowrap"
+              className="btn btn-sm btn-danger btn-nowrap"
               onClick={handleLogout}
             >
-              {t.logoutBtn}
+              <LogOutIcon size={14} />
+              <span>{t.logoutBtn}</span>
             </button>
           </div>
         </form>

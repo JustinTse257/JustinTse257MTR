@@ -45,7 +45,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  login: (payload: { displayName: string; password: string }) =>
+  login: (payload: { displayName: string; password: string; mode?: "member" | "admin" }) =>
     req<{ ok: boolean; user: PublicUser }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -93,19 +93,19 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  // Admin
-  adminListUsers: () => req<{ owner?: PublicUser; users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
+  // Admin / Owner
+  adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
   adminApproveUser: (id: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/approve`, { method: "POST" }),
-  adminSetUserStatus: (id: string, status: "approved" | "disabled") =>
-    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/status`, {
-      method: "POST",
-      body: JSON.stringify({ status })
-    }),
   adminSetUserRole: (id: string, role: "member" | "admin") =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/role`, {
       method: "POST",
       body: JSON.stringify({ role })
+    }),
+  adminSetUserStatus: (id: string, status: "approved" | "disabled") =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status })
     }),
   adminResetPassword: (id: string, newPassword: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {
@@ -114,6 +114,34 @@ export const api = {
     }),
   adminDeleteUser: (id: string) =>
     req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  adminSaveDescription: (payload: { path: string; zh?: string; en?: string }) =>
+    req<{ ok: boolean; path: string; description: { zh?: string; en?: string } | null }>("/api/admin/descriptions", {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+
+  adminGenerateDescription: (payload: {
+    path?: string;
+    name: string;
+    filename?: string;
+    kind: "mod" | "resourcepack";
+    rawDescription?: string;
+    modrinthProjectId?: string;
+    save?: boolean;
+  }) =>
+    req<{
+      ok: boolean;
+      usedAi: boolean;
+      zh: string;
+      en: string;
+      fallbackReason?: string;
+      saved: boolean;
+      skippedManual: boolean;
+    }>("/api/admin/generate-description", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
 
   adminCheckUpdates: () => req<{ checkedAt: string; updates: ModUpdateCheckItem[] }>("/api/admin/check-updates"),
 

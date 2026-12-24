@@ -1,8 +1,9 @@
-import type { MemberRole, UserRole, UserStatus } from "../shared/types";
+import type { UserRole, UserStatus } from "../shared/types";
 
 export interface Env {
   PORTAL_KV: KVNamespace;
   ASSETS?: Fetcher;
+  AI?: Ai;
   GITHUB_OWNER: string;
   GITHUB_REPO: string;
   GITHUB_BRANCH: string;
@@ -23,7 +24,7 @@ export interface StoredUserRecord {
   passwordHash: string;
   passwordSalt: string;
   passwordIterations: number;
-  role: MemberRole;
+  role: "member" | "admin";
   status: UserStatus;
   createdAt: string;
   updatedAt: string;
@@ -36,6 +37,13 @@ export interface AdminProfileRecord {
   avatarColor: string;
   avatarDataUrl?: string;
   updatedAt: string;
+}
+
+export interface ItemDescriptionOverride {
+  zh?: string;
+  en?: string;
+  source?: "manual" | "ai";
+  updatedAt?: string;
 }
 
 export interface SessionPayload {

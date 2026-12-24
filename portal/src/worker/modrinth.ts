@@ -250,25 +250,3 @@ export async function checkModUpdates(mods: PackModItem[]): Promise<ModUpdateChe
   );
   return results;
 }
-
-export async function fetchModrinthProjectDescriptions(projectIds: string[]): Promise<Map<string, string>> {
-  const unique = Array.from(new Set(projectIds.filter(Boolean)));
-  const out = new Map<string, string>();
-  if (unique.length === 0) return out;
-  try {
-    const url = `${MODRINTH_API}/projects?ids=${encodeURIComponent(JSON.stringify(unique))}`;
-    const res = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
-    if (!res.ok) return out;
-    const projects = (await res.json()) as Array<{ id?: string; description?: string }>;
-    if (Array.isArray(projects)) {
-      for (const proj of projects) {
-        if (proj?.id && typeof proj.description === "string" && proj.description.trim()) {
-          out.set(proj.id, proj.description.trim());
-        }
-      }
-    }
-  } catch {
-    // Non-fatal fallback
-  }
-  return out;
-}

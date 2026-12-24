@@ -3,7 +3,7 @@
   "short_name": "JustinTse257MTR",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f7fb",
+  "background_color": "#0b3c5d",
   "theme_color": "#BD013C",
   "icons": [
     {
@@ -14,7 +14,8 @@
     {
       "src": "/ftr-badge.png?v=ftr3",
       "sizes": "512x420",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

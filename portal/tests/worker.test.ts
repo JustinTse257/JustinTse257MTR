@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SITE_NAMES } from "../src/client/i18n";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
-import { buildAternosTodos, parsePwToml } from "../src/worker/github";
+import { buildAternosTodos, extractVersionFromFilename, parsePwToml } from "../src/worker/github";
 import { handleApiRequest } from "../src/worker/index";
 import { clampKvTtl, MIN_KV_TTL_SECONDS, putKvWithTtl } from "../src/worker/kv";
 import { detectMtr4Risk } from "../src/worker/modrinth";
@@ -200,7 +200,32 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
           return new Response(JSON.stringify(comment), { status: 201 });
         }
         if (url.includes("/actions/workflows/packwiz.yml/dispatches") && method === "POST") {
-          return new Response("", { status: 204 });
+          return new Response(null, { status: 204 });
+        }
+
+        // GitHub pack inventory mock (1 dual-side mod + 1 client-only mod)
+        if (url.includes("/git/trees/") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              tree: [
+                { path: "mods/minecraft-transit-railway.pw.toml", type: "blob" },
+                { path: "mods/paxi.pw.toml", type: "blob" }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/contents/mods/minecraft-transit-railway.pw.toml") && method === "GET") {
+          return new Response(
+            `name = "Minecraft Transit Railway"\nfilename = "MTR-fabric-1.19.4-3.2.2-hotfix-1.jar"\nside = "both"\n[download]\nurl = "https://cdn.modrinth.com/mtr.jar"\n[update.modrinth]\nmod-id = "XKPAmI6u"\nversion = "UT2U5yfn"\n`,
+            { status: 200 }
+          );
+        }
+        if (url.includes("/contents/mods/paxi.pw.toml") && method === "GET") {
+          return new Response(
+            `name = "Paxi"\nfilename = "Paxi-1.19.4-Fabric-3.2.0.jar"\nside = "client"\n[download]\nurl = "https://cdn.modrinth.com/paxi.jar"\n[option]\noptional = true\ndefault = true\ndescription = "Auto-load packs"\n[update.modrinth]\nmod-id = "CU0PAyzb"\nversion = "t0EvcKWk"\n`,
+            { status: 200 }
+          );
         }
 
         return new Response(JSON.stringify({ error: `Unmocked URL: ${method} ${url}` }), { status: 500 });
@@ -296,18 +321,16 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(memberAdminTry.status).toBe(403);
 
-    // 6. Owner logs in via unified login (default displayName "Admin" + ADMIN_PASSWORD), sees pendingCount = 1, approves 小明
+    // 6. Admin logs in, sees pendingCount = 1, approves 小明
     const adminLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName: "admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
     expect(adminLogin.status).toBe(200);
-    const adminLoginData = (await adminLogin.json()) as { user: { role: string } };
-    expect(adminLoginData.user.role).toBe("owner");
     const adminCookie = extractCookie(adminLogin);
 
     const listRes = await handleApiRequest(
@@ -557,7 +580,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.3" },
-        body: JSON.stringify({ displayName: "Alice", password: "password123" })
+        body: JSON.stringify({ mode: "member", displayName: "Alice", password: "password123" })
       }),
       env
     );
@@ -567,18 +590,18 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.4" },
-        body: JSON.stringify({ displayName: "AliceHK", password: "password123" })
+        body: JSON.stringify({ mode: "member", displayName: "AliceHK", password: "password123" })
       }),
       env
     );
     expect(newLogin.status).toBe(200);
 
-    // 7. Owner logs in via unified endpoint (default displayName "Admin" + ADMIN_PASSWORD), approves AliceHK
+    // 7. Admin login via unified endpoint, approves AliceHK, customizes own Admin profile & persists across re-login
     const adminLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.5" },
-        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
@@ -593,7 +616,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       env
     );
 
-    // AliceHK submits a suggestion
+    // AliceHK submits a suggestion -> GET /api/suggestions hydrates AliceHK's custom avatar
     const sugPost = await handleApiRequest(
       new Request("https://portal.example/api/suggestions", {
         method: "POST",
@@ -604,40 +627,27 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(sugPost.status).toBe(201);
 
-    // Unauthenticated GET /api/suggestions MUST anonymize submitter identity & hide custom avatar
+    // Approved member sees real submitterName + custom avatar; unauthenticated guest sees anonymized entry
     const guestBoardRes = await handleApiRequest(new Request("https://portal.example/api/suggestions"), env);
     expect(guestBoardRes.status).toBe(200);
-    const guestBoardData = (await guestBoardRes.json()) as {
-      items: Array<{
-        submitterName: string;
-        submitterAnonymous?: boolean;
-        submitterId?: string;
-        submitterAvatarUrl?: string;
-        upvoters: string[];
-      }>;
+    const guestBoard = (await guestBoardRes.json()) as {
+      items: Array<{ submitterName: string; submitterAvatarUrl?: string; isAnonymous?: boolean; upvoters: string[] }>;
     };
-    expect(guestBoardData.items[0].submitterName).toBe("已驗證會員");
-    expect(guestBoardData.items[0].submitterAnonymous).toBe(true);
-    expect(guestBoardData.items[0].submitterId).toBeUndefined();
-    expect(guestBoardData.items[0].submitterAvatarUrl).toBeUndefined();
-    expect(guestBoardData.items[0].upvoters).toEqual([]);
+    expect(guestBoard.items[0].isAnonymous).toBe(true);
+    expect(guestBoard.items[0].submitterName).toBe("已驗證會員");
+    expect(guestBoard.items[0].submitterAvatarUrl).toBeUndefined();
+    expect(guestBoard.items[0].upvoters).toEqual([]);
 
-    // Authenticated approved member GET /api/suggestions hydrates real displayName & custom avatar
-    const memberBoardRes = await handleApiRequest(
+    const boardRes = await handleApiRequest(
       new Request("https://portal.example/api/suggestions", { headers: { Cookie: cookieA } }),
       env
     );
-    expect(memberBoardRes.status).toBe(200);
-    const boardData = (await memberBoardRes.json()) as {
-      items: Array<{
-        submitterName: string;
-        submitterAnonymous?: boolean;
-        submitterAvatarUrl?: string;
-        submitterAvatarColor?: string;
-      }>;
+    expect(boardRes.status).toBe(200);
+    const boardData = (await boardRes.json()) as {
+      items: Array<{ submitterName: string; submitterAvatarUrl?: string; submitterAvatarColor?: string; isAnonymous?: boolean }>;
     };
+    expect(boardData.items[0].isAnonymous).toBe(false);
     expect(boardData.items[0].submitterName).toBe("AliceHK");
-    expect(boardData.items[0].submitterAnonymous).toBe(false);
     expect(boardData.items[0].submitterAvatarUrl).toBe(validAvatar);
     expect(boardData.items[0].submitterAvatarColor).toBe("#0F766E");
 
@@ -665,13 +675,13 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(adminDup.status).toBe(409);
 
-    // Owner updates own display name to JT257 & custom avatar -> reflected in /api/auth/me and unified login
+    // Owner updates own display name & avatar -> reflected in /api/auth/me and unified login with new name
     const adminEdit = await handleApiRequest(
       new Request("https://portal.example/api/auth/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
-          displayName: "JT257",
+          displayName: "站長 Justin",
           avatarColor: "#BD013C",
           avatarDataUrl: validAvatar
         })
@@ -689,76 +699,118 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       user: { displayName: string; role: string; avatarDataUrl?: string };
     };
     expect(adminMeData.user.role).toBe("owner");
-    expect(adminMeData.user.displayName).toBe("JT257");
+    expect(adminMeData.user.displayName).toBe("站長 Justin");
     expect(adminMeData.user.avatarDataUrl).toBe(validAvatar);
 
-    // Old default name "Admin" no longer logs in after owner renamed to "JT257"
-    const oldOwnerNameLogin = await handleApiRequest(
+    // Unified login (no mode needed!) with Owner's customized display name (case-insensitive) + ADMIN_PASSWORD
+    const ownerUnifiedLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.6" },
-        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ displayName: "站長 justin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
-    expect(oldOwnerNameLogin.status).toBe(401);
-
-    // Re-login as owner via new displayName (case-insensitive "jt257") + ADMIN_PASSWORD returns owner role & custom profile
-    const adminRelogin = await handleApiRequest(
-      new Request("https://portal.example/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.7" },
-        body: JSON.stringify({ displayName: "jt257", password: env.ADMIN_PASSWORD })
-      }),
-      env
-    );
-    expect(adminRelogin.status).toBe(200);
-    const adminReloginData = (await adminRelogin.json()) as {
+    expect(ownerUnifiedLogin.status).toBe(200);
+    const ownerReloginData = (await ownerUnifiedLogin.json()) as {
       user: { displayName: string; role: string; avatarDataUrl?: string };
     };
-    expect(adminReloginData.user.role).toBe("owner");
-    expect(adminReloginData.user.displayName).toBe("JT257");
-    expect(adminReloginData.user.avatarDataUrl).toBe(validAvatar);
+    expect(ownerReloginData.user.role).toBe("owner");
+    expect(ownerReloginData.user.displayName).toBe("站長 Justin");
+    expect(ownerReloginData.user.avatarDataUrl).toBe(validAvatar);
   });
 
-  it("supports multi-tier Owner -> Delegated Admin -> Member permissions and blocks privilege escalation with 403", async () => {
-    // 1. Register two members: ModHelper (will be promoted to admin) and RegularUser
-    const regHelper = await handleApiRequest(
+  it("enforces 5-tier RBAC: pending auto-login & board redaction, unified owner login, owner role promotion/demotion, and 403 for delegated admin role changes", async () => {
+    // 1. Register pending user "PendingKid" -> auto-logged in with cookie, and can also sign in again via /api/auth/login
+    const regPending = await handleApiRequest(
       new Request("https://portal.example/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.1" },
-        body: JSON.stringify({ displayName: "ModHelper", password: "helperPass123", inviteCode: "MTR322" })
+        body: JSON.stringify({ displayName: "PendingKid", password: "password123", inviteCode: "MTR322" })
       }),
       env
     );
-    const regRegular = await handleApiRequest(
-      new Request("https://portal.example/api/auth/register", {
+    expect(regPending.status).toBe(201);
+    const pendingLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.2" },
-        body: JSON.stringify({ displayName: "RegularUser", password: "regularPass123", inviteCode: "MTR322" })
+        body: JSON.stringify({ displayName: "PendingKid", password: "password123" })
       }),
       env
     );
-    expect(regHelper.status).toBe(201);
-    expect(regRegular.status).toBe(201);
-    const helperUser = ((await regHelper.json()) as { user: { id: string } }).user;
-    const regularUser = ((await regRegular.json()) as { user: { id: string } }).user;
+    expect(pendingLogin.status).toBe(200);
+    const pendingCookie = extractCookie(pendingLogin);
 
-    // 2. Owner logs in with default displayName "Admin" + ADMIN_PASSWORD
+    // Pending user gets 403 when trying to submit suggestion
+    const pendingPost = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: pendingCookie },
+        body: JSON.stringify({ type: "mod", targetName: "BlockedMod" })
+      }),
+      env
+    );
+    expect(pendingPost.status).toBe(403);
+
+    // 2. Owner logs in via unified form using default displayName "admin" (case-insensitive) + ADMIN_PASSWORD
     const ownerLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.3" },
-        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ displayName: "admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
     expect(ownerLogin.status).toBe(200);
+    const ownerData = (await ownerLogin.json()) as { user: { role: string } };
+    expect(ownerData.user.role).toBe("owner");
     const ownerCookie = extractCookie(ownerLogin);
 
-    // Cannot promote pending member to admin before approval -> 400
+    // Owner submits a suggestion so we can verify pending user sees it anonymized
+    await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ type: "mod", targetName: "SecretMod" })
+      }),
+      env
+    );
+    const pendingBoard = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", { headers: { Cookie: pendingCookie } }),
+      env
+    );
+    const pendingBoardData = (await pendingBoard.json()) as {
+      items: Array<{ submitterName: string; isAnonymous?: boolean; submitterAvatarUrl?: string }>;
+    };
+    expect(pendingBoardData.items[0].isAnonymous).toBe(true);
+    expect(pendingBoardData.items[0].submitterName).toBe("已驗證會員");
+    expect(pendingBoardData.items[0].submitterAvatarUrl).toBeUndefined();
+
+    // 3. Register two members, approve them, and promote Helper to delegated "admin"
+    const regHelper = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.4" },
+        body: JSON.stringify({ displayName: "HelperMod", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const helperId = ((await regHelper.json()) as { user: { id: string } }).user.id;
+
+    const regOther = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.5" },
+        body: JSON.stringify({ displayName: "RegularJoe", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const otherId = ((await regOther.json()) as { user: { id: string } }).user.id;
+
+    // Cannot promote pending user before approval -> 400
     const promotePending = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+      new Request(`https://portal.example/api/admin/users/${helperId}/role`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: ownerCookie },
         body: JSON.stringify({ role: "admin" })
@@ -767,16 +819,24 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(promotePending.status).toBe(400);
 
-    // Approve ModHelper and promote to delegated admin
+    // Approve both, then promote HelperMod to admin
     await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${helperUser.id}/approve`, {
+      new Request(`https://portal.example/api/admin/users/${helperId}/approve`, {
         method: "POST",
         headers: { Cookie: ownerCookie }
       }),
       env
     );
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${otherId}/approve`, {
+        method: "POST",
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+
     const promoteOk = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+      new Request(`https://portal.example/api/admin/users/${helperId}/role`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: ownerCookie },
         body: JSON.stringify({ role: "admin" })
@@ -784,81 +844,261 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       env
     );
     expect(promoteOk.status).toBe(200);
-    const promotedData = (await promoteOk.json()) as { user: { role: string } };
-    expect(promotedData.user.role).toBe("admin");
 
-    // 3. Delegated admin logs in via the SAME unified login form using their own member credentials
+    // HelperMod signs in via unified form and automatically gets role="admin" + admin panel access
     const helperLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.4" },
-        body: JSON.stringify({ displayName: "ModHelper", password: "helperPass123" })
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.6" },
+        body: JSON.stringify({ displayName: "HelperMod", password: "password123" })
       }),
       env
     );
     expect(helperLogin.status).toBe(200);
-    const helperLoginData = (await helperLogin.json()) as { user: { role: string; displayName: string } };
+    const helperLoginData = (await helperLogin.json()) as { user: { role: string } };
     expect(helperLoginData.user.role).toBe("admin");
-    expect(helperLoginData.user.displayName).toBe("ModHelper");
     const helperCookie = extractCookie(helperLogin);
 
-    // 4. Delegated admin can access /api/admin/users and approve normal pending accounts
-    const helperList = await handleApiRequest(
+    const helperUsersList = await handleApiRequest(
       new Request("https://portal.example/api/admin/users", { headers: { Cookie: helperCookie } }),
       env
     );
-    expect(helperList.status).toBe(200);
-    const helperListData = (await helperList.json()) as { owner: { role: string }; pendingCount: number };
-    expect(helperListData.owner.role).toBe("owner");
-    expect(helperListData.pendingCount).toBe(1);
+    expect(helperUsersList.status).toBe(200);
 
-    const helperApproveRegular = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${regularUser.id}/approve`, {
-        method: "POST",
-        headers: { Cookie: helperCookie }
-      }),
-      env
-    );
-    expect(helperApproveRegular.status).toBe(200);
-
-    // 5. Delegated admin attempting to change ANY role -> 403
-    const escalRole = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${regularUser.id}/role`, {
+    // Delegated admin attempting to change roles MUST receive 403!
+    const delegatedRoleAttempt = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${otherId}/role`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: helperCookie },
         body: JSON.stringify({ role: "admin" })
       }),
       env
     );
-    expect(escalRole.status).toBe(403);
+    expect(delegatedRoleAttempt.status).toBe(403);
 
-    // Delegated admin attempting to disable/delete another admin account -> 403
-    const escalDisableSelf = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${helperUser.id}/status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: helperCookie },
-        body: JSON.stringify({ status: "disabled" })
-      }),
-      env
-    );
-    expect(escalDisableSelf.status).toBe(403);
-
-    // 6. Owner revokes delegated admin back to member -> existing session immediately loses /api/admin/* access (403)
-    const revokeRes = await handleApiRequest(
-      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+    // Owner demotes HelperMod back to member -> immediate 403 on admin endpoints
+    const demoteOk = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperId}/role`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: ownerCookie },
         body: JSON.stringify({ role: "member" })
       }),
       env
     );
-    expect(revokeRes.status).toBe(200);
+    expect(demoteOk.status).toBe(200);
 
-    const revokedAdminCheck = await handleApiRequest(
+    const helperAfterDemote = await handleApiRequest(
       new Request("https://portal.example/api/admin/users", { headers: { Cookie: helperCookie } }),
       env
     );
-    expect(revokedAdminCheck.status).toBe(403);
+    expect(helperAfterDemote.status).toBe(403);
+  });
+
+  it("blocks marking dual-side mods optional, supports client-only optional mods, extracts compact versions, and applies KV custom descriptions & Workers AI with safe fallback", async () => {
+    // 1. Compact version extraction checks
+    expect(extractVersionFromFilename("MTR-fabric-1.19.4-3.2.2-hotfix-1.jar", "minecraft-transit-railway")).toBe("3.2.2-hotfix-1");
+    expect(extractVersionFromFilename("RCC-fabric-1.19.4-1.0.0-unofficial-7-SNAPSHOT-2-Fix-1.jar", "reality-city-construction")).toBe("1.0.0-unofficial-7");
+    expect(extractVersionFromFilename("[MTR3]fangsu-mc1.19.4-FABRIC-1.6.0-build20261211075745.jar", "fangsu-mtr-addon")).toBe("MTR3 1.6.0");
+    expect(extractVersionFromFilename("MTR-MSD-Addon-fabric-1.19.4-3.2.2-1.3.4-enhancement-1.jar", "station-decoration")).toBe("1.3.4-enhancement-1");
+    expect(extractVersionFromFilename("MTR-LU-Addon-fabric-1.19.4-2.1.2-hotfix2.jar", "the-tube")).toBe("2.1.2-hotfix2");
+    expect(extractVersionFromFilename("MTR-ANTE-1.1.0+1.19.4.jar", "mtr-ante")).toBe("1.1.0");
+    expect(extractVersionFromFilename("Paxi-1.19.4-Fabric-3.2.0.jar", "paxi")).toBe("3.2.0");
+
+    // 2. parsePwToml parses [option] section cleanly
+    const optParsed = parsePwToml(`
+name = "Paxi"
+filename = "Paxi-1.19.4-Fabric-3.2.0.jar"
+side = "client"
+[option]
+optional = true
+default = false
+description = "Optional client loader"
+`);
+    expect(optParsed.optional).toBe(true);
+    expect(optParsed.optionalDefault).toBe(false);
+    expect(optParsed.optionalDescription).toBe("Optional client loader");
+
+    // Owner login
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "5.5.5.1" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // 3. Reject setting dual-side (both) mod as optional via set_optional or modrinth_add -> 400
+    const blockBothSetOpt = await handleApiRequest(
+      new Request("https://portal.example/api/admin/batch-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          operations: [
+            {
+              op: "set_optional",
+              path: "mods/minecraft-transit-railway.pw.toml",
+              optional: true,
+              default: true
+            }
+          ]
+        })
+      }),
+      env
+    );
+    expect(blockBothSetOpt.status).toBe(400);
+
+    const blockBothAddOpt = await handleApiRequest(
+      new Request("https://portal.example/api/admin/batch-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          operations: [
+            {
+              op: "modrinth_add",
+              url: "https://modrinth.com/mod/foo/version/1",
+              side: "both",
+              optional: true
+            }
+          ]
+        })
+      }),
+      env
+    );
+    expect(blockBothAddOpt.status).toBe(400);
+
+    // Allow client-only mod to be marked optional -> 200
+    const allowClientOpt = await handleApiRequest(
+      new Request("https://portal.example/api/admin/batch-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          operations: [
+            {
+              op: "set_optional",
+              path: "mods/paxi.pw.toml",
+              side: "client",
+              optional: true,
+              default: true,
+              description: "Auto-load server resource packs"
+            }
+          ]
+        })
+      }),
+      env
+    );
+    expect(allowClientOpt.status).toBe(200);
+
+    // 4. KV custom description overrides built-in description in GET /api/pack
+    const packBefore = await handleApiRequest(new Request("https://portal.example/api/pack"), env);
+    expect(packBefore.status).toBe(200);
+    const packBeforeData = (await packBefore.json()) as {
+      mods: Array<{ path: string; descriptionZh?: string; descriptionEn?: string; optional?: boolean }>;
+    };
+    const mtrBefore = packBeforeData.mods.find((m) => m.path === "mods/minecraft-transit-railway.pw.toml");
+    const paxiBefore = packBeforeData.mods.find((m) => m.path === "mods/paxi.pw.toml");
+    expect(mtrBefore?.descriptionZh).toContain("MTR 3.2.2");
+    expect(paxiBefore?.optional).toBe(true);
+
+    const saveManual = await handleApiRequest(
+      new Request("https://portal.example/api/admin/descriptions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          path: "mods/minecraft-transit-railway.pw.toml",
+          zh: "手動自訂嘅 MTR 核心鐵路簡介",
+          en: "Custom admin summary for MTR core"
+        })
+      }),
+      env
+    );
+    expect(saveManual.status).toBe(200);
+
+    const packAfter = await handleApiRequest(new Request("https://portal.example/api/pack"), env);
+    const packAfterData = (await packAfter.json()) as {
+      mods: Array<{ path: string; descriptionZh?: string; descriptionEn?: string }>;
+    };
+    const mtrAfter = packAfterData.mods.find((m) => m.path === "mods/minecraft-transit-railway.pw.toml");
+    expect(mtrAfter?.descriptionZh).toBe("手動自訂嘅 MTR 核心鐵路簡介");
+    expect(mtrAfter?.descriptionEn).toBe("Custom admin summary for MTR core");
+
+    // 5. Workers AI safe degradation when env.AI is NOT bound -> 200 with usedAi: false
+    const noAiRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/generate-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          name: "Zoomify",
+          kind: "mod",
+          rawDescription: "A modern zoom mod with smooth camera transitions."
+        })
+      }),
+      { ...env, AI: undefined }
+    );
+    expect(noAiRes.status).toBe(200);
+    const noAiData = (await noAiRes.json()) as { usedAi: boolean; zh: string; en: string; fallbackReason?: string };
+    expect(noAiData.usedAi).toBe(false);
+    expect(noAiData.en).toContain("zoom");
+    expect(noAiData.fallbackReason).toBeTruthy();
+
+    // 6. Workers AI mocked binding generates bilingual summary, saves to KV, and NEVER overwrites manual edits
+    const mockAiRun = vi.fn(async () => ({
+      response: JSON.stringify({
+        zh: "提供流暢的鏡頭縮放與望遠鏡視野輔助",
+        en: "Smooth camera zoom utility for inspecting distant builds"
+      })
+    }));
+    const envWithAi: Env = {
+      ...env,
+      AI: { run: mockAiRun } as unknown as Ai
+    };
+
+    const aiGenRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/generate-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          path: "mods/paxi.pw.toml",
+          name: "Zoomify",
+          kind: "mod",
+          save: true
+        })
+      }),
+      envWithAi
+    );
+    expect(aiGenRes.status).toBe(200);
+    const aiGenData = (await aiGenRes.json()) as { usedAi: boolean; zh: string; en: string; saved: boolean; skippedManual: boolean };
+    expect(aiGenData.usedAi).toBe(true);
+    expect(aiGenData.saved).toBe(true);
+    expect(aiGenData.skippedManual).toBe(false);
+    expect(aiGenData.zh).toBe("提供流暢的鏡頭縮放與望遠鏡視野輔助");
+
+    // Trying to AI-save over a manually edited item MUST skip without overwriting
+    const aiTryOverwriteManual = await handleApiRequest(
+      new Request("https://portal.example/api/admin/generate-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          path: "mods/minecraft-transit-railway.pw.toml",
+          name: "Minecraft Transit Railway",
+          kind: "mod",
+          save: true
+        })
+      }),
+      envWithAi
+    );
+    const aiSkipData = (await aiTryOverwriteManual.json()) as { saved: boolean; skippedManual: boolean };
+    expect(aiSkipData.saved).toBe(false);
+    expect(aiSkipData.skippedManual).toBe(true);
+
+    const packCheckManual = await handleApiRequest(new Request("https://portal.example/api/pack"), envWithAi);
+    const packCheckData = (await packCheckManual.json()) as {
+      mods: Array<{ path: string; descriptionZh?: string }>;
+    };
+    expect(packCheckData.mods.find((m) => m.path === "mods/minecraft-transit-railway.pw.toml")?.descriptionZh).toBe(
+      "手動自訂嘅 MTR 核心鐵路簡介"
+    );
   });
 });
 

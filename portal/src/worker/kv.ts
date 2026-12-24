@@ -1,11 +1,12 @@
-import type { MemberRole, PublicUser, UserStatus } from "../shared/types";
+import type { PublicUser, UserStatus } from "../shared/types";
 import { getInitials, hashPassword, pickAvatarColor } from "./crypto";
-import type { AdminProfileRecord, StoredUserRecord } from "./types";
+import type { AdminProfileRecord, ItemDescriptionOverride, StoredUserRecord } from "./types";
 
 const USERS_INDEX_KEY = "users:index";
 const USER_KEY_PREFIX = "user:id:";
 const NAME_KEY_PREFIX = "user:name:";
 const ADMIN_PROFILE_KEY = "admin:profile";
+const DESCRIPTIONS_KEY = "pack:descriptions:v1";
 const RATELIMIT_PREFIX = "ratelimit:";
 
 export const MIN_KV_TTL_SECONDS = 60;
@@ -353,6 +354,8 @@ export async function updateMemberStatus(
   const updated: StoredUserRecord = {
     ...existing,
     status,
+    // Automatically demote if account is disabled
+    role: status === "disabled" ? "member" : existing.role === "admin" ? "admin" : "member",
     updatedAt: new Date().toISOString()
   };
   await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
@@ -362,17 +365,75 @@ export async function updateMemberStatus(
 export async function updateMemberRole(
   kv: KVNamespace,
   id: string,
-  role: MemberRole
-): Promise<StoredUserRecord | null> {
+  role: "member" | "admin"
+): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
   const existing = await getUserById(kv, id);
-  if (!existing) return null;
+  if (!existing) {
+    return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
+  }
+  if (role === "admin" && existing.status !== "approved") {
+    return {
+      ok: false,
+      status: 400,
+      error: "僅可將已批核會員設為管理員 / Only approved members can be promoted to admin."
+    };
+  }
   const updated: StoredUserRecord = {
     ...existing,
     role,
     updatedAt: new Date().toISOString()
   };
   await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
-  return updated;
+  return { ok: true, user: updated };
+}
+
+export async function getCustomDescriptions(kv: KVNamespace): Promise<Record<string, ItemDescriptionOverride>> {
+  const raw = await kv.get(DESCRIPTIONS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, ItemDescriptionOverride>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setCustomDescription(
+  kv: KVNamespace,
+  itemPath: string,
+  zhRaw?: string,
+  enRaw?: string,
+  options?: { source?: "manual" | "ai"; onlyIfNotManual?: boolean }
+): Promise<
+  | { ok: true; skipped?: boolean; map: Record<string, ItemDescriptionOverride> }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanPath = String(itemPath || "").trim();
+  if (!/^(mods|config\/paxi\/resourcepacks|resourcepacks)\/[^/\\]+$/.test(cleanPath) || cleanPath.includes("..")) {
+    return { ok: false, status: 400, error: "無效的項目路徑 / Invalid item path." };
+  }
+  const zh = typeof zhRaw === "string" ? zhRaw.trim().slice(0, 200) : "";
+  const en = typeof enRaw === "string" ? enRaw.trim().slice(0, 200) : "";
+
+  const current = await getCustomDescriptions(kv);
+  const existing = current[cleanPath];
+  // Never overwrite an admin's manual description when running background AI auto-generation
+  if (options?.onlyIfNotManual && existing && (existing.source ?? "manual") === "manual" && (existing.zh || existing.en)) {
+    return { ok: true, skipped: true, map: current };
+  }
+
+  if (!zh && !en) {
+    delete current[cleanPath];
+  } else {
+    current[cleanPath] = {
+      zh: zh || undefined,
+      en: en || undefined,
+      source: options?.source || "manual",
+      updatedAt: new Date().toISOString()
+    };
+  }
+  await kv.put(DESCRIPTIONS_KEY, JSON.stringify(current));
+  return { ok: true, skipped: false, map: current };
 }
 
 export async function resetMemberPassword(
