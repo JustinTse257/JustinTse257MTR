@@ -1093,6 +1093,15 @@ details[open] > summary .details-chevron {
   border-color: var(--navy);
 }
 
+.input:disabled,
+.input-disabled-muted {
+  background: #edf2f7;
+  color: var(--muted);
+  border-color: #d2dce8;
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
 .input-sm {
   width: auto;
   min-width: 140px;
@@ -1578,6 +1587,53 @@ details[open] > summary .details-chevron {
 .member-row-pending {
   border-color: #f6c46a;
   background: #fffbeb;
+}
+
+.custom-finding-warn {
+  border-color: #f4cc70;
+  background: #fffbeb;
+}
+
+.dismissed-disclosure {
+  margin-top: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.dismissed-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.62rem 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dismissed-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dismissed-summary:hover {
+  background: #eef3f9;
+  color: var(--navy);
+}
+
+.dismissed-summary:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.dismissed-body {
+  border-top: 1px solid var(--border);
+  padding: 0.7rem 0.8rem;
+  background: #ffffff;
 }
 
 .member-id {

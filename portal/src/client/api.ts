@@ -1,6 +1,9 @@
 import type {
   AternosTodoItem,
   BatchOperation,
+  CustomFileLookupResult,
+  CustomFilesScanResponse,
+  DismissedCustomScanRecord,
   ModrinthSearchPageResponse,
   ModrinthVersionOption,
   ModUpdateCheckItem,
@@ -81,11 +84,18 @@ export const api = {
     return req<ModrinthSearchPageResponse>(`/api/modrinth/search?${qs.toString()}`);
   },
 
-  getModrinthVersions: (projectId: string, type: "mod" | "resourcepack", only1194 = true, slug?: string) => {
+  getModrinthVersions: (
+    projectIdOrSlug: string,
+    type: "mod" | "resourcepack",
+    only1194 = true,
+    slug?: string,
+    signal?: AbortSignal
+  ) => {
     const qs = new URLSearchParams({ type, only1194: only1194 ? "1" : "0" });
     if (slug) qs.set("slug", slug);
-    return req<{ versions: ModrinthVersionOption[] }>(
-      `/api/modrinth/versions/${encodeURIComponent(projectId)}?${qs.toString()}`
+    return req<{ projectId: string; slug: string; type: "mod" | "resourcepack"; versions: ModrinthVersionOption[] }>(
+      `/api/modrinth/project/${encodeURIComponent(projectIdOrSlug)}/versions?${qs.toString()}`,
+      { signal }
     );
   },
 
@@ -168,6 +178,47 @@ export const api = {
     }),
 
   adminCheckUpdates: () => req<{ checkedAt: string; updates: ModUpdateCheckItem[] }>("/api/admin/check-updates"),
+
+  adminModrinthLookup: (payload: {
+    sha512?: string;
+    filename: string;
+    name?: string;
+    kind?: "mod" | "resourcepack";
+    currentVersion?: string;
+    fileDate?: string;
+  }) =>
+    req<{ ok: boolean; lookup: CustomFileLookupResult }>("/api/admin/modrinth-lookup", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  adminScanCustomFiles: () => req<CustomFilesScanResponse>("/api/admin/scan-custom-files"),
+
+  adminListDismissedCustomScans: () =>
+    req<{ dismissed: DismissedCustomScanRecord[] }>("/api/admin/custom-scan/dismissed"),
+
+  adminDismissCustomScan: (payload: {
+    path: string;
+    name?: string;
+    kind?: "mod" | "resourcepack";
+    reason?: string;
+  }) =>
+    req<{ ok: boolean; record: DismissedCustomScanRecord; dismissed: DismissedCustomScanRecord[] }>(
+      "/api/admin/custom-scan/dismiss",
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    ),
+
+  adminRestoreCustomScan: (path: string) =>
+    req<{ ok: boolean; restored: boolean; dismissed: DismissedCustomScanRecord[] }>(
+      "/api/admin/custom-scan/restore",
+      {
+        method: "POST",
+        body: JSON.stringify({ path })
+      }
+    ),
 
   adminUploadRelease: (file: File) => {
     const fd = new FormData();

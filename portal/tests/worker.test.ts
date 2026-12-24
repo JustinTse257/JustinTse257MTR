@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SITE_NAMES } from "../src/client/i18n";
+import { getDict, SITE_NAMES } from "../src/client/i18n";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
 import { buildAternosTodos, extractVersionFromFilename, parsePwToml } from "../src/worker/github";
 import { handleApiRequest } from "../src/worker/index";
 import { clampKvTtl, MIN_KV_TTL_SECONDS, putKvWithTtl } from "../src/worker/kv";
-import { detectMtr4Risk } from "../src/worker/modrinth";
+import { compareLocalVsModrinth, detectMtr4Risk, extractEmbeddedBuildDate, parseComparableVersion } from "../src/worker/modrinth";
 import type { Env } from "../src/worker/types";
 
 class MemoryKV {
@@ -1575,7 +1575,627 @@ description = "Optional client loader"
     expect(clTtl).toBeDefined();
     expect(clTtl!.ttl).toBeGreaterThanOrEqual(60);
   });
+
+  it("queries GET /api/modrinth/project/:idOrSlug/versions with 1.19.4+fabric filtering, MTR 4 risk flags, and resourcepack all-versions option", async () => {
+    const requestedUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.startsWith("https://api.modrinth.com/v2/project/")) {
+          requestedUrls.push(url);
+          if (url.includes("/project/jcm/version")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  id: "ver_jcm_122",
+                  project_id: "lQqKCDhg",
+                  version_number: "1.19.4-1.2.2",
+                  name: "JCM 1.2.2",
+                  version_type: "release",
+                  date_published: "2025-05-01T00:00:00Z",
+                  loaders: ["fabric"],
+                  game_versions: ["1.19.4"],
+                  files: [{ filename: "Joban-Client-Mod-1.19.4-1.2.2.jar", url: "https://cdn.modrinth.com/jcm122.jar", primary: true }]
+                },
+                {
+                  id: "ver_jcm_200",
+                  project_id: "lQqKCDhg",
+                  version_number: "2.0.0+1.19.4",
+                  name: "JCM 2.0.0 for MTR 4",
+                  version_type: "release",
+                  date_published: "2026-01-10T00:00:00Z",
+                  loaders: ["fabric"],
+                  game_versions: ["1.19.4"],
+                  files: [{ filename: "JCM-2.0.0.jar", url: "https://cdn.modrinth.com/jcm200.jar", primary: true }]
+                }
+              ]),
+              { status: 200 }
+            );
+          }
+          if (url.includes("/project/hk-signage-rp/version")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  id: "rp_v1",
+                  project_id: "rp123",
+                  version_number: "1.0.0",
+                  name: "HK Signage 1.0",
+                  version_type: "release",
+                  date_published: "2026-02-01T00:00:00Z",
+                  loaders: ["minecraft"],
+                  game_versions: ["1.19.4", "1.20.1"],
+                  files: [{ filename: "hk-signage.zip", url: "https://cdn.modrinth.com/hk.zip", primary: true }]
+                }
+              ]),
+              { status: 200 }
+            );
+          }
+        }
+        return baseFetch(input, init);
+      })
+    );
+
+    // 1. Mod versions endpoint enforces loaders=["fabric"] & game_versions=["1.19.4"] and returns required fields sorted newest-first
+    const modRes = await handleApiRequest(
+      new Request("https://portal.example/api/modrinth/project/jcm/versions?type=mod&slug=jcm"),
+      env
+    );
+    expect(modRes.status).toBe(200);
+    const modData = (await modRes.json()) as {
+      projectId: string;
+      versions: Array<{ id: string; version_number: string; date_published: string; url: string; isMtr4Risk: boolean }>;
+    };
+    expect(modData.projectId).toBe("jcm");
+    expect(modData.versions.length).toBe(2);
+    expect(modData.versions[0]).toMatchObject({
+      id: "ver_jcm_200",
+      version_number: "2.0.0+1.19.4",
+      date_published: "2026-01-10T00:00:00Z",
+      url: "https://modrinth.com/mod/jcm/version/ver_jcm_200",
+      isMtr4Risk: true
+    });
+    expect(modData.versions[1]).toMatchObject({
+      id: "ver_jcm_122",
+      version_number: "1.19.4-1.2.2",
+      date_published: "2025-05-01T00:00:00Z",
+      url: "https://modrinth.com/mod/jcm/version/ver_jcm_122",
+      isMtr4Risk: false
+    });
+    expect(requestedUrls[0]).toContain("loaders=%5B%22fabric%22%5D");
+    expect(requestedUrls[0]).toContain("game_versions=%5B%221.19.4%22%5D");
+
+    // 2. Resourcepack endpoint with only1194=0 omits game_versions filter
+    const rpRes = await handleApiRequest(
+      new Request("https://portal.example/api/modrinth/project/hk-signage-rp/versions?type=resourcepack&only1194=0&slug=hk-signage-rp"),
+      env
+    );
+    expect(rpRes.status).toBe(200);
+    const rpData = (await rpRes.json()) as {
+      versions: Array<{ id: string; version_number: string; url: string; isMtr4Risk: boolean }>;
+    };
+    expect(rpData.versions.length).toBe(1);
+    expect(rpData.versions[0].url).toBe("https://modrinth.com/resourcepack/hk-signage-rp/version/rp_v1");
+    expect(rpData.versions[0].isMtr4Risk).toBe(false);
+    expect(requestedUrls[1]).not.toContain("game_versions=");
+  });
+
+  it("performs SHA-512 fingerprint lookup, fallback name/version comparison (never downgrading newer local builds), and enforces clean option copy", async () => {
+    // 1. Verify option copy does NOT include '預設' or '(Default)'
+    const zh = getDict("zh");
+    const en = getDict("en");
+    expect(zh.installModeOptional).not.toMatch(/預設|Default/i);
+    expect(zh.installModeRequired).not.toMatch(/預設|Default/i);
+    expect(zh.optionalEnableLabel).not.toMatch(/預設|Default/i);
+    expect(zh.optionalDefaultLabel).not.toMatch(/預設|Default/i);
+    expect(en.installModeOptional).not.toMatch(/Default/i);
+    expect(en.installModeRequired).not.toMatch(/Default/i);
+    expect(en.optionalEnableLabel).not.toMatch(/Default/i);
+    expect(en.optionalDefaultLabel).not.toMatch(/Default/i);
+
+    // 2. Pure version & embedded date comparison unit assertions
+    expect(parseComparableVersion("fangsu-mc1.19.4-FABRIC-1.6.1.jar")).toEqual([1, 6, 1]);
+    expect(extractEmbeddedBuildDate("[MTR3]fangsu-1.6.0-build20261211075745.jar")).toBe("2026-12-11T00:00:00.000Z");
+    expect(
+      compareLocalVsModrinth({
+        localFilename: "my-mod-1.19.4-2.1.0.jar",
+        modrinthVersion: "2.0.5+1.19.4",
+        modrinthDate: "2026-01-01T00:00:00Z"
+      })
+    ).toBe("local_newer");
+    expect(
+      compareLocalVsModrinth({
+        localFilename: "my-mod-1.19.4-1.2.0.jar",
+        modrinthVersion: "1.5.0+1.19.4",
+        modrinthDate: "2026-05-01T00:00:00Z"
+      })
+    ).toBe("modrinth_newer");
+
+    const shaExact = "a".repeat(128);
+    const shaOld = "b".repeat(128);
+    const shaUnlisted = "c".repeat(128);
+
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+
+        // Exact SHA-512 match (latest version)
+        if (url.includes(`/v2/version_file/${shaExact}`)) {
+          return new Response(
+            JSON.stringify({
+              id: "ver_zoom_2",
+              project_id: "proj_zoom",
+              version_number: "2.9.0+1.19.4",
+              name: "Zoomify 2.9.0",
+              version_type: "release",
+              date_published: "2026-04-01T00:00:00Z",
+              loaders: ["fabric"],
+              game_versions: ["1.19.4"],
+              files: [{ filename: "Zoomify-2.9.0.jar", url: "https://cdn.modrinth.com/zoom.jar", primary: true }]
+            }),
+            { status: 200 }
+          );
+        }
+        // SHA-512 match on older version while newer version exists on Modrinth
+        if (url.includes(`/v2/version_file/${shaOld}`)) {
+          return new Response(
+            JSON.stringify({
+              id: "ver_zoom_1",
+              project_id: "proj_zoom",
+              version_number: "2.8.0+1.19.4",
+              name: "Zoomify 2.8.0",
+              version_type: "release",
+              date_published: "2026-01-01T00:00:00Z",
+              loaders: ["fabric"],
+              game_versions: ["1.19.4"],
+              files: [{ filename: "Zoomify-2.8.0.jar", url: "https://cdn.modrinth.com/zoom280.jar", primary: true }]
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes(`/v2/version_file/${shaUnlisted}`)) {
+          return new Response("Not found", { status: 404 });
+        }
+        if (url === "https://api.modrinth.com/v2/project/proj_zoom") {
+          return new Response(
+            JSON.stringify({
+              id: "proj_zoom",
+              slug: "zoomify",
+              title: "Zoomify",
+              project_type: "mod",
+              server_side: "unsupported",
+              client_side: "required"
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/project/proj_zoom/version")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "ver_zoom_2",
+                project_id: "proj_zoom",
+                version_number: "2.9.0+1.19.4",
+                name: "Zoomify 2.9.0",
+                version_type: "release",
+                date_published: "2026-04-01T00:00:00Z",
+                loaders: ["fabric"],
+                game_versions: ["1.19.4"],
+                files: [{ filename: "Zoomify-2.9.0.jar", url: "https://cdn.modrinth.com/zoom.jar", primary: true }]
+              },
+              {
+                id: "ver_zoom_1",
+                project_id: "proj_zoom",
+                version_number: "2.8.0+1.19.4",
+                name: "Zoomify 2.8.0",
+                version_type: "release",
+                date_published: "2026-01-01T00:00:00Z",
+                loaders: ["fabric"],
+                game_versions: ["1.19.4"],
+                files: [{ filename: "Zoomify-2.8.0.jar", url: "https://cdn.modrinth.com/zoom280.jar", primary: true }]
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        // Fallback name search for abandoned Modrinth mod where local file is newer
+        if (url.startsWith("https://api.modrinth.com/v2/search?query=RailSignage")) {
+          return new Response(
+            JSON.stringify({
+              hits: [
+                {
+                  project_id: "proj_rail",
+                  slug: "railsignage",
+                  title: "RailSignage",
+                  description: "Railway signs",
+                  project_type: "mod",
+                  server_side: "required",
+                  client_side: "required",
+                  downloads: 1200,
+                  author: "dev"
+                }
+              ],
+              total_hits: 1
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/project/proj_rail/version")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "ver_rail_100",
+                project_id: "proj_rail",
+                version_number: "1.0.0+1.19.4",
+                name: "RailSignage 1.0.0",
+                version_type: "release",
+                date_published: "2025-03-01T00:00:00Z",
+                loaders: ["fabric"],
+                game_versions: ["1.19.4"],
+                files: [{ filename: "RailSignage-1.0.0.jar", url: "https://cdn.modrinth.com/rail100.jar", primary: true }]
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        return baseFetch(input, init);
+      })
+    );
+
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "9.1.1.1" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // Invalid SHA-512 format -> 400
+    const badHashRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/modrinth-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ sha512: "not-a-valid-hash", filename: "test.jar" })
+      }),
+      env
+    );
+    expect(badHashRes.status).toBe(400);
+
+    // Case A: Exact SHA-512 match -> exact_match + client-only serverSide detected
+    const exactRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/modrinth-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ sha512: shaExact, filename: "Zoomify-2.9.0.jar", kind: "mod" })
+      }),
+      env
+    );
+    expect(exactRes.status).toBe(200);
+    const exactData = (await exactRes.json()) as {
+      lookup: { status: string; matchedBy: string; canSwitchToModrinth: boolean; project?: { serverSide?: string } };
+    };
+    expect(exactData.lookup.status).toBe("exact_match");
+    expect(exactData.lookup.matchedBy).toBe("sha512");
+    expect(exactData.lookup.canSwitchToModrinth).toBe(true);
+    expect(exactData.lookup.project?.serverSide).toBe("unsupported");
+
+    // Case B: Older SHA-512 match -> newer_on_modrinth pointing to latest safe version
+    const olderRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/modrinth-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ sha512: shaOld, filename: "Zoomify-2.8.0.jar", kind: "mod" })
+      }),
+      env
+    );
+    expect(olderRes.status).toBe(200);
+    const olderData = (await olderRes.json()) as {
+      lookup: { status: string; recommendedVersion?: { id: string; version_number: string }; canSwitchToModrinth: boolean };
+    };
+    expect(olderData.lookup.status).toBe("newer_on_modrinth");
+    expect(olderData.lookup.canSwitchToModrinth).toBe(true);
+    expect(olderData.lookup.recommendedVersion?.id).toBe("ver_zoom_2");
+
+    // Case C: SHA-512 miss + local version (1.4.0) newer than Modrinth latest (1.0.0) -> local_newer & canSwitchToModrinth=false
+    const newerLocalRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/modrinth-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          sha512: shaUnlisted,
+          filename: "RailSignage-fabric-1.19.4-1.4.0.jar",
+          kind: "mod",
+          fileDate: "2026-11-01T00:00:00Z"
+        })
+      }),
+      env
+    );
+    expect(newerLocalRes.status).toBe(200);
+    const newerLocalData = (await newerLocalRes.json()) as {
+      lookup: { status: string; matchedBy: string; canSwitchToModrinth: boolean; messageZh: string };
+    };
+    expect(newerLocalData.lookup.status).toBe("local_newer");
+    expect(newerLocalData.lookup.matchedBy).toBe("name");
+    expect(newerLocalData.lookup.canSwitchToModrinth).toBe(false);
+    expect(newerLocalData.lookup.messageZh).toContain("手上版本可能較新");
+  });
+
+  it("scans custom non-Modrinth .pw.toml files, persists cross-device KV dismiss & restore, and supports .jar release uploads", async () => {
+    const customSha = "d".repeat(128);
+    const localNewerSha = "e".repeat(128);
+
+    // Verify parsePwToml extracts hash & hash-format
+    const parsedWithHash = parsePwToml(`
+name = "Custom Mod"
+filename = "custom-mod-1.0.0.jar"
+side = "client"
+[download]
+url = "https://github.com/org/repo/releases/download/v1/custom-mod-1.0.0.jar"
+hash-format = "sha512"
+hash = "${customSha}"
+`);
+    expect(parsedWithHash.hashFormat).toBe("sha512");
+    expect(parsedWithHash.hash).toBe(customSha);
+
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method || "GET").toUpperCase();
+
+        if (url.includes("/git/trees/") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              tree: [
+                { path: "mods/minecraft-transit-railway.pw.toml", type: "blob" },
+                { path: "mods/custom-zoom.pw.toml", type: "blob" },
+                { path: "mods/custom-railsignage.pw.toml", type: "blob" }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/contents/mods/custom-zoom.pw.toml") && method === "GET") {
+          return new Response(
+            `name = "Custom Zoom"\nfilename = "Zoomify-2.9.0.jar"\nside = "client"\n[download]\nurl = "https://github.com/example/Zoomify-2.9.0.jar"\nhash-format = "sha512"\nhash = "${customSha}"\n`,
+            { status: 200 }
+          );
+        }
+        if (url.includes("/contents/mods/custom-railsignage.pw.toml") && method === "GET") {
+          return new Response(
+            `name = "RailSignage"\nfilename = "RailSignage-fabric-1.19.4-2.0.0.jar"\nside = "both"\n[download]\nurl = "https://github.com/example/RailSignage-2.0.0.jar"\nhash-format = "sha512"\nhash = "${localNewerSha}"\n`,
+            { status: 200 }
+          );
+        }
+        if (url.includes(`/v2/version_file/${customSha}`)) {
+          return new Response(
+            JSON.stringify({
+              id: "ver_z_290",
+              project_id: "proj_z",
+              version_number: "2.9.0+1.19.4",
+              name: "Zoomify 2.9.0",
+              version_type: "release",
+              date_published: "2026-04-01T00:00:00Z",
+              loaders: ["fabric"],
+              game_versions: ["1.19.4"],
+              files: [{ filename: "Zoomify-2.9.0.jar", url: "https://cdn.modrinth.com/z290.jar", primary: true }]
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes(`/v2/version_file/${localNewerSha}`)) {
+          return new Response("Not found", { status: 404 });
+        }
+        if (url === "https://api.modrinth.com/v2/project/proj_z") {
+          return new Response(
+            JSON.stringify({ id: "proj_z", slug: "zoomify", title: "Zoomify", project_type: "mod", server_side: "unsupported" }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/project/proj_z/version")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "ver_z_290",
+                project_id: "proj_z",
+                version_number: "2.9.0+1.19.4",
+                name: "Zoomify 2.9.0",
+                version_type: "release",
+                date_published: "2026-04-01T00:00:00Z",
+                loaders: ["fabric"],
+                game_versions: ["1.19.4"],
+                files: [{ filename: "Zoomify-2.9.0.jar", url: "https://cdn.modrinth.com/z290.jar", primary: true }]
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/search?query=RailSignage")) {
+          return new Response(
+            JSON.stringify({
+              hits: [
+                {
+                  project_id: "proj_rs",
+                  slug: "railsignage",
+                  title: "RailSignage",
+                  description: "Signs",
+                  project_type: "mod",
+                  server_side: "required",
+                  downloads: 500,
+                  author: "dev"
+                }
+              ],
+              total_hits: 1
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/project/proj_rs/version")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "ver_rs_100",
+                project_id: "proj_rs",
+                version_number: "1.0.0+1.19.4",
+                name: "RailSignage 1.0.0",
+                version_type: "release",
+                date_published: "2025-01-01T00:00:00Z",
+                loaders: ["fabric"],
+                game_versions: ["1.19.4"],
+                files: [{ filename: "RailSignage-1.0.0.jar", url: "https://cdn.modrinth.com/rs100.jar", primary: true }]
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        // GitHub Release upload mock for .jar
+        if (url.includes("/releases/tags/") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              id: 77,
+              html_url: "https://github.com/JustinTse257/JustinTse257MTR/releases/tag/resourcepacks",
+              upload_url: "https://uploads.github.com/repos/JustinTse257/JustinTse257MTR/releases/77/assets{?name,label}",
+              assets: []
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://uploads.github.com/") && method === "POST") {
+          const u = new URL(url);
+          const name = u.searchParams.get("name") || "file.jar";
+          return new Response(
+            JSON.stringify({
+              name,
+              browser_download_url: `https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/${name}`
+            }),
+            { status: 201 }
+          );
+        }
+        return baseFetch(input, init);
+      })
+    );
+
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "9.2.2.1" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // 1. Initial scan finds both non-Modrinth custom files (skips Modrinth-managed MTR)
+    const scan1 = await handleApiRequest(
+      new Request("https://portal.example/api/admin/scan-custom-files", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    expect(scan1.status).toBe(200);
+    const scan1Data = (await scan1.json()) as {
+      totalCustomFiles: number;
+      findings: Array<{ path: string; lookup: { status: string; canSwitchToModrinth: boolean } }>;
+      dismissed: unknown[];
+    };
+    expect(scan1Data.totalCustomFiles).toBe(2);
+    expect(scan1Data.findings.length).toBe(2);
+    expect(scan1Data.findings.find((f) => f.path === "mods/custom-zoom.pw.toml")?.lookup.status).toBe("exact_match");
+    expect(scan1Data.findings.find((f) => f.path === "mods/custom-railsignage.pw.toml")?.lookup.status).toBe("local_newer");
+    expect(scan1Data.findings.find((f) => f.path === "mods/custom-railsignage.pw.toml")?.lookup.canSwitchToModrinth).toBe(false);
+    expect(scan1Data.dismissed).toEqual([]);
+
+    // 2. Dismiss mods/custom-railsignage.pw.toml -> saved to KV & hidden from subsequent scans
+    const dismissRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/custom-scan/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ path: "mods/custom-railsignage.pw.toml", name: "RailSignage", kind: "mod" })
+      }),
+      env
+    );
+    expect(dismissRes.status).toBe(200);
+    const dismissData = (await dismissRes.json()) as { dismissed: Array<{ path: string; dismissedBy: string }> };
+    expect(dismissData.dismissed.length).toBe(1);
+    expect(dismissData.dismissed[0].path).toBe("mods/custom-railsignage.pw.toml");
+    expect(dismissData.dismissed[0].dismissedBy).toBe("Admin");
+
+    // Cross-device list endpoint returns the dismissed item
+    const dismissedListRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/custom-scan/dismissed", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    expect(dismissedListRes.status).toBe(200);
+    const dismissedListData = (await dismissedListRes.json()) as { dismissed: Array<{ path: string }> };
+    expect(dismissedListData.dismissed.map((d) => d.path)).toEqual(["mods/custom-railsignage.pw.toml"]);
+
+    // Subsequent scan automatically hides dismissed item
+    const scan2 = await handleApiRequest(
+      new Request("https://portal.example/api/admin/scan-custom-files", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    const scan2Data = (await scan2.json()) as {
+      findings: Array<{ path: string }>;
+      dismissed: Array<{ path: string }>;
+    };
+    expect(scan2Data.findings.map((f) => f.path)).toEqual(["mods/custom-zoom.pw.toml"]);
+    expect(scan2Data.dismissed.map((d) => d.path)).toEqual(["mods/custom-railsignage.pw.toml"]);
+
+    // 3. Restore dismissed item -> removed from KV and reappears on scan
+    const restoreRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/custom-scan/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ path: "mods/custom-railsignage.pw.toml" })
+      }),
+      env
+    );
+    expect(restoreRes.status).toBe(200);
+    const restoreData = (await restoreRes.json()) as { restored: boolean; dismissed: unknown[] };
+    expect(restoreData.restored).toBe(true);
+    expect(restoreData.dismissed).toEqual([]);
+
+    const scan3 = await handleApiRequest(
+      new Request("https://portal.example/api/admin/scan-custom-files", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    const scan3Data = (await scan3.json()) as { findings: Array<{ path: string }> };
+    expect(scan3Data.findings.length).toBe(2);
+
+    // 4. Upload .jar custom mod via /api/admin/upload-release succeeds, invalid extension fails with 400
+    const fdJar = new FormData();
+    fdJar.append("file", new File([new Uint8Array([80, 75, 3, 4])], "custom-addon-1.0.jar", { type: "application/java-archive" }));
+    const jarUpRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/upload-release", {
+        method: "POST",
+        headers: { Cookie: ownerCookie },
+        body: fdJar
+      }),
+      env
+    );
+    expect(jarUpRes.status).toBe(201);
+    const jarUpData = (await jarUpRes.json()) as { assetName: string; downloadUrl: string };
+    expect(jarUpData.assetName).toBe("custom-addon-1.0.jar");
+    expect(jarUpData.downloadUrl).toContain("custom-addon-1.0.jar");
+
+    const fdExe = new FormData();
+    fdExe.append("file", new File([new Uint8Array([1, 2, 3])], "malware.exe"));
+    const exeUpRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/upload-release", {
+        method: "POST",
+        headers: { Cookie: ownerCookie },
+        body: fdExe
+      }),
+      env
+    );
+    expect(exeUpRes.status).toBe(400);
+  });
 });
+
 
 
 

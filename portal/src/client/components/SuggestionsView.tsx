@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Lang,
   ModrinthSearchHit,
+  ModrinthVersionOption,
   PackInventory,
   PublicUser,
   SuggestionItem,
@@ -21,6 +22,7 @@ import {
   SearchIcon,
   ShieldIcon
 } from "./Icons";
+import { TargetVersionField } from "./TargetVersionField";
 
 interface SuggestionsViewProps {
   lang: Lang;
@@ -77,8 +79,25 @@ export function SuggestionsView({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Standalone Target Version dropdown state (strictly cleared on project/input/tab/submit changes)
+  const [hasSelectedProject, setHasSelectedProject] = useState(false);
+  const [nonModrinthProject, setNonModrinthProject] = useState(false);
+  const [versionOptions, setVersionOptions] = useState<ModrinthVersionOption[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState("");
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState("");
+
+  const verAbortRef = useRef<AbortController | null>(null);
+  const verReqSeqRef = useRef(0);
+
   const [boardFilter, setBoardFilter] = useState<"all" | "mine">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "updated" | "declined">("all");
+
+  useEffect(() => {
+    return () => {
+      verAbortRef.current?.abort();
+    };
+  }, []);
 
   const canSubmit = Boolean(
     user && (user.role === "owner" || user.role === "admin" || user.status === "approved")
@@ -93,6 +112,31 @@ export function SuggestionsView({
     reqType === "mod-update" && selectedMod && MTR3_WARN_SLUGS.has(selectedMod.slug)
   );
 
+  const abortAndClearVersions = (resetSide = true) => {
+    verAbortRef.current?.abort();
+    verAbortRef.current = null;
+    verReqSeqRef.current += 1;
+    setHasSelectedProject(false);
+    setNonModrinthProject(false);
+    setVersionOptions([]);
+    setSelectedVersionId("");
+    setVersionsLoading(false);
+    setVersionsError("");
+    if (resetSide) {
+      setSuggestedSide("unknown");
+      setSuggestedOptional(false);
+    }
+  };
+
+  const resetAllFormState = () => {
+    abortAndClearVersions(true);
+    setTargetName("");
+    setTargetUrl("");
+    setSelectedModPath("");
+    setSuggestedRpMode("admin");
+    setNotes("");
+  };
+
   const clearMrResults = () => {
     setMrHits([]);
     setMrTotalHits(0);
@@ -100,6 +144,65 @@ export function SuggestionsView({
     setMrSearched(false);
     setMrActiveQuery("");
     setMrError("");
+  };
+
+  const loadProjectVersions = async (params: {
+    projectIdOrSlug: string;
+    type: "mod" | "resourcepack";
+    only1194: boolean;
+    slug?: string;
+    currentVersionId?: string;
+    fallbackUrl?: string;
+  }) => {
+    verAbortRef.current?.abort();
+    const controller = new AbortController();
+    verAbortRef.current = controller;
+    const seq = ++verReqSeqRef.current;
+
+    setHasSelectedProject(true);
+    setNonModrinthProject(false);
+    setVersionOptions([]);
+    setSelectedVersionId("");
+    setVersionsError("");
+    setVersionsLoading(true);
+
+    try {
+      const res = await api.getModrinthVersions(
+        params.projectIdOrSlug,
+        params.type,
+        params.only1194,
+        params.slug,
+        controller.signal
+      );
+      if (seq !== verReqSeqRef.current || controller.signal.aborted) return;
+
+      const list = Array.isArray(res.versions) ? res.versions : [];
+      setVersionOptions(list);
+
+      const preferred =
+        (params.currentVersionId
+          ? list.find((v) => !v.isMtr4Risk && v.id !== params.currentVersionId)
+          : undefined) ||
+        list.find((v) => !v.isMtr4Risk) ||
+        list[0];
+
+      if (preferred) {
+        setSelectedVersionId(preferred.id);
+        setTargetUrl(preferred.url || preferred.pageUrl);
+      } else if (params.fallbackUrl) {
+        setTargetUrl(params.fallbackUrl);
+      }
+    } catch (err) {
+      if (seq !== verReqSeqRef.current || controller.signal.aborted) return;
+      const msg = err instanceof Error ? err.message : "Failed to load versions";
+      setVersionsError(msg);
+      setVersionOptions([]);
+      setSelectedVersionId("");
+    } finally {
+      if (seq === verReqSeqRef.current) {
+        setVersionsLoading(false);
+      }
+    }
   };
 
   const handleMrQueryChange = (val: string) => {
@@ -168,6 +271,8 @@ export function SuggestionsView({
   };
 
   const applyHit = (hit: ModrinthSearchHit) => {
+    // Strictly clear previous selection & abort any in-flight version query first
+    abortAndClearVersions(true);
     setTargetName(hit.title);
     setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
     if (reqType === "mod") {
@@ -176,12 +281,60 @@ export function SuggestionsView({
         setSuggestedOptional(false);
       } else if (hit.serverSide === "unsupported") {
         setSuggestedSide("client");
+        setSuggestedOptional(true);
       } else {
         setSuggestedSide("unknown");
         setSuggestedOptional(false);
       }
     }
     clearMrResults();
+
+    void loadProjectVersions({
+      projectIdOrSlug: hit.projectId,
+      type: reqType === "resourcepack" ? "resourcepack" : "mod",
+      only1194: reqType === "resourcepack" ? rpOnly1194 : true,
+      slug: hit.slug,
+      fallbackUrl: hit.latestVersionUrl || hit.pageUrl
+    });
+  };
+
+  const handleSelectExistingMod = (modPath: string) => {
+    abortAndClearVersions(true);
+    setSelectedModPath(modPath);
+    setTargetUrl("");
+    if (!modPath) return;
+
+    const found = (pack?.mods || []).find((m) => m.path === modPath);
+    if (!found) return;
+
+    if (found.modrinthProjectId) {
+      void loadProjectVersions({
+        projectIdOrSlug: found.modrinthProjectId,
+        type: "mod",
+        only1194: true,
+        slug: found.slug,
+        currentVersionId: found.modrinthVersionId,
+        fallbackUrl: found.sourceUrl
+      });
+    } else {
+      setHasSelectedProject(true);
+      setNonModrinthProject(true);
+      setTargetUrl(found.sourceUrl || "");
+    }
+  };
+
+  const handleManualTargetNameChange = (val: string) => {
+    setTargetName(val);
+    if (hasSelectedProject || versionOptions.length > 0 || suggestedSide !== "unknown") {
+      abortAndClearVersions(true);
+    }
+  };
+
+  const handleManualTargetUrlChange = (val: string) => {
+    setTargetUrl(val);
+    if (hasSelectedProject || versionOptions.length > 0 || suggestedSide !== "unknown") {
+      abortAndClearVersions(true);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -231,12 +384,8 @@ export function SuggestionsView({
           "ok"
         );
       }
-      setTargetName("");
-      setTargetUrl("");
-      setSuggestedSide("unknown");
-      setSuggestedOptional(false);
-      setSuggestedRpMode("admin");
-      setNotes("");
+      resetAllFormState();
+      clearMrResults();
       onRefreshSuggestions();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Submit failed", "err");
@@ -350,8 +499,10 @@ export function SuggestionsView({
                     aria-selected={reqType === tp}
                     className={`seg-btn ${reqType === tp ? "active" : ""}`}
                     onClick={() => {
+                      if (tp === reqType) return;
                       setReqType(tp);
                       clearMrResults();
+                      resetAllFormState();
                     }}
                   >
                     {typeLabel(tp)}
@@ -395,6 +546,7 @@ export function SuggestionsView({
                           onChange={(e) => {
                             setRpOnly1194(e.target.checked);
                             clearMrResults();
+                            abortAndClearVersions(true);
                           }}
                         />
                         <span>{rpOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
@@ -481,7 +633,7 @@ export function SuggestionsView({
                       id="existing-mod-select"
                       className="input"
                       value={selectedModPath}
-                      onChange={(e) => setSelectedModPath(e.target.value)}
+                      onChange={(e) => handleSelectExistingMod(e.target.value)}
                       required
                     >
                       <option value="">
@@ -502,7 +654,7 @@ export function SuggestionsView({
                       type="text"
                       className="input"
                       value={targetName}
-                      onChange={(e) => setTargetName(e.target.value)}
+                      onChange={(e) => handleManualTargetNameChange(e.target.value)}
                       maxLength={140}
                       required
                     />
@@ -516,6 +668,23 @@ export function SuggestionsView({
                   </div>
                 )}
 
+                {/* Standalone Target Version Field */}
+                <TargetVersionField
+                  id="suggest-target-version"
+                  lang={lang}
+                  hasSelection={hasSelectedProject}
+                  nonModrinth={nonModrinthProject}
+                  loading={versionsLoading}
+                  error={versionsError}
+                  versions={versionOptions}
+                  selectedVersionId={selectedVersionId}
+                  currentVersionId={reqType === "mod-update" ? selectedMod?.modrinthVersionId : undefined}
+                  onSelectVersion={(v) => {
+                    setSelectedVersionId(v.id);
+                    setTargetUrl(v.url || v.pageUrl);
+                  }}
+                />
+
                 <div className="field">
                   <label htmlFor="suggest-target-url">{t.targetUrlLabel}</label>
                   <input
@@ -523,14 +692,7 @@ export function SuggestionsView({
                     type="url"
                     className="input"
                     value={targetUrl}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setTargetUrl(val);
-                      if (reqType === "mod" && !val.includes("modrinth.com")) {
-                        setSuggestedSide("unknown");
-                        setSuggestedOptional(false);
-                      }
-                    }}
+                    onChange={(e) => handleManualTargetUrlChange(e.target.value)}
                     placeholder="https://modrinth.com/..."
                   />
                 </div>
@@ -551,18 +713,17 @@ export function SuggestionsView({
                         <span className="badge badge-client">
                           {lang === "zh" ? "純客戶端模組（自動判定）" : "Client-only Mod (auto-detected)"}
                         </span>
+                        <label htmlFor="suggest-install-mode" className="muted-sm">
+                          {t.installModeLabel}
+                        </label>
                         <select
+                          id="suggest-install-mode"
                           className="input"
                           value={suggestedOptional ? "optional" : "required"}
                           onChange={(e) => setSuggestedOptional(e.target.value === "optional")}
-                          aria-label={lang === "zh" ? "建議安裝模式" : "Suggested install mode"}
                         >
-                          <option value="required">
-                            {lang === "zh" ? "建議必裝（所有玩家自動載入）" : "Required (auto-loaded for all players)"}
-                          </option>
-                          <option value="optional">
-                            {lang === "zh" ? "讓玩家自由勾選（可選模組）" : "Let players toggle (Optional mod)"}
-                          </option>
+                          <option value="optional">{t.installModeOptional}</option>
+                          <option value="required">{t.installModeRequired}</option>
                         </select>
                       </div>
                     ) : (
@@ -587,7 +748,7 @@ export function SuggestionsView({
                       onChange={(e) => setSuggestedRpMode(e.target.value as "admin" | "auto" | "optional")}
                     >
                       <option value="admin">
-                        {lang === "zh" ? "由管理員決定（預設）" : "Decided by Admin (Default)"}
+                        {lang === "zh" ? "由管理員決定" : "Decided by Admin"}
                       </option>
                       <option value="auto">
                         {lang === "zh" ? "進遊戲自動套用 (Paxi)" : "Auto-apply on launch (Paxi)"}

@@ -1,4 +1,7 @@
 import type {
+  CustomFileLookupProject,
+  CustomFileLookupResult,
+  CustomFileLookupVersionSummary,
   ModrinthSearchHit,
   ModrinthSearchPageResponse,
   ModrinthVersionOption,
@@ -76,6 +79,15 @@ interface RawModrinthSearchResponse {
   total_hits?: number;
 }
 
+interface RawModrinthProject {
+  id: string;
+  slug: string;
+  title: string;
+  project_type?: string;
+  server_side?: string;
+  client_side?: string;
+}
+
 function normalizeEnvSupport(v?: string): "required" | "optional" | "unsupported" | "unknown" {
   if (v === "required" || v === "optional" || v === "unsupported") return v;
   return "unknown";
@@ -99,7 +111,7 @@ interface RawModrinthVersion {
   game_versions: string[];
   changelog?: string;
   dependencies?: RawModrinthDependency[];
-  files: Array<{
+  files?: Array<{
     filename: string;
     url: string;
     primary: boolean;
@@ -228,8 +240,9 @@ export async function fetchModrinthVersions(
   }
   const versions = (await res.json()) as RawModrinthVersion[];
 
-  return versions.slice(0, 30).map((v) => {
-    const primary = v.files.find((f) => f.primary) || v.files[0];
+  const mapped = (Array.isArray(versions) ? versions : []).slice(0, 40).map((v) => {
+    const files = Array.isArray(v.files) ? v.files : [];
+    const primary = files.find((f) => f.primary) || files[0];
     const filename = primary?.filename || "";
     const risk = detectMtr4Risk({
       slug: slugHint || projectIdOrSlug,
@@ -238,21 +251,456 @@ export async function fetchModrinthVersions(
       filename,
       changelog: (v.changelog || "").slice(0, 400)
     });
+    const pageUrl = `https://modrinth.com/${type}/${encodeURIComponent(slugHint || projectIdOrSlug)}/version/${v.id}`;
     return {
       id: v.id,
+      version_number: v.version_number,
       versionNumber: v.version_number,
-      name: v.name,
-      versionType: v.version_type,
-      datePublished: v.date_published,
+      name: v.name || v.version_number,
+      versionType: v.version_type || "release",
+      date_published: v.date_published || "",
+      datePublished: v.date_published || "",
       filename,
-      pageUrl: `https://modrinth.com/${type}/${encodeURIComponent(slugHint || projectIdOrSlug)}/version/${v.id}`,
+      url: pageUrl,
+      pageUrl,
       downloadUrl: primary?.url || "",
       loaders: v.loaders || [],
       gameVersions: v.game_versions || [],
+      isMtr4Risk: risk.risk,
       mtr4Risk: risk.risk,
       mtr4WarningReason: risk.reason
     };
   });
+
+  mapped.sort((a, b) => (b.date_published || "").localeCompare(a.date_published || ""));
+  return mapped.slice(0, 30);
+}
+
+/**
+ * Extracts a comparable numeric version tuple from a mod/pack version string or filename.
+ * Strips MC version tokens (e.g. 1.19.4), loader names, and MTR3/MTR4 prefixes.
+ */
+export function parseComparableVersion(raw?: string): number[] | null {
+  if (!raw) return null;
+  let s = raw.replace(/\.(jar|zip)$/i, "").trim();
+  // Remove bracket tags like [MTR3] and build timestamps like -build20261211075745
+  s = s.replace(/\[[^\]]+\]/g, " ");
+  s = s.replace(/[-_.]?(?:build|snapshot)\d*[A-Za-z0-9._-]*/gi, " ");
+  // Remove MC 1.19.x / 1.20.x version markers so they aren't confused with the mod's own version
+  s = s.replace(/(?:^|[^0-9])(?:mc)?1\.(?:16|17|18|19|20|21)(?:\.\d+)?(?=$|[^0-9])/gi, " ");
+  // Remove loader tokens & MTR3 prefix
+  s = s.replace(/\b(?:fabric|forge|neoforge|quilt|mtr3|mtr4|mc)\b/gi, " ");
+
+  // Match the first semver-like version (major.minor or major.minor.patch, optional hotfix/fix/unofficial/r revision)
+  const m = s.match(/(?:^|[^0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_.+]?(?:hotfix|fix|unofficial|enhancement|rev|r)[-_.]?(\d+))?/i);
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (m[4] !== undefined) nums.push(Number(m[4]));
+  if (m[5] !== undefined) nums.push(Number(m[5]));
+  return nums.every((n) => Number.isFinite(n)) ? nums : null;
+}
+
+export function compareVersionTuples(a: number[], b: number[]): -1 | 0 | 1 {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+/**
+ * Extracts an embedded build date (YYYY-MM-DD) from filenames like build20261211... or 2026-12-11.
+ */
+export function extractEmbeddedBuildDate(filename?: string): string | undefined {
+  if (!filename) return undefined;
+  const isoMatch = filename.match(/(20[2-3]\d)-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const dt = new Date(`${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}T00:00:00Z`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  const compactMatch = filename.match(/(?:build|date|v|[-_])(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/i);
+  if (compactMatch) {
+    const dt = new Date(`${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}T00:00:00Z`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  return undefined;
+}
+
+export function compareLocalVsModrinth(input: {
+  localVersion?: string;
+  localFilename?: string;
+  localDate?: string;
+  modrinthVersion?: string;
+  modrinthDate?: string;
+}): "local_newer" | "modrinth_newer" | "same" | "unknown" {
+  const localTuple = parseComparableVersion(input.localVersion) || parseComparableVersion(input.localFilename);
+  const mrTuple = parseComparableVersion(input.modrinthVersion);
+
+  const localDateStr = extractEmbeddedBuildDate(input.localFilename) || input.localDate;
+  const localTime = localDateStr ? Date.parse(localDateStr) : Number.NaN;
+  const mrTime = input.modrinthDate ? Date.parse(input.modrinthDate) : Number.NaN;
+  const hasBothDates = Number.isFinite(localTime) && Number.isFinite(mrTime);
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+  if (localTuple && mrTuple) {
+    const cmp = compareVersionTuples(localTuple, mrTuple);
+    if (cmp > 0) return "local_newer";
+    if (cmp < 0) return "modrinth_newer";
+    // Same numeric version: check if embedded build date or file date is clearly newer
+    if (hasBothDates) {
+      if (localTime - mrTime > ONE_DAY_MS) return "local_newer";
+      if (mrTime - localTime > ONE_DAY_MS) return "modrinth_newer";
+    }
+    return "same";
+  }
+
+  if (hasBothDates) {
+    if (localTime - mrTime > ONE_DAY_MS) return "local_newer";
+    if (mrTime - localTime > ONE_DAY_MS) return "modrinth_newer";
+  }
+
+  return "unknown";
+}
+
+function deriveSearchQueryFromName(name?: string, filename?: string): string {
+  const raw = (name && name.trim()) || (filename || "").replace(/\.(jar|zip)$/i, "");
+  let s = raw
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .replace(/(?:[-_+.]?(?:mc)?1\.(?:16|17|18|19|20|21)(?:\.\d+)?)/gi, " ")
+    .replace(/(?:[-_+.]?(?:fabric|forge|neoforge|quilt|build\d+|snapshot\S*))/gi, " ")
+    .replace(/(?:[-_+.]v?\d+\.\d+(?:\.\d+)?(?:[-_.][A-Za-z0-9]+)*)/gi, " ")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) s = raw.replace(/\.(jar|zip)$/i, "").trim();
+  return s.slice(0, 80);
+}
+
+function normalizeMatchTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2);
+}
+
+function scoreNameSimilarity(query: string, slug: string, title: string): number {
+  const qNorm = query.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+  const sNorm = slug.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+  const tNorm = title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+  if (!qNorm) return 0;
+  if (qNorm === sNorm || qNorm === tNorm) return 1;
+  if (qNorm.length >= 4 && (sNorm.includes(qNorm) || tNorm.includes(qNorm) || qNorm.includes(sNorm) || qNorm.includes(tNorm))) {
+    return 0.82;
+  }
+  const qTokens = normalizeMatchTokens(query);
+  const cTokens = new Set([...normalizeMatchTokens(slug), ...normalizeMatchTokens(title)]);
+  if (qTokens.length === 0 || cTokens.size === 0) return 0;
+  let hits = 0;
+  for (const tok of qTokens) {
+    if (cTokens.has(tok)) hits++;
+  }
+  return hits / Math.max(qTokens.length, 1);
+}
+
+function toVersionSummary(v: ModrinthVersionOption): CustomFileLookupVersionSummary {
+  return {
+    id: v.id,
+    version_number: v.version_number,
+    date_published: v.date_published,
+    url: v.url,
+    isMtr4Risk: v.isMtr4Risk,
+    mtr4WarningReason: v.mtr4WarningReason
+  };
+}
+
+export async function lookupCustomFileOnModrinth(params: {
+  sha512?: string;
+  filename: string;
+  name?: string;
+  kind?: "mod" | "resourcepack";
+  currentVersion?: string;
+  fileDate?: string;
+}): Promise<CustomFileLookupResult> {
+  const kind: "mod" | "resourcepack" =
+    params.kind || (params.filename.toLowerCase().endsWith(".zip") ? "resourcepack" : "mod");
+  const cleanSha512 = (params.sha512 || "").trim().toLowerCase();
+  const localDate = extractEmbeddedBuildDate(params.filename) || params.fileDate;
+  const localVersion = params.currentVersion?.trim() || undefined;
+
+  // Stage 1: Exact SHA-512 fingerprint lookup via GET /v2/version_file/{sha512}
+  if (/^[a-f0-9]{128}$/.test(cleanSha512)) {
+    try {
+      const vfRes = await fetch(
+        `${MODRINTH_API}/version_file/${encodeURIComponent(cleanSha512)}?algorithm=sha512`,
+        { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }
+      );
+      if (vfRes.ok) {
+        const matchedRaw = (await vfRes.json()) as RawModrinthVersion;
+        let projectMeta: RawModrinthProject | null = null;
+        try {
+          const pRes = await fetch(`${MODRINTH_API}/project/${encodeURIComponent(matchedRaw.project_id)}`, {
+            headers: { "User-Agent": USER_AGENT, Accept: "application/json" }
+          });
+          if (pRes.ok) {
+            projectMeta = (await pRes.json()) as RawModrinthProject;
+          }
+        } catch {
+          // non-fatal
+        }
+
+        const resolvedType: "mod" | "resourcepack" =
+          projectMeta?.project_type === "resourcepack" ? "resourcepack" : kind;
+        const slug = projectMeta?.slug || matchedRaw.project_id;
+        const title = projectMeta?.title || slug;
+        const project: CustomFileLookupProject = {
+          projectId: matchedRaw.project_id,
+          slug,
+          title,
+          projectType: resolvedType,
+          pageUrl: `https://modrinth.com/${resolvedType}/${encodeURIComponent(slug)}`,
+          serverSide: normalizeEnvSupport(projectMeta?.server_side),
+          clientSide: normalizeEnvSupport(projectMeta?.client_side)
+        };
+
+        const matchedPrimary = (matchedRaw.files || []).find((f) => f.primary) || (matchedRaw.files || [])[0];
+        const matchedRisk = detectMtr4Risk({
+          slug,
+          title,
+          versionNumber: matchedRaw.version_number,
+          versionName: matchedRaw.name,
+          filename: matchedPrimary?.filename || params.filename
+        });
+        const matchedSummary: CustomFileLookupVersionSummary = {
+          id: matchedRaw.id,
+          version_number: matchedRaw.version_number,
+          date_published: matchedRaw.date_published || "",
+          url: `https://modrinth.com/${resolvedType}/${encodeURIComponent(slug)}/version/${matchedRaw.id}`,
+          isMtr4Risk: matchedRisk.risk,
+          mtr4WarningReason: matchedRisk.reason
+        };
+
+        let versions: ModrinthVersionOption[] = [];
+        try {
+          versions = await fetchModrinthVersions(
+            matchedRaw.project_id,
+            resolvedType,
+            resolvedType === "mod",
+            slug
+          );
+        } catch {
+          versions = [];
+        }
+        const latestSafe = versions.find((v) => !v.isMtr4Risk) || versions[0];
+        const latestSummary = latestSafe ? toVersionSummary(latestSafe) : matchedSummary;
+
+        const hasNewerSafe = Boolean(
+          latestSafe &&
+            !latestSafe.isMtr4Risk &&
+            latestSafe.id !== matchedRaw.id &&
+            ((latestSafe.date_published &&
+              matchedRaw.date_published &&
+              latestSafe.date_published > matchedRaw.date_published) ||
+              compareLocalVsModrinth({
+                localVersion: matchedRaw.version_number,
+                modrinthVersion: latestSafe.version_number
+              }) === "modrinth_newer")
+        );
+
+        if (hasNewerSafe && latestSafe) {
+          return {
+            status: "newer_on_modrinth",
+            matchedBy: "sha512",
+            localVersion: matchedRaw.version_number,
+            localDate: matchedRaw.date_published || localDate,
+            project,
+            matchedVersion: matchedSummary,
+            latestCompatibleVersion: latestSummary,
+            recommendedVersion: latestSummary,
+            canSwitchToModrinth: true,
+            messageZh: `SHA-512 命中 Modrinth「${title}」（目前為 ${matchedRaw.version_number}），且已有更新相容版本 ${latestSafe.version_number}，建議改用 Modrinth 來源。`,
+            messageEn: `SHA-512 matched "${title}" (${matchedRaw.version_number}) on Modrinth, and a newer compatible version (${latestSafe.version_number}) is available.`
+          };
+        }
+
+        return {
+          status: "exact_match",
+          matchedBy: "sha512",
+          localVersion: matchedRaw.version_number,
+          localDate: matchedRaw.date_published || localDate,
+          project,
+          matchedVersion: matchedSummary,
+          latestCompatibleVersion: latestSummary,
+          recommendedVersion: matchedSummary,
+          canSwitchToModrinth: !matchedSummary.isMtr4Risk,
+          messageZh: `SHA-512 指紋完全命中 Modrinth「${title}」(${matchedRaw.version_number})，可直接改用 Modrinth 來源免佔用 Release 空間。`,
+          messageEn: `Exact SHA-512 match on Modrinth: "${title}" (${matchedRaw.version_number}). You can switch directly to Modrinth.`
+        };
+      }
+    } catch {
+      // Fall through to Stage 2 name search
+    }
+  }
+
+  // Stage 2: Fallback name search on Modrinth + version/date comparison
+  const query = deriveSearchQueryFromName(params.name, params.filename);
+  if (!query) {
+    return {
+      status: "not_found",
+      matchedBy: "none",
+      localVersion,
+      localDate,
+      canSwitchToModrinth: false,
+      messageZh: "Modrinth 未收錄此檔案，可安心照常上傳。",
+      messageEn: "Not found on Modrinth — safe to upload directly."
+    };
+  }
+
+  try {
+    const facets: string[][] =
+      kind === "mod"
+        ? [["project_type:mod"], ["versions:1.19.4"], ["categories:fabric"]]
+        : [["project_type:resourcepack"]];
+    const searchUrl = `${MODRINTH_API}/search?query=${encodeURIComponent(query)}&limit=8&facets=${encodeURIComponent(
+      JSON.stringify(facets)
+    )}`;
+    const sRes = await fetch(searchUrl, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
+    if (!sRes.ok) {
+      throw new Error(`Modrinth search status ${sRes.status}`);
+    }
+    const sData = (await sRes.json()) as RawModrinthSearchResponse;
+    const candidates = Array.isArray(sData.hits) ? sData.hits : [];
+
+    let bestHit: (typeof candidates)[number] | null = null;
+    let bestScore = 0;
+    for (const h of candidates) {
+      const score = scoreNameSimilarity(query, h.slug || "", h.title || "");
+      if (score > bestScore) {
+        bestScore = score;
+        bestHit = h;
+      }
+    }
+
+    if (!bestHit || bestScore < 0.6) {
+      return {
+        status: "not_found",
+        matchedBy: "none",
+        localVersion,
+        localDate,
+        canSwitchToModrinth: false,
+        messageZh: "Modrinth 未找到同名 1.19.4 專案，可照常上傳。",
+        messageEn: "No matching 1.19.4 project found on Modrinth — safe to upload."
+      };
+    }
+
+    const project: CustomFileLookupProject = {
+      projectId: bestHit.project_id,
+      slug: bestHit.slug,
+      title: bestHit.title,
+      projectType: kind,
+      pageUrl: `https://modrinth.com/${kind}/${encodeURIComponent(bestHit.slug)}`,
+      serverSide: normalizeEnvSupport(bestHit.server_side),
+      clientSide: normalizeEnvSupport(bestHit.client_side)
+    };
+
+    let versions = await fetchModrinthVersions(bestHit.project_id, kind, true, bestHit.slug);
+    if (versions.length === 0 && kind === "resourcepack") {
+      versions = await fetchModrinthVersions(bestHit.project_id, kind, false, bestHit.slug);
+    }
+    const latestSafe = versions.find((v) => !v.isMtr4Risk) || versions[0];
+    if (!latestSafe) {
+      return {
+        status: "not_found",
+        matchedBy: "none",
+        localVersion,
+        localDate,
+        project,
+        canSwitchToModrinth: false,
+        messageZh: `Modrinth 有同名專案「${bestHit.title}」，但未有 1.19.4 相容版本，建議照常上傳。`,
+        messageEn: `Found "${bestHit.title}" on Modrinth, but no compatible 1.19.4 version exists — upload as custom file.`
+      };
+    }
+
+    const latestSummary = toVersionSummary(latestSafe);
+    const cmp = compareLocalVsModrinth({
+      localVersion,
+      localFilename: params.filename,
+      localDate,
+      modrinthVersion: latestSafe.version_number,
+      modrinthDate: latestSafe.date_published
+    });
+
+    if (cmp === "local_newer") {
+      return {
+        status: "local_newer",
+        matchedBy: "name",
+        localVersion,
+        localDate,
+        project,
+        latestCompatibleVersion: latestSummary,
+        canSwitchToModrinth: false,
+        messageZh: `手上版本可能較新／Modrinth 未收錄（Modrinth 最新相容版為 ${latestSafe.version_number}），建議照常上傳，切勿降級覆蓋。`,
+        messageEn: `Your local file appears newer than Modrinth's latest compatible release (${latestSafe.version_number}). Upload as-is to avoid downgrading.`
+      };
+    }
+
+    if (cmp === "modrinth_newer") {
+      return {
+        status: "newer_on_modrinth",
+        matchedBy: "name",
+        localVersion,
+        localDate,
+        project,
+        latestCompatibleVersion: latestSummary,
+        recommendedVersion: latestSummary,
+        canSwitchToModrinth: !latestSafe.isMtr4Risk,
+        messageZh: `Modrinth 同名專案「${bestHit.title}」已有較新相容版本 ${latestSafe.version_number}，可一鍵改用 Modrinth 來源。`,
+        messageEn: `Modrinth project "${bestHit.title}" has a newer compatible release (${latestSafe.version_number}). Consider switching to Modrinth.`
+      };
+    }
+
+    if (cmp === "same") {
+      return {
+        status: "same_version_by_name",
+        matchedBy: "name",
+        localVersion,
+        localDate,
+        project,
+        latestCompatibleVersion: latestSummary,
+        recommendedVersion: latestSummary,
+        canSwitchToModrinth: !latestSafe.isMtr4Risk,
+        messageZh: `Modrinth 同名專案「${bestHit.title}」已有相同版本 ${latestSafe.version_number}，建議改用 Modrinth 來源以便日後自動檢查更新。`,
+        messageEn: `Modrinth project "${bestHit.title}" already hosts version ${latestSafe.version_number}. Switching to Modrinth enables automatic update checks.`
+      };
+    }
+
+    return {
+      status: "name_match",
+      matchedBy: "name",
+      localVersion,
+      localDate,
+      project,
+      latestCompatibleVersion: latestSummary,
+      recommendedVersion: latestSummary,
+      canSwitchToModrinth: !latestSafe.isMtr4Risk,
+      messageZh: `於 Modrinth 搵到同名專案「${bestHit.title}」（最新相容版 ${latestSafe.version_number}），可核對後決定改用 Modrinth 或照常上傳。`,
+      messageEn: `Found similarly named project "${bestHit.title}" (${latestSafe.version_number}) on Modrinth. Verify whether to switch or keep uploading.`
+    };
+  } catch {
+    return {
+      status: "not_found",
+      matchedBy: "none",
+      localVersion,
+      localDate,
+      canSwitchToModrinth: false,
+      messageZh: "暫時未能完成 Modrinth 名稱比對，可照常上傳。",
+      messageEn: "Could not complete Modrinth name lookup — you may proceed with upload."
+    };
+  }
 }
 
 export async function checkModUpdates(mods: PackModItem[]): Promise<ModUpdateCheckItem[]> {

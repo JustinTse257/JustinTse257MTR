@@ -41,6 +41,8 @@ export interface PackModItem {
   side: "both" | "client" | "server";
   downloadUrl: string;
   sourceUrl: string;
+  hash?: string;
+  hashFormat?: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
   versionLabel: string;
@@ -60,6 +62,8 @@ export interface PackResourcePackItem {
   isMetafile: boolean;
   downloadUrl: string;
   sourceUrl: string;
+  hash?: string;
+  hashFormat?: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
   descriptionZh?: string;
@@ -131,17 +135,91 @@ export interface ModrinthSearchPageResponse {
 
 export interface ModrinthVersionOption {
   id: string;
+  version_number: string;
   versionNumber: string;
   name: string;
   versionType: string;
+  date_published: string;
   datePublished: string;
   filename: string;
+  url: string;
   pageUrl: string;
   downloadUrl: string;
   loaders: string[];
   gameVersions: string[];
+  isMtr4Risk: boolean;
   mtr4Risk: boolean;
   mtr4WarningReason?: string;
+}
+
+export type CustomFileLookupStatus =
+  | "exact_match"
+  | "newer_on_modrinth"
+  | "same_version_by_name"
+  | "local_newer"
+  | "name_match"
+  | "not_found";
+
+export interface CustomFileLookupProject {
+  projectId: string;
+  slug: string;
+  title: string;
+  projectType: "mod" | "resourcepack";
+  pageUrl: string;
+  serverSide?: "required" | "optional" | "unsupported" | "unknown";
+  clientSide?: "required" | "optional" | "unsupported" | "unknown";
+}
+
+export interface CustomFileLookupVersionSummary {
+  id: string;
+  version_number: string;
+  date_published: string;
+  url: string;
+  isMtr4Risk: boolean;
+  mtr4WarningReason?: string;
+}
+
+export interface CustomFileLookupResult {
+  status: CustomFileLookupStatus;
+  matchedBy: "sha512" | "name" | "none";
+  localVersion?: string;
+  localDate?: string;
+  project?: CustomFileLookupProject;
+  matchedVersion?: CustomFileLookupVersionSummary;
+  latestCompatibleVersion?: CustomFileLookupVersionSummary;
+  recommendedVersion?: CustomFileLookupVersionSummary;
+  canSwitchToModrinth: boolean;
+  messageZh: string;
+  messageEn: string;
+}
+
+export interface CustomFileScanFinding {
+  path: string;
+  name: string;
+  filename: string;
+  kind: "mod" | "resourcepack";
+  side?: "both" | "client" | "server";
+  optional?: boolean;
+  rpMode?: "auto" | "optional";
+  currentVersion?: string;
+  hash?: string;
+  lookup: CustomFileLookupResult;
+}
+
+export interface DismissedCustomScanRecord {
+  path: string;
+  name: string;
+  kind: "mod" | "resourcepack";
+  reason?: string;
+  dismissedBy: string;
+  dismissedAt: string;
+}
+
+export interface CustomFilesScanResponse {
+  scannedAt: string;
+  totalCustomFiles: number;
+  findings: CustomFileScanFinding[];
+  dismissed: DismissedCustomScanRecord[];
 }
 
 export interface ModUpdateCheckItem {

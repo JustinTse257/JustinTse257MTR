@@ -15,7 +15,7 @@ import type { Env } from "./types";
 const GH_API = "https://api.github.com";
 const MODRINTH_API = "https://api.modrinth.com/v2";
 const USER_AGENT = "JustinTse257MTR-Portal/1.0";
-const PACK_CACHE_KEY = "cache:pack_inventory:v2";
+const PACK_CACHE_KEY = "cache:pack_inventory:v3";
 const SUGGESTIONS_CACHE_KEY = "cache:suggestions:v1";
 const MR_DESC_CACHE_KEY = "cache:modrinth_descriptions:v1";
 
@@ -96,6 +96,8 @@ export function parsePwToml(content: string): {
   filename?: string;
   side?: "both" | "client" | "server";
   downloadUrl?: string;
+  hash?: string;
+  hashFormat?: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
   optional?: boolean;
@@ -113,6 +115,10 @@ export function parsePwToml(content: string): {
   };
   const sideRaw = pick("side");
   const side = sideRaw === "client" || sideRaw === "server" || sideRaw === "both" ? sideRaw : "both";
+
+  // Extract [download] section if present so hash & hash-format are read cleanly
+  const dlBlockMatch = content.match(/(?:^|\n)\[download\]\s*\n([\s\S]*?)(?=\n\[[^\]]+\]|\s*$)/);
+  const dlScope = dlBlockMatch ? dlBlockMatch[1] : content;
 
   // Extract [option] section if present
   let optional = false;
@@ -132,7 +138,9 @@ export function parsePwToml(content: string): {
     name: pick("name"),
     filename: pick("filename"),
     side,
-    downloadUrl: pick("url"),
+    downloadUrl: pick("url", dlScope) || pick("url"),
+    hash: pick("hash", dlScope),
+    hashFormat: pick("hash-format", dlScope),
     modrinthProjectId: pick("mod-id"),
     modrinthVersionId: pick("version"),
     optional,
@@ -311,6 +319,8 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         side: parsed.side || "both",
         downloadUrl: parsed.downloadUrl || "",
         sourceUrl,
+        hash: parsed.hash,
+        hashFormat: parsed.hashFormat,
         modrinthProjectId: parsed.modrinthProjectId,
         modrinthVersionId: parsed.modrinthVersionId,
         versionLabel: extractVersionFromFilename(filename, slug),
@@ -341,6 +351,8 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         isMetafile: true,
         downloadUrl: parsed.downloadUrl || "",
         sourceUrl,
+        hash: parsed.hash,
+        hashFormat: parsed.hashFormat,
         modrinthProjectId: parsed.modrinthProjectId,
         modrinthVersionId: parsed.modrinthVersionId
       };
@@ -754,7 +766,10 @@ export async function uploadResourcePackToRelease(
   const safeBase = fileName
     .replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]+/g, "_")
     .replace(/^_+/, "");
-  const assetName = safeBase.toLowerCase().endsWith(".zip") ? safeBase : `${safeBase}.zip`;
+  const lower = safeBase.toLowerCase();
+  const isJar = lower.endsWith(".jar");
+  const assetName = isJar || lower.endsWith(".zip") ? safeBase : `${safeBase}.zip`;
+  const contentType = isJar ? "application/java-archive" : "application/zip";
 
   // 1. Find or create fixed release
   let release: {
@@ -778,7 +793,7 @@ export async function uploadResourcePackToRelease(
         tag_name: tag,
         target_commitish: env.GITHUB_BRANCH || "main",
         name: "Server Resource Packs",
-        body: "Hosted resource packs uploaded via JustinTse257MTR Portal.",
+        body: "Hosted custom files & resource packs uploaded via JustinTse257MTR Portal.",
         draft: false,
         prerelease: false
       })
@@ -804,7 +819,7 @@ export async function uploadResourcePackToRelease(
   const uploadBase = release.upload_url.replace(/\{[^}]+\}$/, "");
   const upRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
     method: "POST",
-    headers: ghHeaders(env, { "Content-Type": "application/zip" }),
+    headers: ghHeaders(env, { "Content-Type": contentType }),
     body: fileBytes
   });
   if (!upRes.ok) {

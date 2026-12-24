@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AternosTodoItem,
   BatchOperation,
+  CustomFileLookupResult,
+  CustomFileScanFinding,
+  DismissedCustomScanRecord,
   Lang,
   ModrinthSearchHit,
+  ModrinthVersionOption,
   ModUpdateCheckItem,
   PackInventory,
   PortalConfig,
@@ -17,6 +21,7 @@ import {
   AlertIcon,
   ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   EditIcon,
   ExternalLinkIcon,
@@ -36,6 +41,15 @@ import {
   WrenchIcon
 } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
+import { TargetVersionField } from "./TargetVersionField";
+
+async function computeFileSha512(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-512", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 interface AdminDashboardProps {
   lang: Lang;
@@ -107,6 +121,20 @@ export function AdminDashboard({
   const [mrRpModeMap, setMrRpModeMap] = useState<Record<string, "auto" | "optional">>({});
   const [mrSelected, setMrSelected] = useState<Record<string, boolean>>({});
 
+  // Standalone Modrinth Add Form with Target Version dropdown (strict state clearing)
+  const [mrFormName, setMrFormName] = useState("");
+  const [mrFormUrl, setMrFormUrl] = useState("");
+  const [mrFormSide, setMrFormSide] = useState<"both" | "client">("both");
+  const [mrFormOptional, setMrFormOptional] = useState(false);
+  const [mrFormRpMode, setMrFormRpMode] = useState<"auto" | "optional">("auto");
+  const [mrFormHasProject, setMrFormHasProject] = useState(false);
+  const [mrFormVersions, setMrFormVersions] = useState<ModrinthVersionOption[]>([]);
+  const [mrFormVersionId, setMrFormVersionId] = useState("");
+  const [mrFormVerLoading, setMrFormVerLoading] = useState(false);
+  const [mrFormVerError, setMrFormVerError] = useState("");
+  const mrVerAbortRef = useRef<AbortController | null>(null);
+  const mrVerSeqRef = useRef(0);
+
   const [extKind, setExtKind] = useState<"rp_auto" | "rp_optional" | "mod_both" | "mod_client" | "curseforge">("rp_auto");
   const [extUrl, setExtUrl] = useState("");
   const [extName, setExtName] = useState("");
@@ -114,12 +142,29 @@ export function AdminDashboard({
   const [extOptDefault, setExtOptDefault] = useState(true);
   const [extOptDesc, setExtOptDesc] = useState("");
   const [zipMode, setZipMode] = useState<"auto" | "optional">("auto");
+  const [jarSide, setJarSide] = useState<"both" | "client">("both");
+  const [jarOptional, setJarOptional] = useState(false);
   const [uploadingZip, setUploadingZip] = useState(false);
+  const [checkingUploadHash, setCheckingUploadHash] = useState(false);
+  const [pendingUploadCheck, setPendingUploadCheck] = useState<{
+    file: File;
+    sha512: string;
+    kind: "mod" | "resourcepack";
+    lookup: CustomFileLookupResult;
+  } | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
   const [selectedRemovePaths, setSelectedRemovePaths] = useState<Record<string, boolean>>({});
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateItems, setUpdateItems] = useState<ModUpdateCheckItem[]>([]);
+
+  // Custom files scan & cross-device KV dismiss/restore state
+  const [scanningCustom, setScanningCustom] = useState(false);
+  const [customScannedOnce, setCustomScannedOnce] = useState(false);
+  const [customTotalCount, setCustomTotalCount] = useState(0);
+  const [customFindings, setCustomFindings] = useState<CustomFileScanFinding[]>([]);
+  const [dismissedScans, setDismissedScans] = useState<DismissedCustomScanRecord[]>([]);
+  const [dismissBusyPath, setDismissBusyPath] = useState<string | null>(null);
 
   // Optional client-only mod settings modal
   const [optTarget, setOptTarget] = useState<{
@@ -160,6 +205,12 @@ export function AdminDashboard({
     setSubTab(initialTab);
   }, [initialTab]);
 
+  useEffect(() => {
+    return () => {
+      mrVerAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadUsers = async () => {
     setUsersLoading(true);
     try {
@@ -174,8 +225,18 @@ export function AdminDashboard({
     }
   };
 
+  const loadDismissedScans = async () => {
+    try {
+      const res = await api.adminListDismissedCustomScans();
+      setDismissedScans(res.dismissed || []);
+    } catch {
+      // non-fatal
+    }
+  };
+
   useEffect(() => {
     loadUsers();
+    loadDismissedScans();
   }, []);
 
   const pushQueue = (ops: BatchOperation[]) => {
@@ -258,6 +319,28 @@ export function AdminDashboard({
     }
   };
 
+  const abortAndClearMrFormVersions = (resetSide = true) => {
+    mrVerAbortRef.current?.abort();
+    mrVerAbortRef.current = null;
+    mrVerSeqRef.current += 1;
+    setMrFormHasProject(false);
+    setMrFormVersions([]);
+    setMrFormVersionId("");
+    setMrFormVerLoading(false);
+    setMrFormVerError("");
+    if (resetSide) {
+      setMrFormSide("both");
+      setMrFormOptional(false);
+    }
+  };
+
+  const resetMrAddForm = () => {
+    abortAndClearMrFormVersions(true);
+    setMrFormName("");
+    setMrFormUrl("");
+    setMrFormRpMode("auto");
+  };
+
   const clearMrResults = () => {
     setMrHits([]);
     setMrTotalHits(0);
@@ -266,6 +349,27 @@ export function AdminDashboard({
     setMrActiveQuery("");
     setMrError("");
     setMrSelected({});
+  };
+
+  const seedHitSideAndOptional = (hits: ModrinthSearchHit[]) => {
+    setMrSideMap((prev) => {
+      const next = { ...prev };
+      for (const h of hits) {
+        if (h.projectType === "mod" && !next[h.projectId]) {
+          next[h.projectId] = h.serverSide === "unsupported" ? "client" : "both";
+        }
+      }
+      return next;
+    });
+    setMrOptMap((prev) => {
+      const next = { ...prev };
+      for (const h of hits) {
+        if (h.projectType === "mod" && next[h.projectId] === undefined) {
+          next[h.projectId] = h.serverSide === "unsupported";
+        }
+      }
+      return next;
+    });
   };
 
   const handleMrQueryChange = (val: string) => {
@@ -294,6 +398,7 @@ export function AdminDashboard({
         offset: 0
       });
       setMrHits(res.hits);
+      seedHitSideAndOptional(res.hits);
       setMrTotalHits(res.total_hits);
       setMrHasMore(res.hasMore);
       setMrSearched(true);
@@ -323,6 +428,7 @@ export function AdminDashboard({
         const seen = new Set(prev.map((x) => x.projectId));
         return [...prev, ...res.hits.filter((x) => !seen.has(x.projectId))];
       });
+      seedHitSideAndOptional(res.hits);
       setMrTotalHits(res.total_hits);
       setMrHasMore(res.hasMore);
     } catch (err) {
@@ -334,12 +440,100 @@ export function AdminDashboard({
     }
   };
 
+  const selectMrHitForForm = async (hit: ModrinthSearchHit) => {
+    // Strictly clear previous selection & abort in-flight request before loading new project
+    abortAndClearMrFormVersions(true);
+    setMrFormName(hit.title);
+    setMrFormUrl(hit.latestVersionUrl || hit.pageUrl);
+    if (hit.projectType === "mod") {
+      const isClientOnly = hit.serverSide === "unsupported";
+      setMrFormSide(isClientOnly ? "client" : "both");
+      setMrFormOptional(isClientOnly);
+    } else {
+      setMrFormRpMode(mrRpModeMap[hit.projectId] || "auto");
+    }
+
+    const controller = new AbortController();
+    mrVerAbortRef.current = controller;
+    const seq = ++mrVerSeqRef.current;
+
+    setMrFormHasProject(true);
+    setMrFormVerLoading(true);
+    setMrFormVerError("");
+
+    try {
+      const res = await api.getModrinthVersions(
+        hit.projectId,
+        hit.projectType,
+        hit.projectType === "mod" ? true : mrOnly1194,
+        hit.slug,
+        controller.signal
+      );
+      if (seq !== mrVerSeqRef.current || controller.signal.aborted) return;
+
+      const list = Array.isArray(res.versions) ? res.versions : [];
+      setMrFormVersions(list);
+      const preferred = list.find((v) => !v.isMtr4Risk) || list[0];
+      if (preferred) {
+        setMrFormVersionId(preferred.id);
+        setMrFormUrl(preferred.url || preferred.pageUrl);
+      }
+    } catch (err) {
+      if (seq !== mrVerSeqRef.current || controller.signal.aborted) return;
+      setMrFormVerError(err instanceof Error ? err.message : "Failed to load versions");
+      setMrFormVersions([]);
+      setMrFormVersionId("");
+    } finally {
+      if (seq === mrVerSeqRef.current) {
+        setMrFormVerLoading(false);
+      }
+    }
+  };
+
+  const handleQueueMrForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = mrFormUrl.trim();
+    if (!url) return;
+    const name = mrFormName.trim() || undefined;
+    const selectedVer = mrFormVersions.find((v) => v.id === mrFormVersionId);
+
+    if (mrType === "mod") {
+      const isOpt = mrFormSide === "client" && mrFormOptional;
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url,
+          name,
+          side: mrFormSide,
+          meta_folder: "mods",
+          mtr4Risk: selectedVer?.isMtr4Risk,
+          ...(isOpt ? { optional: true, optional_default: true } : {})
+        }
+      ]);
+    } else {
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url,
+          name,
+          meta_folder: mrFormRpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
+          mtr4Risk: selectedVer?.isMtr4Risk
+        }
+      ]);
+    }
+    resetMrAddForm();
+  };
+
   const buildMrOp = (hit: ModrinthSearchHit): BatchOperation | null => {
     const url = hit.latestVersionUrl || hit.pageUrl;
     if (!url) return null;
     if (hit.projectType === "mod") {
-      const side = mrSideMap[hit.projectId] || "both";
-      const isOpt = side === "client" && Boolean(mrOptMap[hit.projectId]);
+      const side = mrSideMap[hit.projectId] || (hit.serverSide === "unsupported" ? "client" : "both");
+      const optVal =
+        mrOptMap[hit.projectId] !== undefined
+          ? mrOptMap[hit.projectId]
+          : side === "client";
+      const isOpt = side === "client" && optVal;
       return {
         op: "modrinth_add",
         url,
@@ -399,7 +593,7 @@ export function AdminDashboard({
     pushQueue([op]);
     setExtUrl("");
     setExtName("");
-    setExtOptional(false);
+    setExtOptional(extKind === "mod_client");
     setExtOptDesc("");
   };
 
@@ -510,25 +704,120 @@ export function AdminDashboard({
     setOptTarget(null);
   };
 
-  const handleZipFile = async (file: File | null | undefined) => {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".zip")) {
-      onToast(lang === "zh" ? "請選擇 .zip 資源包檔案" : "Please select a .zip file", "err");
-      return;
-    }
+  const uploadLocalFileToReleaseAndQueue = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    const isJar = lower.endsWith(".jar");
     setUploadingZip(true);
     try {
       const uploaded = await api.adminUploadRelease(file);
-      const op: BatchOperation =
-        zipMode === "auto"
-          ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") }
-          : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") };
+      let op: BatchOperation;
+      if (isJar) {
+        const isOpt = jarSide === "client" && jarOptional;
+        op = {
+          op: "url_add_mod",
+          url: uploaded.downloadUrl,
+          name: uploaded.assetName.replace(/\.jar$/i, ""),
+          side: jarSide,
+          ...(isOpt ? { optional: true, optional_default: true } : {})
+        };
+      } else {
+        op =
+          zipMode === "auto"
+            ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") }
+            : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") };
+      }
       pushQueue([op]);
+      setPendingUploadCheck(null);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Upload failed", "err");
     } finally {
       setUploadingZip(false);
     }
+  };
+
+  const handleLocalFileDropOrPick = async (file: File | null | undefined) => {
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith(".zip") && !lower.endsWith(".jar")) {
+      onToast(lang === "zh" ? "請選擇 .zip 資源包或 .jar 模組檔案" : "Please select a .zip or .jar file", "err");
+      return;
+    }
+    const kind: "mod" | "resourcepack" = lower.endsWith(".jar") ? "mod" : "resourcepack";
+    setPendingUploadCheck(null);
+    setCheckingUploadHash(true);
+    try {
+      const sha512 = await computeFileSha512(file);
+      const fileDate = Number.isFinite(file.lastModified) && file.lastModified > 0
+        ? new Date(file.lastModified).toISOString()
+        : undefined;
+      const res = await api.adminModrinthLookup({
+        sha512,
+        filename: file.name,
+        kind,
+        fileDate
+      });
+      const lookup = res.lookup;
+
+      if (lookup.status === "not_found") {
+        setCheckingUploadHash(false);
+        await uploadLocalFileToReleaseAndQueue(file);
+        return;
+      }
+
+      if (kind === "mod" && lookup.project?.serverSide === "unsupported") {
+        setJarSide("client");
+        setJarOptional(true);
+      }
+      setPendingUploadCheck({ file, sha512, kind, lookup });
+    } catch (err) {
+      onToast(
+        lang === "zh"
+          ? `指紋反查失敗（${err instanceof Error ? err.message : "error"}），將改為直接上傳`
+          : `Fingerprint check failed (${err instanceof Error ? err.message : "error"}), proceeding with upload`,
+        "err"
+      );
+      setCheckingUploadHash(false);
+      await uploadLocalFileToReleaseAndQueue(file);
+      return;
+    } finally {
+      setCheckingUploadHash(false);
+    }
+  };
+
+  const handleUseModrinthFromUploadCheck = () => {
+    if (!pendingUploadCheck) return;
+    const { kind, lookup } = pendingUploadCheck;
+    const ver = lookup.recommendedVersion || lookup.latestCompatibleVersion || lookup.matchedVersion;
+    const proj = lookup.project;
+    if (!ver || !proj) return;
+
+    if (kind === "mod" || proj.projectType === "mod") {
+      const side: "both" | "client" =
+        proj.serverSide === "unsupported" ? "client" : jarSide;
+      const isOpt = side === "client" ? (proj.serverSide === "unsupported" ? true : jarOptional) : false;
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url: ver.url,
+          name: proj.title,
+          side,
+          meta_folder: "mods",
+          mtr4Risk: ver.isMtr4Risk,
+          ...(isOpt ? { optional: true, optional_default: true } : {})
+        }
+      ]);
+    } else {
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url: ver.url,
+          name: proj.title,
+          meta_folder: zipMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
+          mtr4Risk: ver.isMtr4Risk
+        }
+      ]);
+    }
+    setPendingUploadCheck(null);
   };
 
   const handleCheckUpdates = async () => {
@@ -547,6 +836,111 @@ export function AdminDashboard({
     } finally {
       setCheckingUpdates(false);
     }
+  };
+
+  const handleScanCustomFiles = async (silent = false) => {
+    setScanningCustom(true);
+    try {
+      const res = await api.adminScanCustomFiles();
+      setCustomScannedOnce(true);
+      setCustomTotalCount(res.totalCustomFiles);
+      setCustomFindings(res.findings || []);
+      setDismissedScans(res.dismissed || []);
+      if (!silent) {
+        onToast(
+          lang === "zh"
+            ? `已掃描 ${res.totalCustomFiles} 個自訂檔案，找到 ${res.findings.length} 條提示`
+            : `Scanned ${res.totalCustomFiles} custom file(s): ${res.findings.length} finding(s)`,
+          "ok"
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Custom file scan failed", "err");
+    } finally {
+      setScanningCustom(false);
+    }
+  };
+
+  const handleDismissCustomFinding = async (finding: CustomFileScanFinding) => {
+    setDismissBusyPath(finding.path);
+    try {
+      const res = await api.adminDismissCustomScan({
+        path: finding.path,
+        name: finding.name,
+        kind: finding.kind,
+        reason: lang === "zh" ? finding.lookup.messageZh : finding.lookup.messageEn
+      });
+      setCustomFindings((prev) => prev.filter((f) => f.path !== finding.path));
+      setDismissedScans(res.dismissed || []);
+      onToast(
+        lang === "zh" ? `已略過「${finding.name}」的提示（跨裝置同步）` : `Dismissed alert for "${finding.name}"`,
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Dismiss failed", "err");
+    } finally {
+      setDismissBusyPath(null);
+    }
+  };
+
+  const handleRestoreDismissedScan = async (rec: DismissedCustomScanRecord) => {
+    setDismissBusyPath(rec.path);
+    try {
+      const res = await api.adminRestoreCustomScan(rec.path);
+      setDismissedScans(res.dismissed || []);
+      onToast(
+        lang === "zh" ? `已恢復「${rec.name}」的提示` : `Restored alert for "${rec.name}"`,
+        "ok"
+      );
+      if (customScannedOnce) {
+        await handleScanCustomFiles(true);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Restore failed", "err");
+    } finally {
+      setDismissBusyPath(null);
+    }
+  };
+
+  const handleSwitchCustomFindingToModrinth = (finding: CustomFileScanFinding) => {
+    const ver = finding.lookup.recommendedVersion || finding.lookup.latestCompatibleVersion;
+    const proj = finding.lookup.project;
+    if (!ver || !proj) return;
+
+    const ops: BatchOperation[] = [
+      {
+        op: "remove",
+        path: finding.path,
+        name: finding.name,
+        side: finding.side,
+        kind: finding.kind
+      }
+    ];
+
+    if (finding.kind === "mod") {
+      const side: "both" | "client" =
+        finding.side === "client" || proj.serverSide === "unsupported" ? "client" : "both";
+      const isOpt = side === "client" ? (finding.optional !== undefined ? finding.optional : true) : false;
+      ops.push({
+        op: "modrinth_add",
+        url: ver.url,
+        name: proj.title || finding.name,
+        side,
+        meta_folder: "mods",
+        mtr4Risk: ver.isMtr4Risk,
+        ...(isOpt ? { optional: true, optional_default: true } : {})
+      });
+    } else {
+      ops.push({
+        op: "modrinth_add",
+        url: ver.url,
+        name: proj.title || finding.name,
+        meta_folder: finding.rpMode === "optional" ? "resourcepacks" : "config/paxi/resourcepacks",
+        mtr4Risk: ver.isMtr4Risk
+      });
+    }
+
+    pushQueue(ops);
   };
 
   const queueBatchRemovals = () => {
@@ -605,8 +999,9 @@ export function AdminDashboard({
 
   const openApproveModal = (s: SuggestionItem) => {
     setApproveTarget(s);
-    setApproveSide(s.suggestedSide === "client" ? "client" : "both");
-    setApproveOptional(s.suggestedSide === "client" && Boolean(s.suggestedOptional));
+    const isClient = s.suggestedSide === "client";
+    setApproveSide(isClient ? "client" : "both");
+    setApproveOptional(isClient ? (s.suggestedOptional !== undefined ? Boolean(s.suggestedOptional) : true) : false);
     setApproveRpMode(s.suggestedRpMode === "optional" ? "optional" : "auto");
     setApproveDescZh("");
     setApproveDescEn("");
@@ -1053,221 +1448,433 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* 2. Modrinth Live Search + Batch Queue */}
+        {/* 2. Modrinth Live Search + Standalone Add Form + Batch Queue */}
         {subTab === "modrinth" && (
-          <section className="card stack-md">
-            <div className="section-toolbar">
-              <div className="seg-control">
-                <button
-                  type="button"
-                  className={`seg-btn ${mrType === "mod" ? "active" : ""}`}
-                  onClick={() => {
-                    setMrType("mod");
-                    clearMrResults();
-                  }}
-                >
-                  {lang === "zh" ? "搜尋模組 (1.19.4 Fabric)" : "Search Mods (1.19.4 Fabric)"}
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${mrType === "resourcepack" ? "active" : ""}`}
-                  onClick={() => {
-                    setMrType("resourcepack");
-                    clearMrResults();
-                  }}
-                >
-                  {lang === "zh" ? "搜尋資源包" : "Search Resource Packs"}
-                </button>
-              </div>
-              {Object.values(mrSelected).some(Boolean) && (
-                <button type="button" className="btn btn-sm btn-primary btn-nowrap" onClick={queueSelectedMr}>
-                  + {lang === "zh" ? "將已勾選加入清單" : "Queue Selected"} (
-                  {Object.values(mrSelected).filter(Boolean).length})
-                </button>
-              )}
-            </div>
-
-            <form className="search-row" onSubmit={handleMrSearch}>
-              <div className="search-input-wrap">
-                <input
-                  type="text"
-                  className="input search-input-with-clear"
-                  value={mrQuery}
-                  onChange={(e) => handleMrQueryChange(e.target.value)}
-                  placeholder={mrType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder}
-                />
-                {mrQuery.length > 0 && (
+          <div className="stack-md">
+            <section className="card stack-md">
+              <div className="section-toolbar">
+                <div className="seg-control">
                   <button
                     type="button"
-                    className="search-clear-btn"
-                    aria-label={t.clearSearchAria}
+                    className={`seg-btn ${mrType === "mod" ? "active" : ""}`}
                     onClick={() => {
-                      setMrQuery("");
+                      if (mrType === "mod") return;
+                      setMrType("mod");
                       clearMrResults();
+                      resetMrAddForm();
                     }}
                   >
-                    ✕
+                    {lang === "zh" ? "搜尋模組 (1.19.4 Fabric)" : "Search Mods (1.19.4 Fabric)"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${mrType === "resourcepack" ? "active" : ""}`}
+                    onClick={() => {
+                      if (mrType === "resourcepack") return;
+                      setMrType("resourcepack");
+                      clearMrResults();
+                      resetMrAddForm();
+                    }}
+                  >
+                    {lang === "zh" ? "搜尋資源包" : "Search Resource Packs"}
+                  </button>
+                </div>
+                {Object.values(mrSelected).some(Boolean) && (
+                  <button type="button" className="btn btn-sm btn-primary btn-nowrap" onClick={queueSelectedMr}>
+                    + {lang === "zh" ? "將已勾選加入清單" : "Queue Selected"} (
+                    {Object.values(mrSelected).filter(Boolean).length})
                   </button>
                 )}
               </div>
-              {mrType === "resourcepack" && (
-                <label className="toggle-pill">
+
+              <form className="search-row" onSubmit={handleMrSearch}>
+                <div className="search-input-wrap">
                   <input
-                    type="checkbox"
-                    checked={mrOnly1194}
-                    onChange={(e) => {
-                      setMrOnly1194(e.target.checked);
-                      clearMrResults();
-                    }}
+                    type="text"
+                    className="input search-input-with-clear"
+                    value={mrQuery}
+                    onChange={(e) => handleMrQueryChange(e.target.value)}
+                    placeholder={mrType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder}
                   />
-                  <span>{mrOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
-                </label>
-              )}
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={mrLoading}>
-                <SearchIcon size={14} />
-                <span>{mrLoading ? "..." : t.searchBtn}</span>
-              </button>
-            </form>
-
-            {mrError && (
-              <div className="alert alert-danger" role="alert">
-                {mrError}
-              </div>
-            )}
-
-            {mrHits.length > 0 ? (
-              <div className="mr-results">
-                {mrHits.map((h) => (
-                  <div key={h.projectId} className="mr-hit mr-hit-admin">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(mrSelected[h.projectId])}
-                      onChange={(e) => setMrSelected((prev) => ({ ...prev, [h.projectId]: e.target.checked }))}
-                      aria-label={h.title}
-                    />
-                    {h.iconUrl ? (
-                      <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
-                    ) : (
-                      <div className="mr-icon mr-icon-placeholder">
-                        <PackageIcon size={18} />
-                      </div>
-                    )}
-                    <div className="mr-hit-info">
-                      <div className="mr-hit-title">
-                        <a href={h.pageUrl} target="_blank" rel="noreferrer" className="text-link">
-                          <strong>{h.title}</strong>
-                        </a>
-                        {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
-                        {h.mtr4Risk && (
-                          <span className="badge badge-danger" title={h.mtr4WarningReason}>
-                            <AlertIcon size={12} />
-                            <span>{t.mtr4RiskBadge}</span>
-                          </span>
-                        )}
-                      </div>
-                      <p className="muted-sm line-clamp-2">{h.description}</p>
-                      {h.mtr4WarningReason && <p className="danger-note">{h.mtr4WarningReason}</p>}
-                    </div>
-
-                    <div className="mr-hit-controls">
-                      {h.projectType === "mod" ? (
-                        <>
-                          <select
-                            className="input input-xs"
-                            value={mrSideMap[h.projectId] || "both"}
-                            onChange={(e) => {
-                              const nextSide = e.target.value as "both" | "client";
-                              setMrSideMap((prev) => ({ ...prev, [h.projectId]: nextSide }));
-                              if (nextSide !== "client") {
-                                setMrOptMap((prev) => ({ ...prev, [h.projectId]: false }));
-                              }
-                            }}
-                          >
-                            <option value="both">{t.sideBoth}</option>
-                            <option value="client">{t.sideClient}</option>
-                          </select>
-                          {(mrSideMap[h.projectId] || "both") === "client" && (
-                            <label className="toggle-pill toggle-pill-xs">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(mrOptMap[h.projectId])}
-                                onChange={(e) =>
-                                  setMrOptMap((prev) => ({ ...prev, [h.projectId]: e.target.checked }))
-                                }
-                              />
-                              <span>{t.optionalModBadge}</span>
-                            </label>
-                          )}
-                        </>
-                      ) : (
-                        <select
-                          className="input input-xs"
-                          value={mrRpModeMap[h.projectId] || "auto"}
-                          onChange={(e) =>
-                            setMrRpModeMap((prev) => ({ ...prev, [h.projectId]: e.target.value as "auto" | "optional" }))
-                          }
-                        >
-                          <option value="auto">{t.rpAuto}</option>
-                          <option value="optional">{t.rpOptional}</option>
-                        </select>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary btn-nowrap"
-                        onClick={() => {
-                          const op = buildMrOp(h);
-                          if (op) pushQueue([op]);
-                        }}
-                      >
-                        + {t.addToQueue}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-
-                <div className="search-footer-bar">
-                  <span className="muted-sm">
-                    {lang === "zh"
-                      ? `已顯示 ${mrHits.length} / ${mrTotalHits} 筆`
-                      : `Showing ${mrHits.length} of ${mrTotalHits}`}
-                  </span>
-                  {mrHasMore && (
+                  {mrQuery.length > 0 && (
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost btn-nowrap"
-                      disabled={mrLoadingMore}
-                      onClick={handleMrLoadMore}
+                      className="search-clear-btn"
+                      aria-label={t.clearSearchAria}
+                      onClick={() => {
+                        setMrQuery("");
+                        clearMrResults();
+                      }}
                     >
-                      {mrLoadingMore ? t.loadingMore : t.loadMoreBtn}
+                      ✕
                     </button>
                   )}
                 </div>
+                {mrType === "resourcepack" && (
+                  <label className="toggle-pill">
+                    <input
+                      type="checkbox"
+                      checked={mrOnly1194}
+                      onChange={(e) => {
+                        setMrOnly1194(e.target.checked);
+                        clearMrResults();
+                        abortAndClearMrFormVersions(true);
+                      }}
+                    />
+                    <span>{mrOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
+                  </label>
+                )}
+                <button type="submit" className="btn btn-primary btn-nowrap" disabled={mrLoading}>
+                  <SearchIcon size={14} />
+                  <span>{mrLoading ? "..." : t.searchBtn}</span>
+                </button>
+              </form>
+
+              {mrError && (
+                <div className="alert alert-danger" role="alert">
+                  {mrError}
+                </div>
+              )}
+
+              {mrHits.length > 0 ? (
+                <div className="mr-results">
+                  {mrHits.map((h) => {
+                    const effectiveSide =
+                      mrSideMap[h.projectId] || (h.serverSide === "unsupported" ? "client" : "both");
+                    const effectiveOpt =
+                      mrOptMap[h.projectId] !== undefined
+                        ? mrOptMap[h.projectId]
+                        : effectiveSide === "client";
+                    return (
+                      <div key={h.projectId} className="mr-hit mr-hit-admin">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(mrSelected[h.projectId])}
+                          onChange={(e) => setMrSelected((prev) => ({ ...prev, [h.projectId]: e.target.checked }))}
+                          aria-label={h.title}
+                        />
+                        {h.iconUrl ? (
+                          <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
+                        ) : (
+                          <div className="mr-icon mr-icon-placeholder">
+                            <PackageIcon size={18} />
+                          </div>
+                        )}
+                        <div className="mr-hit-info">
+                          <div className="mr-hit-title">
+                            <a href={h.pageUrl} target="_blank" rel="noreferrer" className="text-link">
+                              <strong>{h.title}</strong>
+                            </a>
+                            {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
+                            {h.projectType === "mod" && h.serverSide === "unsupported" && (
+                              <span className="badge badge-client">{t.sideClient}</span>
+                            )}
+                            {h.mtr4Risk && (
+                              <span className="badge badge-danger" title={h.mtr4WarningReason}>
+                                <AlertIcon size={12} />
+                                <span>{t.mtr4RiskBadge}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="muted-sm line-clamp-2">{h.description}</p>
+                          {h.mtr4WarningReason && <p className="danger-note">{h.mtr4WarningReason}</p>}
+                        </div>
+
+                        <div className="mr-hit-controls">
+                          {h.projectType === "mod" ? (
+                            <>
+                              <select
+                                className="input input-xs"
+                                aria-label={lang === "zh" ? "端點" : "Side"}
+                                value={effectiveSide}
+                                onChange={(e) => {
+                                  const nextSide = e.target.value as "both" | "client";
+                                  setMrSideMap((prev) => ({ ...prev, [h.projectId]: nextSide }));
+                                  setMrOptMap((prev) => ({ ...prev, [h.projectId]: nextSide === "client" }));
+                                }}
+                              >
+                                <option value="both">{t.sideBoth}</option>
+                                <option value="client">{t.sideClient}</option>
+                              </select>
+                              {effectiveSide === "client" && (
+                                <label className="toggle-pill toggle-pill-xs">
+                                  <input
+                                    type="checkbox"
+                                    checked={effectiveOpt}
+                                    onChange={(e) =>
+                                      setMrOptMap((prev) => ({ ...prev, [h.projectId]: e.target.checked }))
+                                    }
+                                  />
+                                  <span>{t.optionalModBadge}</span>
+                                </label>
+                              )}
+                            </>
+                          ) : (
+                            <select
+                              className="input input-xs"
+                              aria-label={lang === "zh" ? "資源包模式" : "Resource pack mode"}
+                              value={mrRpModeMap[h.projectId] || "auto"}
+                              onChange={(e) =>
+                                setMrRpModeMap((prev) => ({
+                                  ...prev,
+                                  [h.projectId]: e.target.value as "auto" | "optional"
+                                }))
+                              }
+                            >
+                              <option value="auto">{t.rpAuto}</option>
+                              <option value="optional">{t.rpOptional}</option>
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary btn-nowrap"
+                            onClick={() => void selectMrHitForForm(h)}
+                          >
+                            {t.selectFromSearch}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary btn-nowrap"
+                            onClick={() => {
+                              const op = buildMrOp(h);
+                              if (op) pushQueue([op]);
+                            }}
+                          >
+                            + {t.addToQueue}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="search-footer-bar">
+                    <span className="muted-sm">
+                      {lang === "zh"
+                        ? `已顯示 ${mrHits.length} / ${mrTotalHits} 筆`
+                        : `Showing ${mrHits.length} of ${mrTotalHits}`}
+                    </span>
+                    {mrHasMore && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-nowrap"
+                        disabled={mrLoadingMore}
+                        onClick={handleMrLoadMore}
+                      >
+                        {mrLoadingMore ? t.loadingMore : t.loadMoreBtn}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : mrSearched && !mrLoading && !mrError ? (
+                <p className="muted-sm">{t.noSearchResults}</p>
+              ) : null}
+            </section>
+
+            {/* Standalone Modrinth Add Form with Target Version Field */}
+            <section className="card stack-sm">
+              <div className="section-toolbar">
+                <h2 className="section-title">
+                  {mrType === "mod"
+                    ? lang === "zh"
+                      ? "加入 Modrinth 模組（指定版本與安裝設定）"
+                      : "Add Modrinth Mod (Target Version & Settings)"
+                    : lang === "zh"
+                      ? "加入 Modrinth 資源包（指定版本與模式）"
+                      : "Add Modrinth Resource Pack (Target Version & Mode)"}
+                </h2>
+                {(mrFormName || mrFormUrl || mrFormHasProject) && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost btn-nowrap"
+                    onClick={resetMrAddForm}
+                  >
+                    {lang === "zh" ? "清空表單" : "Clear Form"}
+                  </button>
+                )}
               </div>
-            ) : mrSearched && !mrLoading && !mrError ? (
-              <p className="muted-sm">{t.noSearchResults}</p>
-            ) : null}
-          </section>
+
+              <form className="stack-sm" onSubmit={handleQueueMrForm}>
+                <div className="field-grid-2">
+                  <div className="field">
+                    <label htmlFor="admin-mr-name">{t.targetNameLabel}</label>
+                    <input
+                      id="admin-mr-name"
+                      type="text"
+                      className="input"
+                      value={mrFormName}
+                      onChange={(e) => {
+                        setMrFormName(e.target.value);
+                        if (mrFormHasProject || mrFormVersions.length > 0) {
+                          abortAndClearMrFormVersions(true);
+                        }
+                      }}
+                      placeholder={lang === "zh" ? "從上方搜尋結果按「套用」或手動填寫" : "Pick from search above or enter manually"}
+                      maxLength={140}
+                    />
+                  </div>
+
+                  {/* Standalone Target Version Field */}
+                  <TargetVersionField
+                    id="admin-mr-target-version"
+                    lang={lang}
+                    hasSelection={mrFormHasProject}
+                    loading={mrFormVerLoading}
+                    error={mrFormVerError}
+                    versions={mrFormVersions}
+                    selectedVersionId={mrFormVersionId}
+                    onSelectVersion={(v) => {
+                      setMrFormVersionId(v.id);
+                      setMrFormUrl(v.url || v.pageUrl);
+                    }}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="admin-mr-url">{t.targetUrlLabel}</label>
+                  <input
+                    id="admin-mr-url"
+                    type="url"
+                    className="input"
+                    value={mrFormUrl}
+                    onChange={(e) => {
+                      setMrFormUrl(e.target.value);
+                      if (mrFormHasProject || mrFormVersions.length > 0) {
+                        abortAndClearMrFormVersions(true);
+                      }
+                    }}
+                    placeholder="https://modrinth.com/..."
+                    required
+                  />
+                </div>
+
+                {mrType === "mod" ? (
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor="admin-mr-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
+                      <select
+                        id="admin-mr-side"
+                        className="input"
+                        value={mrFormSide}
+                        onChange={(e) => {
+                          const nextSide = e.target.value as "both" | "client";
+                          setMrFormSide(nextSide);
+                          setMrFormOptional(nextSide === "client");
+                        }}
+                      >
+                        <option value="both">{t.sideBoth}</option>
+                        <option value="client">{t.sideClient}</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="admin-mr-install-mode">{t.installModeLabel}</label>
+                      {mrFormSide === "client" ? (
+                        <select
+                          id="admin-mr-install-mode"
+                          className="input"
+                          value={mrFormOptional ? "optional" : "required"}
+                          onChange={(e) => setMrFormOptional(e.target.value === "optional")}
+                        >
+                          <option value="optional">{t.installModeOptional}</option>
+                          <option value="required">{t.installModeRequired}</option>
+                        </select>
+                      ) : (
+                        <select
+                          id="admin-mr-install-mode"
+                          className="input input-disabled-muted"
+                          value="required"
+                          disabled
+                        >
+                          <option value="required">{t.installModeRequired}</option>
+                        </select>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label htmlFor="admin-mr-rp-mode">
+                      {lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}
+                    </label>
+                    <select
+                      id="admin-mr-rp-mode"
+                      className="input"
+                      value={mrFormRpMode}
+                      onChange={(e) => setMrFormRpMode(e.target.value as "auto" | "optional")}
+                    >
+                      <option value="auto">{t.rpAuto}</option>
+                      <option value="optional">{t.rpOptional}</option>
+                    </select>
+                  </div>
+                )}
+
+                <button type="submit" className="btn btn-primary" disabled={!mrFormUrl.trim()}>
+                  + {t.addToQueue}
+                </button>
+              </form>
+            </section>
+          </div>
         )}
 
-        {/* 3. External URL & Local ZIP Upload */}
+        {/* 3. External URL & Local .zip / .jar Upload with SHA-512 Modrinth Lookup */}
         {subTab === "external" && (
           <div className="stack-md">
             <section className="card stack-sm">
               <h2 className="section-title">{t.uploadZipTitle}</h2>
               <p className="muted-note">{t.uploadZipHint}</p>
-              <div className="row-gap wrap-row">
-                <label className="muted-sm">
-                  {lang === "zh" ? "上傳後自動放入：" : "Queue destination:"}
-                </label>
-                <select
-                  className="input input-sm"
-                  value={zipMode}
-                  onChange={(e) => setZipMode(e.target.value as "auto" | "optional")}
-                >
-                  <option value="auto">{t.rpAuto}</option>
-                  <option value="optional">{t.rpOptional}</option>
-                </select>
+
+              <div className="field-grid-2">
+                <div className="field">
+                  <label htmlFor="upload-zip-mode">
+                    {lang === "zh" ? ".zip 資源包套用方式" : ".zip Resource Pack Mode"}
+                  </label>
+                  <select
+                    id="upload-zip-mode"
+                    className="input"
+                    value={zipMode}
+                    onChange={(e) => setZipMode(e.target.value as "auto" | "optional")}
+                  >
+                    <option value="auto">{t.rpAuto}</option>
+                    <option value="optional">{t.rpOptional}</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="upload-jar-side">
+                    {lang === "zh" ? ".jar 自訂模組端點" : ".jar Custom Mod Side"}
+                  </label>
+                  <select
+                    id="upload-jar-side"
+                    className="input"
+                    value={jarSide}
+                    onChange={(e) => {
+                      const next = e.target.value as "both" | "client";
+                      setJarSide(next);
+                      setJarOptional(next === "client");
+                    }}
+                  >
+                    <option value="both">{t.sideBoth}</option>
+                    <option value="client">{t.sideClient}</option>
+                  </select>
+                </div>
               </div>
+
+              {jarSide === "client" && (
+                <div className="field">
+                  <label htmlFor="upload-jar-install-mode">
+                    {lang === "zh" ? ".jar 純客戶端模組安裝方式" : ".jar Client-Only Install Mode"}
+                  </label>
+                  <select
+                    id="upload-jar-install-mode"
+                    className="input"
+                    value={jarOptional ? "optional" : "required"}
+                    onChange={(e) => setJarOptional(e.target.value === "optional")}
+                  >
+                    <option value="optional">{t.installModeOptional}</option>
+                    <option value="required">{t.installModeRequired}</option>
+                  </select>
+                </div>
+              )}
+
               <label
                 className={`dropzone ${dragOver ? "dropzone-active" : ""}`}
                 onDragOver={(e) => {
@@ -1278,32 +1885,151 @@ export function AdminDashboard({
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragOver(false);
-                  handleZipFile(e.dataTransfer.files?.[0]);
+                  void handleLocalFileDropOrPick(e.dataTransfer.files?.[0]);
                 }}
               >
                 <input
                   type="file"
-                  accept=".zip"
+                  accept=".zip,.jar"
                   className="sr-only"
-                  disabled={uploadingZip}
+                  disabled={uploadingZip || checkingUploadHash}
                   onChange={(e) => {
-                    handleZipFile(e.target.files?.[0]);
+                    void handleLocalFileDropOrPick(e.target.files?.[0]);
                     e.currentTarget.value = "";
                   }}
                 />
                 <span className="dropzone-inner">
                   <UploadIcon size={18} />
                   <span>
-                    {uploadingZip
+                    {checkingUploadHash
                       ? lang === "zh"
-                        ? "正在上傳資源包..."
-                        : "Uploading resource pack..."
-                      : lang === "zh"
-                        ? "點此選擇或拖拉 .zip 資源包檔案到此"
-                        : "Click or drag & drop a .zip resource pack here"}
+                        ? "正在計算 SHA-512 指紋並向 Modrinth 反查..."
+                        : "Computing SHA-512 & checking Modrinth..."
+                      : uploadingZip
+                        ? lang === "zh"
+                          ? "正在上傳檔案至 GitHub Releases..."
+                          : "Uploading file to GitHub Releases..."
+                        : lang === "zh"
+                          ? "點此選擇或拖拉 .zip 資源包或 .jar 模組到此"
+                          : "Click or drag & drop a .zip resource pack or .jar mod here"}
                   </span>
                 </span>
               </label>
+
+              {/* Pre-upload SHA-512 & Name/Version Comparison Result Panel */}
+              {pendingUploadCheck && (
+                <div
+                  className={`alert stack-sm ${
+                    pendingUploadCheck.lookup.status === "local_newer"
+                      ? "alert-warn"
+                      : "alert-ok"
+                  }`}
+                  role="status"
+                >
+                  <div className="alert-title-row">
+                    <AlertIcon size={16} className="alert-icon" />
+                    <div className="min-w-0">
+                      <strong>
+                        {pendingUploadCheck.lookup.status === "local_newer"
+                          ? lang === "zh"
+                            ? "手上版本可能較新／Modrinth 未收錄，建議照常上傳"
+                            : "Local version appears newer / not on Modrinth — recommended to upload as-is"
+                          : lang === "zh"
+                            ? "Modrinth 反查命中相容來源"
+                            : "Matching Modrinth Project Found"}
+                      </strong>
+                      <p>
+                        {lang === "zh"
+                          ? pendingUploadCheck.lookup.messageZh
+                          : pendingUploadCheck.lookup.messageEn}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="muted-sm mono break-word">
+                    {pendingUploadCheck.file.name} · SHA-512: {pendingUploadCheck.sha512.slice(0, 16)}…
+                    {pendingUploadCheck.lookup.project && (
+                      <>
+                        {" · "}
+                        <a
+                          href={
+                            pendingUploadCheck.lookup.recommendedVersion?.url ||
+                            pendingUploadCheck.lookup.latestCompatibleVersion?.url ||
+                            pendingUploadCheck.lookup.project.pageUrl
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-link"
+                        >
+                          <span>
+                            {pendingUploadCheck.lookup.project.title}
+                            {pendingUploadCheck.lookup.latestCompatibleVersion
+                              ? ` (${pendingUploadCheck.lookup.latestCompatibleVersion.version_number})`
+                              : ""}
+                          </span>
+                          <ExternalLinkIcon size={12} />
+                        </a>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="row-gap wrap-row">
+                    {pendingUploadCheck.lookup.status === "local_newer" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary btn-nowrap"
+                          disabled={uploadingZip}
+                          onClick={() => void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file)}
+                        >
+                          <UploadIcon size={13} />
+                          <span>{t.uploadAnywayBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost btn-nowrap"
+                          disabled={uploadingZip}
+                          onClick={() => setPendingUploadCheck(null)}
+                        >
+                          {t.cancel}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {pendingUploadCheck.lookup.canSwitchToModrinth &&
+                          pendingUploadCheck.lookup.recommendedVersion && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-success btn-nowrap"
+                              disabled={uploadingZip}
+                              onClick={handleUseModrinthFromUploadCheck}
+                            >
+                              <CheckIcon size={13} />
+                              <span>{t.switchToModrinthBtn}</span>
+                            </button>
+                          )}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary btn-nowrap"
+                          disabled={uploadingZip}
+                          onClick={() => void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file)}
+                        >
+                          <UploadIcon size={13} />
+                          <span>{t.uploadAnywayBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost btn-nowrap"
+                          disabled={uploadingZip}
+                          onClick={() => setPendingUploadCheck(null)}
+                        >
+                          {t.cancel}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
 
             <section className="card stack-sm">
@@ -1311,14 +2037,15 @@ export function AdminDashboard({
               <form className="stack-sm" onSubmit={handleAddExternal}>
                 <div className="field-grid-2">
                   <div className="field">
-                    <label>{lang === "zh" ? "加入類型" : "Operation Type"}</label>
+                    <label htmlFor="ext-kind-select">{lang === "zh" ? "加入類型" : "Operation Type"}</label>
                     <select
+                      id="ext-kind-select"
                       className="input"
                       value={extKind}
                       onChange={(e) => {
                         const v = e.target.value as typeof extKind;
                         setExtKind(v);
-                        if (v !== "mod_client") setExtOptional(false);
+                        setExtOptional(v === "mod_client");
                       }}
                     >
                       <option value="rp_auto">{t.rpAuto} (.zip URL)</option>
@@ -1329,8 +2056,9 @@ export function AdminDashboard({
                     </select>
                   </div>
                   <div className="field">
-                    <label>{lang === "zh" ? "顯示名稱（可留空自動產生）" : "Display Name (optional)"}</label>
+                    <label htmlFor="ext-name-input">{lang === "zh" ? "顯示名稱（可留空自動產生）" : "Display Name (optional)"}</label>
                     <input
+                      id="ext-name-input"
                       type="text"
                       className="input"
                       value={extName}
@@ -1339,8 +2067,9 @@ export function AdminDashboard({
                   </div>
                 </div>
                 <div className="field">
-                  <label>URL</label>
+                  <label htmlFor="ext-url-input">URL</label>
                   <input
+                    id="ext-url-input"
                     type="url"
                     className="input"
                     value={extUrl}
@@ -1351,14 +2080,18 @@ export function AdminDashboard({
                 </div>
                 {extKind === "mod_client" && (
                   <div className="optional-box stack-sm">
-                    <label className="check-inline">
-                      <input
-                        type="checkbox"
-                        checked={extOptional}
-                        onChange={(e) => setExtOptional(e.target.checked)}
-                      />
-                      <span>{t.optionalEnableLabel}</span>
-                    </label>
+                    <div className="field">
+                      <label htmlFor="ext-install-mode">{t.installModeLabel}</label>
+                      <select
+                        id="ext-install-mode"
+                        className="input"
+                        value={extOptional ? "optional" : "required"}
+                        onChange={(e) => setExtOptional(e.target.value === "optional")}
+                      >
+                        <option value="optional">{t.installModeOptional}</option>
+                        <option value="required">{t.installModeRequired}</option>
+                      </select>
+                    </div>
                     {extOptional && (
                       <>
                         <label className="check-inline">
@@ -1389,7 +2122,7 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* 4. Existing Inventory + Check Mod Updates */}
+        {/* 4. Existing Inventory + Check Mod Updates + Scan Custom Files */}
         {subTab === "manage" && (
           <div className="stack-md">
             <section className="card stack-sm">
@@ -1398,14 +2131,25 @@ export function AdminDashboard({
                   <RefreshIcon size={16} />
                   <span>{t.checkUpdatesBtn}</span>
                 </h2>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm btn-nowrap"
-                  onClick={handleCheckUpdates}
-                  disabled={checkingUpdates}
-                >
-                  {checkingUpdates ? t.checkingUpdates : t.checkUpdatesBtn}
-                </button>
+                <div className="row-gap wrap-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm btn-nowrap"
+                    onClick={handleCheckUpdates}
+                    disabled={checkingUpdates}
+                  >
+                    {checkingUpdates ? t.checkingUpdates : t.checkUpdatesBtn}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-nowrap"
+                    onClick={() => void handleScanCustomFiles(false)}
+                    disabled={scanningCustom}
+                  >
+                    <SearchIcon size={13} />
+                    <span>{scanningCustom ? t.scanningCustomFiles : t.scanCustomFilesBtn}</span>
+                  </button>
+                </div>
               </div>
 
               {updateItems.length > 0 && (
@@ -1471,6 +2215,152 @@ export function AdminDashboard({
                   ))}
                 </div>
               )}
+
+              {/* Custom / External Files Modrinth Reverse-Lookup Results */}
+              {customScannedOnce && (
+                <div className="stack-sm custom-scan-section">
+                  <hr className="divider" />
+                  <div className="row-gap wrap-row" style={{ justifyContent: "space-between", width: "100%" }}>
+                    <strong className="section-title-sm">
+                      {lang === "zh"
+                        ? `自訂檔案反查結果（共掃描 ${customTotalCount} 項，顯示 ${customFindings.length} 條提示）`
+                        : `Custom File Scan Results (${customTotalCount} scanned, ${customFindings.length} alert(s))`}
+                    </strong>
+                  </div>
+
+                  {customFindings.length === 0 ? (
+                    <p className="muted-sm">
+                      {lang === "zh"
+                        ? "目前沒有未忽略的自訂檔案對應提示。"
+                        : "No active Modrinth matches or alerts for custom files."}
+                    </p>
+                  ) : (
+                    <div className="update-list">
+                      {customFindings.map((f) => {
+                        const isLocalNewer = f.lookup.status === "local_newer";
+                        const targetVer = f.lookup.recommendedVersion || f.lookup.latestCompatibleVersion;
+                        return (
+                          <div
+                            key={f.path}
+                            className={`update-row ${isLocalNewer ? "custom-finding-warn" : ""}`}
+                          >
+                            <div className="update-row-info">
+                              <div className="row-gap wrap-row">
+                                <strong>{f.name}</strong>
+                                <span className="badge badge-neutral">
+                                  {f.kind === "mod" ? t.tabMods : t.tabRps}
+                                </span>
+                                <span className={`badge ${isLocalNewer ? "badge-warn-subtle" : "badge-both"}`}>
+                                  {f.lookup.matchedBy === "sha512"
+                                    ? "SHA-512"
+                                    : lang === "zh"
+                                      ? "名稱比對"
+                                      : "Name Match"}
+                                </span>
+                                {targetVer?.isMtr4Risk && (
+                                  <span className="badge badge-danger">
+                                    <AlertIcon size={12} />
+                                    <span>{t.mtr4RiskBadge}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <p className="muted-sm" style={{ margin: "0.25rem 0 0" }}>
+                                {lang === "zh" ? f.lookup.messageZh : f.lookup.messageEn}
+                              </p>
+                              {f.lookup.project && (
+                                <div className="muted-sm" style={{ marginTop: "0.2rem" }}>
+                                  <a
+                                    href={targetVer?.url || f.lookup.project.pageUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-link"
+                                  >
+                                    <span>
+                                      Modrinth: {f.lookup.project.title}
+                                      {targetVer ? ` (${targetVer.version_number})` : ""}
+                                    </span>
+                                    <ExternalLinkIcon size={12} />
+                                  </a>
+                                </div>
+                              )}
+                              {isDevMode && (
+                                <div className="dev-meta-line mono break-word">
+                                  {f.path} · {f.filename}
+                                  {f.hash ? ` · sha512=${f.hash.slice(0, 12)}…` : ""}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="row-gap wrap-row">
+                              {!isLocalNewer && f.lookup.canSwitchToModrinth && targetVer && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success btn-nowrap"
+                                  onClick={() => handleSwitchCustomFindingToModrinth(f)}
+                                >
+                                  <CheckIcon size={13} />
+                                  <span>{t.switchToModrinthBtn}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost btn-nowrap"
+                                disabled={dismissBusyPath === f.path}
+                                onClick={() => void handleDismissCustomFinding(f)}
+                              >
+                                {t.dismissAlertBtn}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Cross-Device Dismissed Items List (Collapsed by default) */}
+              <details className="dismissed-disclosure">
+                <summary className="dismissed-summary">
+                  <span>
+                    {t.dismissedItemsLabel} ({dismissedScans.length})
+                  </span>
+                  <ChevronDownIcon size={15} className="details-chevron" />
+                </summary>
+                <div className="dismissed-body">
+                  {dismissedScans.length === 0 ? (
+                    <p className="muted-sm" style={{ margin: 0 }}>
+                      {lang === "zh" ? "目前沒有已忽略的提示項目。" : "No dismissed items."}
+                    </p>
+                  ) : (
+                    <div className="update-list">
+                      {dismissedScans.map((rec) => (
+                        <div key={rec.path} className="update-row">
+                          <div className="update-row-info">
+                            <div className="row-gap wrap-row">
+                              <strong>{rec.name}</strong>
+                              <span className="badge badge-neutral">
+                                {rec.kind === "mod" ? t.tabMods : t.tabRps}
+                              </span>
+                            </div>
+                            <div className="muted-sm mono break-word">
+                              {rec.path} · {rec.dismissedBy} · {new Date(rec.dismissedAt).toLocaleString()}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary btn-nowrap"
+                            disabled={dismissBusyPath === rec.path}
+                            onClick={() => void handleRestoreDismissedScan(rec)}
+                          >
+                            {t.restoreAlertBtn}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </details>
             </section>
 
             <section className="card stack-sm">
@@ -2174,7 +3064,7 @@ export function AdminDashboard({
                     onChange={(e) => {
                       const next = e.target.value as "both" | "client";
                       setApproveSide(next);
-                      if (next !== "client") setApproveOptional(false);
+                      setApproveOptional(next === "client");
                     }}
                   >
                     <option value="both">{t.sideBoth}</option>
@@ -2183,23 +3073,29 @@ export function AdminDashboard({
                 </div>
 
                 {approveTarget.type === "mod" && (
-                  <label className="check-inline">
-                    <input
-                      type="checkbox"
-                      checked={approveOptional}
-                      disabled={approveSide !== "client"}
-                      onChange={(e) => setApproveOptional(e.target.checked)}
-                    />
-                    <span>
-                      {approveSide === "client"
-                        ? lang === "zh"
-                          ? "設為可選模組（玩家可於 unsup 自由勾選）"
-                          : "Mark as optional mod (player-toggleable in unsup)"
-                        : lang === "zh"
-                          ? "雙端模組已鎖定必裝，不可設為可選"
-                          : "Dual-side mods are always required"}
-                    </span>
-                  </label>
+                  <div className="field">
+                    <label htmlFor="approve-install-mode">{t.installModeLabel}</label>
+                    {approveSide === "client" ? (
+                      <select
+                        id="approve-install-mode"
+                        className="input"
+                        value={approveOptional ? "optional" : "required"}
+                        onChange={(e) => setApproveOptional(e.target.value === "optional")}
+                      >
+                        <option value="optional">{t.installModeOptional}</option>
+                        <option value="required">{t.installModeRequired}</option>
+                      </select>
+                    ) : (
+                      <select
+                        id="approve-install-mode"
+                        className="input input-disabled-muted"
+                        value="required"
+                        disabled
+                      >
+                        <option value="required">{t.installModeRequired}</option>
+                      </select>
+                    )}
+                  </div>
                 )}
               </>
             ) : (

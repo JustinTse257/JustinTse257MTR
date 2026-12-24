@@ -623,3 +623,83 @@ export async function listAuditLogs(
     hasMore: safeOffset + items.length < all.length
   };
 }
+
+const CUSTOM_SCAN_DISMISSED_KEY = "admin:custom_scan_dismissed:v1";
+const SAFE_PACK_ITEM_PATH_RE = /^(mods|config\/paxi\/resourcepacks|resourcepacks)\/[^/\\]+$/;
+
+export async function getDismissedCustomScans(
+  kv: KVNamespace
+): Promise<Record<string, import("../shared/types").DismissedCustomScanRecord>> {
+  const raw = await kv.get(CUSTOM_SCAN_DISMISSED_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, import("../shared/types").DismissedCustomScanRecord>;
+  } catch {
+    return {};
+  }
+}
+
+export async function listDismissedCustomScans(
+  kv: KVNamespace
+): Promise<import("../shared/types").DismissedCustomScanRecord[]> {
+  const map = await getDismissedCustomScans(kv);
+  return Object.values(map).sort((a, b) => (b.dismissedAt || "").localeCompare(a.dismissedAt || ""));
+}
+
+export async function dismissCustomScan(
+  kv: KVNamespace,
+  input: {
+    path: string;
+    name?: string;
+    kind?: "mod" | "resourcepack";
+    reason?: string;
+    dismissedBy: string;
+  }
+): Promise<
+  | { ok: true; record: import("../shared/types").DismissedCustomScanRecord; dismissed: import("../shared/types").DismissedCustomScanRecord[] }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanPath = String(input.path || "").trim();
+  if (!SAFE_PACK_ITEM_PATH_RE.test(cleanPath) || cleanPath.includes("..")) {
+    return { ok: false, status: 400, error: "無效的項目路徑 / Invalid item path." };
+  }
+  const map = await getDismissedCustomScans(kv);
+  const inferredKind: "mod" | "resourcepack" =
+    input.kind === "resourcepack" || !cleanPath.startsWith("mods/") ? "resourcepack" : "mod";
+  const record: import("../shared/types").DismissedCustomScanRecord = {
+    path: cleanPath,
+    name: String(input.name || cleanPath.split("/").pop() || cleanPath).trim().slice(0, 140),
+    kind: inferredKind,
+    reason: input.reason ? String(input.reason).trim().slice(0, 200) : undefined,
+    dismissedBy: input.dismissedBy,
+    dismissedAt: new Date().toISOString()
+  };
+  map[cleanPath] = record;
+  await kv.put(CUSTOM_SCAN_DISMISSED_KEY, JSON.stringify(map));
+  const dismissed = Object.values(map).sort((a, b) => (b.dismissedAt || "").localeCompare(a.dismissedAt || ""));
+  return { ok: true, record, dismissed };
+}
+
+export async function restoreCustomScan(
+  kv: KVNamespace,
+  itemPath: string
+): Promise<
+  | { ok: true; restored: boolean; dismissed: import("../shared/types").DismissedCustomScanRecord[] }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanPath = String(itemPath || "").trim();
+  if (!SAFE_PACK_ITEM_PATH_RE.test(cleanPath) || cleanPath.includes("..")) {
+    return { ok: false, status: 400, error: "無效的項目路徑 / Invalid item path." };
+  }
+  const map = await getDismissedCustomScans(kv);
+  const existed = Object.prototype.hasOwnProperty.call(map, cleanPath);
+  if (existed) {
+    delete map[cleanPath];
+    await kv.put(CUSTOM_SCAN_DISMISSED_KEY, JSON.stringify(map));
+  }
+  const dismissed = Object.values(map).sort((a, b) => (b.dismissedAt || "").localeCompare(a.dismissedAt || ""));
+  return { ok: true, restored: existed, dismissed };
+}
+
