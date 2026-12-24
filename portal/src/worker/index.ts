@@ -11,11 +11,13 @@ import {
 } from "./crypto";
 import {
   buildWhatsappResolutionText,
+  notifyAdminAuditLog,
   notifyAdminNewRegistration,
   notifyDiscordResolution,
   notifyDiscordSuggestion
 } from "./discord";
 import {
+  getPackChangelog,
   getPackInventory,
   listSuggestions,
   resolveSuggestionIssue,
@@ -24,14 +26,17 @@ import {
   uploadResourcePackToRelease
 } from "./github";
 import {
+  appendAuditLog,
   buildUserAvatarLookup,
   checkRateLimit,
   createMemberUser,
   deleteMemberUser,
   getAdminProfile,
+  getCustomDescriptions,
   getUserByDisplayName,
   getUserById,
   listAllUsers,
+  listAuditLogs,
   normalizeDisplayName,
   resetMemberPassword,
   setCustomDescription,
@@ -57,6 +62,30 @@ function isStaff(user: PublicUser | null): boolean {
 
 function isVerifiedMember(user: PublicUser | null): boolean {
   return Boolean(user && (isStaff(user) || user.status === "approved"));
+}
+
+async function recordAuditAndNotify(
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  actor: PublicUser,
+  input: {
+    action: string;
+    summaryZh: string;
+    summaryEn: string;
+    details?: Record<string, unknown>;
+  }
+): Promise<void> {
+  const entry = await appendAuditLog(env.PORTAL_KV, {
+    actorName: actor.displayName,
+    actorRole: actor.role,
+    action: input.action,
+    summaryZh: input.summaryZh,
+    summaryEn: input.summaryEn,
+    details: input.details
+  });
+  const notifyTask = notifyAdminAuditLog(env, entry);
+  if (ctx) ctx.waitUntil(notifyTask);
+  else await notifyTask;
 }
 
 function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -576,6 +605,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         targetUrl?: string;
         modFile?: string;
         currentVersion?: string;
+        suggestedSide?: "both" | "client" | "unknown";
+        suggestedOptional?: boolean;
+        suggestedRpMode?: "admin" | "auto" | "optional";
         notes?: string;
       }>(request);
 
@@ -596,6 +628,15 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       const notes = body.notes ? String(body.notes).trim().slice(0, 1000) : undefined;
       const modFile = body.modFile ? String(body.modFile).trim() : undefined;
       const currentVersion = body.currentVersion ? String(body.currentVersion).trim() : undefined;
+      const suggestedSide =
+        body.suggestedSide === "both" || body.suggestedSide === "client" || body.suggestedSide === "unknown"
+          ? body.suggestedSide
+          : undefined;
+      const suggestedOptional = suggestedSide === "client" ? Boolean(body.suggestedOptional) : undefined;
+      const suggestedRpMode =
+        body.suggestedRpMode === "admin" || body.suggestedRpMode === "auto" || body.suggestedRpMode === "optional"
+          ? body.suggestedRpMode
+          : undefined;
 
       // Always use server-side authenticated displayName & id (never trust client-supplied identity)
       const result = await submitSuggestionOrUpvote(env, {
@@ -606,6 +647,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         targetUrl,
         modFile,
         currentVersion,
+        suggestedSide,
+        suggestedOptional,
+        suggestedRpMode,
         notes
       });
 
@@ -629,6 +673,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       return json(result, result.deduplicated ? 200 : 201);
     }
 
+    // 5b. Public Changelog (paginated GitHub commit history for pack changes, KV cached >= 60s)
+    if (path === "/api/changelog" && method === "GET") {
+      const page = Number(url.searchParams.get("page") || "1");
+      const perPage = Number(url.searchParams.get("per_page") || "20");
+      const data = await getPackChangelog(env, page, perPage);
+      return json(data);
+    }
+
     // 6. Admin / Owner APIs (strict role check)
     if (path.startsWith("/api/admin/")) {
       const user = await resolveSessionUser(request, env);
@@ -637,6 +689,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       }
       if (!isStaff(user)) {
         return json({ error: "權限不足，僅限管理員操作 / Forbidden: admin role required." }, 403);
+      }
+
+      // Admin/Owner: immutable Audit Log (read-only paginated, NO delete endpoint)
+      if (path === "/api/admin/audit-logs" && method === "GET") {
+        const offset = Number(url.searchParams.get("offset") || "0");
+        const limit = Number(url.searchParams.get("limit") || "20");
+        const logs = await listAuditLogs(env.PORTAL_KV, offset, limit);
+        return json(logs);
       }
 
       // Admin/Owner: list users
@@ -661,6 +721,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         }
         const res = await updateMemberRole(env.PORTAL_KV, decodeURIComponent(roleMatch[1]), body.role);
         if (!res.ok) return json({ error: res.error }, res.status);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_role_change",
+          summaryZh: `將會員「${res.user.displayName}」角色改為 ${body.role === "admin" ? "管理員" : "一般會員"}`,
+          summaryEn: `Changed member "${res.user.displayName}" role to ${body.role}`,
+          details: { targetId: res.user.id, targetName: res.user.displayName, role: body.role }
+        });
         return json({ ok: true, user: toPublicUser(res.user) });
       }
 
@@ -669,6 +735,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       if (approveMatch && method === "POST") {
         const updated = await updateMemberStatus(env.PORTAL_KV, decodeURIComponent(approveMatch[1]), "approved");
         if (!updated) return json({ error: "找不到該會員 / Member not found." }, 404);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_approve",
+          summaryZh: `批核開通會員「${updated.displayName}」`,
+          summaryEn: `Approved member "${updated.displayName}"`,
+          details: { targetId: updated.id, targetName: updated.displayName }
+        });
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
@@ -687,6 +759,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         }
         const updated = await updateMemberStatus(env.PORTAL_KV, targetId, body.status);
         if (!updated) return json({ error: "找不到該會員 / Member not found." }, 404);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_status_change",
+          summaryZh: `將會員「${updated.displayName}」狀態改為 ${body.status === "disabled" ? "停用" : "啟用"}`,
+          summaryEn: `Set member "${updated.displayName}" status to ${body.status}`,
+          details: { targetId: updated.id, targetName: updated.displayName, status: body.status }
+        });
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
@@ -702,6 +780,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         const body = await readJsonBody<{ newPassword?: string }>(request);
         const res = await resetMemberPassword(env.PORTAL_KV, targetId, String(body?.newPassword || ""));
         if (!res.ok) return json({ error: res.error }, res.status);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_reset_password",
+          summaryZh: `重設會員「${res.user.displayName}」登入密碼`,
+          summaryEn: `Reset password for member "${res.user.displayName}"`,
+          details: { targetId: res.user.id, targetName: res.user.displayName }
+        });
         return json({ ok: true, user: toPublicUser(res.user) });
       }
 
@@ -716,6 +800,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         }
         const removed = await deleteMemberUser(env.PORTAL_KV, targetId);
         if (!removed) return json({ error: "找不到該會員 / Member not found." }, 404);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_delete",
+          summaryZh: `拒絕／刪除會員帳號「${targetRec.displayName}」`,
+          summaryEn: `Rejected / deleted member account "${targetRec.displayName}"`,
+          details: { targetId, targetName: targetRec.displayName }
+        });
         return json({ ok: true });
       }
 
@@ -727,6 +817,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         }
         const res = await setCustomDescription(env.PORTAL_KV, body.path, body.zh, body.en, { source: "manual" });
         if (!res.ok) return json({ error: res.error }, res.status);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "description_update",
+          summaryZh: `更新「${body.path}」用途描述（繁：${body.zh || "(空)"}）`,
+          summaryEn: `Updated purpose description for "${body.path}" (EN: ${body.en || "(empty)"})`,
+          details: { path: body.path, zh: body.zh, en: body.en }
+        });
         return json({ ok: true, path: body.path, description: res.map[body.path] || null });
       }
 
@@ -841,11 +937,35 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           }
         }
 
-        const dispatched = await triggerBatchSyncWorkflow(env, checked.operations);
+        // Auto-sync saved bilingual descriptions from KV into [option] description for optional mods when not explicitly provided
+        const customDescs = await getCustomDescriptions(env.PORTAL_KV);
+        const enrichedOps: BatchOperation[] = checked.operations.map((op) => {
+          if (op.op === "set_optional" && op.optional && !op.description) {
+            const rec = customDescs[op.path];
+            if (rec && (rec.zh || rec.en)) {
+              const combined = rec.zh && rec.en ? `${rec.zh} / ${rec.en}` : rec.zh || rec.en;
+              return { ...op, description: combined };
+            }
+          }
+          return op;
+        });
+
+        const dispatched = await triggerBatchSyncWorkflow(env, enrichedOps, user.displayName);
+
+        const opSummaryList = enrichedOps.map((o) => {
+          const target = "name" in o && o.name ? o.name : "path" in o && o.path ? o.path : "url" in o ? o.url : o.op;
+          return `${o.op}:${target}`;
+        });
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "batch_sync",
+          summaryZh: `發佈 ${enrichedOps.length} 項模組／資源包變更（${opSummaryList.slice(0, 5).join("、")}${enrichedOps.length > 5 ? "…" : ""}）`,
+          summaryEn: `Published ${enrichedOps.length} mod/pack change(s): ${opSummaryList.slice(0, 5).join(", ")}${enrichedOps.length > 5 ? "..." : ""}`,
+          details: { count: enrichedOps.length, operations: enrichedOps }
+        });
 
         // Asynchronously generate bilingual descriptions via Workers AI for newly added items (never overwrites manual)
         if (env.AI) {
-          const aiTask = autoGenerateDescriptionsForBatch(env, checked.operations);
+          const aiTask = autoGenerateDescriptionsForBatch(env, enrichedOps);
           if (ctx) ctx.waitUntil(aiTask);
           else await aiTask;
         }
@@ -875,6 +995,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           decision,
           reason,
           adminName: user.displayName
+        });
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: `suggestion_${decision}`,
+          summaryZh: `將建議 #${issueNumber}「${resolved.targetName}」標記為 ${decision === "approved" ? "已通過" : decision === "updated" ? "已更新" : "未通過"}${reason ? `（${reason}）` : ""}`,
+          summaryEn: `Resolved suggestion #${issueNumber} "${resolved.targetName}" as ${decision}${reason ? ` (${reason})` : ""}`,
+          details: { issueNumber, targetName: resolved.targetName, decision, reason }
         });
 
         const notifyTask = notifyDiscordResolution(env, {

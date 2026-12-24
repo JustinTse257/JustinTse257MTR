@@ -68,10 +68,17 @@ interface RawModrinthSearchResponse {
     project_type: string;
     downloads: number;
     author: string;
+    server_side?: string;
+    client_side?: string;
   }>;
   offset?: number;
   limit?: number;
   total_hits?: number;
+}
+
+function normalizeEnvSupport(v?: string): "required" | "optional" | "unsupported" | "unknown" {
+  if (v === "required" || v === "optional" || v === "unsupported") return v;
+  return "unknown";
 }
 
 interface RawModrinthDependency {
@@ -147,6 +154,8 @@ export async function searchModrinth(params: {
         downloads: h.downloads || 0,
         author: h.author || "",
         pageUrl: `https://modrinth.com/${params.type}/${h.slug}`,
+        serverSide: normalizeEnvSupport(h.server_side),
+        clientSide: normalizeEnvSupport(h.client_side),
         mtr4Risk: false
       };
 

@@ -1417,7 +1417,166 @@ description = "Optional client loader"
     const disableData = (await disableRes.json()) as { user: { devMode?: boolean } };
     expect(disableData.user.devMode).toBe(false);
   });
+
+  it("records immutable Audit Logs with pagination, blocks non-admins with 403, pushes private Discord only, paginates Changelog, and syncs batch actor + optional description", async () => {
+    let lastDispatchBody: Record<string, unknown> | null = null;
+    const prevFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method || "GET").toUpperCase();
+        if (url.includes("/actions/workflows/packwiz.yml/dispatches") && method === "POST") {
+          lastDispatchBody = JSON.parse(String(init?.body || "{}"));
+          return new Response(null, { status: 204 });
+        }
+        if (url.includes("/commits?") && method === "GET") {
+          return new Response(
+            JSON.stringify([
+              {
+                sha: "aaaaaaa111111111111111111111111111111111",
+                html_url: "https://github.com/JustinTse257/JustinTse257MTR/commit/aaaaaaa",
+                commit: { message: "packwiz: batch_sync by JT257", author: { name: "github-actions[bot]", date: "2026-12-24T12:00:00Z" } }
+              },
+              {
+                sha: "bbbbbbb222222222222222222222222222222222",
+                html_url: "https://github.com/JustinTse257/JustinTse257MTR/commit/bbbbbbb",
+                commit: { message: "chore: add Paxi resource pack", author: { name: "JustinTse257", date: "2026-12-23T12:00:00Z" } }
+              },
+              {
+                sha: "ccccccc333333333333333333333333333333333",
+                html_url: "https://github.com/JustinTse257/JustinTse257MTR/commit/ccccccc",
+                commit: { message: "chore: initial mods", author: { name: "JustinTse257", date: "2026-12-22T12:00:00Z" } }
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        return prevFetch(input, init);
+      })
+    );
+
+    // 1. Register a regular member and log in owner
+    const regM = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "8.8.8.1" },
+        body: JSON.stringify({ displayName: "ViewerMember", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const memberCookie = extractCookie(regM);
+
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "8.8.8.2" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // 2. Non-admin & unauthenticated access to /api/admin/audit-logs -> 403 / 401; DELETE -> 404 (immutable)
+    const guestAudit = await handleApiRequest(new Request("https://portal.example/api/admin/audit-logs"), env);
+    expect(guestAudit.status).toBe(401);
+
+    const memberAudit = await handleApiRequest(
+      new Request("https://portal.example/api/admin/audit-logs", { headers: { Cookie: memberCookie } }),
+      env
+    );
+    expect(memberAudit.status).toBe(403);
+
+    const delAudit = await handleApiRequest(
+      new Request("https://portal.example/api/admin/audit-logs", { method: "DELETE", headers: { Cookie: ownerCookie } }),
+      env
+    );
+    expect(delAudit.status).toBe(404);
+
+    // 3. Owner saves description for optional client mod, then triggers batch_sync without explicit description
+    webhookCalls.length = 0;
+    const descRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/descriptions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          path: "mods/paxi.pw.toml",
+          zh: "自動載入伺服器必備資源包",
+          en: "Auto-load required server resource packs"
+        })
+      }),
+      env
+    );
+    expect(descRes.status).toBe(200);
+
+    const batchRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/batch-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          operations: [{ op: "set_optional", path: "mods/paxi.pw.toml", side: "client", optional: true, default: true }]
+        })
+      }),
+      env
+    );
+    expect(batchRes.status).toBe(200);
+
+    // Verify batch_payload contains actor name and synced bilingual [option] description
+    expect(lastDispatchBody).not.toBeNull();
+    const inputs = (lastDispatchBody as unknown as { inputs: { batch_payload: string } }).inputs;
+    const payload = JSON.parse(inputs.batch_payload) as {
+      actor: string;
+      operations: Array<{ op: string; description?: string }>;
+    };
+    expect(payload.actor).toBe("Admin");
+    expect(payload.operations[0].description).toBe("自動載入伺服器必備資源包 / Auto-load required server resource packs");
+
+    // Verify private Discord webhook received both audit notifications (NEVER public webhook)
+    expect(webhookCalls.length).toBe(2);
+    expect(webhookCalls.every((w) => w.url === "https://discord.example/admin-private-hook")).toBe(true);
+
+    // 4. Verify Audit Log pagination (limit=1, offset=0 -> hasMore=true; offset=1 -> second entry)
+    const auditPage1 = await handleApiRequest(
+      new Request("https://portal.example/api/admin/audit-logs?offset=0&limit=1", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    expect(auditPage1.status).toBe(200);
+    const p1 = (await auditPage1.json()) as { items: Array<{ action: string }>; total: number; hasMore: boolean };
+    expect(p1.total).toBe(2);
+    expect(p1.items.length).toBe(1);
+    expect(p1.items[0].action).toBe("batch_sync");
+    expect(p1.hasMore).toBe(true);
+
+    const auditPage2 = await handleApiRequest(
+      new Request("https://portal.example/api/admin/audit-logs?offset=1&limit=1", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    const p2 = (await auditPage2.json()) as { items: Array<{ action: string }>; hasMore: boolean };
+    expect(p2.items[0].action).toBe("description_update");
+    expect(p2.hasMore).toBe(false);
+
+    // 5. Verify public Changelog pagination + KV cache TTL >= 60
+    const clRes = await handleApiRequest(new Request("https://portal.example/api/changelog?page=1&per_page=2"), env);
+    expect(clRes.status).toBe(200);
+    const clData = (await clRes.json()) as {
+      items: Array<{ shortSha: string; message: string }>;
+      hasMore: boolean;
+      cached: boolean;
+    };
+    expect(clData.items.length).toBe(2);
+    expect(clData.items[0].message).toBe("packwiz: batch_sync by JT257");
+    expect(clData.hasMore).toBe(true);
+    expect(clData.cached).toBe(false);
+
+    const clCachedRes = await handleApiRequest(new Request("https://portal.example/api/changelog?page=1&per_page=2"), env);
+    const clCached = (await clCachedRes.json()) as { cached: boolean };
+    expect(clCached.cached).toBe(true);
+    const clTtl = kv.recordedTtls.find((r) => r.key.startsWith("cache:changelog:"));
+    expect(clTtl).toBeDefined();
+    expect(clTtl!.ttl).toBeGreaterThanOrEqual(60);
+  });
 });
+
 
 
 

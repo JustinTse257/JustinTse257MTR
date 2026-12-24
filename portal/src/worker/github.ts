@@ -419,6 +419,9 @@ interface EmbeddedSuggestionMeta {
   targetUrl?: string;
   modFile?: string;
   currentVersion?: string;
+  suggestedSide?: "both" | "client" | "unknown";
+  suggestedOptional?: boolean;
+  suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
 }
 
@@ -490,6 +493,9 @@ function parseSuggestionIssue(issue: RawGitHubIssue, comments: RawGitHubComment[
     targetUrl: meta.targetUrl,
     modFile: meta.modFile,
     currentVersion: meta.currentVersion,
+    suggestedSide: meta.suggestedSide,
+    suggestedOptional: meta.suggestedOptional,
+    suggestedRpMode: meta.suggestedRpMode,
     notes: meta.notes,
     declineReason: status === "declined" ? declineReason : undefined,
     upvotes: upvoterIds.size,
@@ -549,6 +555,9 @@ export async function submitSuggestionOrUpvote(
     targetUrl?: string;
     modFile?: string;
     currentVersion?: string;
+    suggestedSide?: "both" | "client" | "unknown";
+    suggestedOptional?: boolean;
+    suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
   }
 ): Promise<
@@ -622,6 +631,9 @@ export async function submitSuggestionOrUpvote(
     targetUrl: params.targetUrl,
     modFile: params.modFile,
     currentVersion: params.currentVersion,
+    suggestedSide: params.suggestedSide,
+    suggestedOptional: params.suggestedOptional,
+    suggestedRpMode: params.suggestedRpMode,
     notes: params.notes
   };
   const body = [
@@ -631,6 +643,8 @@ export async function submitSuggestionOrUpvote(
     `- **目標項目 / Target**: ${params.targetName}`,
     params.modFile ? `- **現有模組檔 / Mod File**: \`${params.modFile}\`` : "",
     params.currentVersion ? `- **目前鎖定版本 / Current Version**: \`${params.currentVersion}\`` : "",
+    params.suggestedSide ? `- **端點判定 / Side**: \`${params.suggestedSide}\`${params.suggestedOptional ? " (建議可選 / Optional)" : ""}` : "",
+    params.suggestedRpMode ? `- **資源包套用建議 / RP Mode**: \`${params.suggestedRpMode}\`` : "",
     params.targetUrl ? `- **連結 / URL**: ${params.targetUrl}` : "",
     params.notes ? `\n#### 備註 / Notes\n${params.notes}` : "",
     `\n<!-- portal-meta:${JSON.stringify(meta)} -->`
@@ -847,9 +861,13 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
 
 export async function triggerBatchSyncWorkflow(
   env: Env,
-  operations: BatchOperation[]
+  operations: BatchOperation[],
+  actorName?: string
 ): Promise<{ workflowUrl: string; aternosTodos: AternosTodoItem[] }> {
   const branch = env.GITHUB_BRANCH || "main";
+  const payload: { actor?: string; operations: BatchOperation[] } = actorName
+    ? { actor: actorName, operations }
+    : { operations };
   const res = await fetch(`${repoBase(env)}/actions/workflows/packwiz.yml/dispatches`, {
     method: "POST",
     headers: ghHeaders(env, { "Content-Type": "application/json" }),
@@ -857,7 +875,7 @@ export async function triggerBatchSyncWorkflow(
       ref: branch,
       inputs: {
         action: "batch_sync",
-        batch_payload: JSON.stringify({ operations })
+        batch_payload: JSON.stringify(payload)
       }
     })
   });
@@ -870,4 +888,71 @@ export async function triggerBatchSyncWorkflow(
     workflowUrl: `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/actions/workflows/packwiz.yml`,
     aternosTodos: buildAternosTodos(operations)
   };
+}
+
+interface RawGitHubCommit {
+  sha: string;
+  html_url: string;
+  commit: {
+    message: string;
+    author?: { name?: string; date?: string };
+    committer?: { name?: string; date?: string };
+  };
+  author?: { login?: string } | null;
+}
+
+export async function getPackChangelog(
+  env: Env,
+  page = 1,
+  perPage = 20
+): Promise<import("../shared/types").ChangelogPageResponse> {
+  const safePage = Math.max(1, Math.floor(Number.isFinite(page) ? page : 1));
+  const safePerPage = Math.min(50, Math.max(1, Math.floor(Number.isFinite(perPage) ? perPage : 20)));
+  const cacheKey = `cache:changelog:v1:p${safePage}:n${safePerPage}`;
+
+  const cached = await env.PORTAL_KV.get(cacheKey);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as import("../shared/types").ChangelogPageResponse;
+      return { ...parsed, cached: true };
+    } catch {
+      // ignore broken cache
+    }
+  }
+
+  const branch = env.GITHUB_BRANCH || "main";
+  // index.toml tracks every change to mods/, config/paxi/resourcepacks/, and resourcepacks/
+  const url = `${repoBase(env)}/commits?sha=${encodeURIComponent(branch)}&path=index.toml&page=${safePage}&per_page=${safePerPage + 1}`;
+  const res = await fetch(url, { headers: ghHeaders(env) });
+  if (!res.ok) {
+    throw new Error(`GitHub commits fetch failed (${res.status})`);
+  }
+  const rawCommits = (await res.json()) as RawGitHubCommit[];
+  const list = Array.isArray(rawCommits) ? rawCommits : [];
+  const hasMore = list.length > safePerPage;
+  const pageSlice = list.slice(0, safePerPage);
+
+  const items: import("../shared/types").ChangelogItem[] = pageSlice.map((c) => {
+    const firstLine = String(c.commit?.message || "").split("\n")[0].trim() || "(no commit message)";
+    const author = c.commit?.author?.name || c.author?.login || "Unknown";
+    const date = c.commit?.author?.date || c.commit?.committer?.date || new Date().toISOString();
+    return {
+      sha: c.sha,
+      shortSha: c.sha.slice(0, 7),
+      message: firstLine,
+      author,
+      date,
+      url: c.html_url
+    };
+  });
+
+  const response: import("../shared/types").ChangelogPageResponse = {
+    items,
+    page: safePage,
+    perPage: safePerPage,
+    hasMore,
+    cached: false
+  };
+  await putKvWithTtl(env.PORTAL_KV, cacheKey, JSON.stringify(response), 120);
+  return response;
 }

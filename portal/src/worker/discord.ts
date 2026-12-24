@@ -185,3 +185,37 @@ export function buildWhatsappResolutionText(params: {
     `🔴 "${params.targetName}" (#${params.issueNumber}) submitted by ${params.submitterName} was declined.${reasonLineEn}`
   ].join("\n");
 }
+
+export async function notifyAdminAuditLog(
+  env: Env,
+  entry: {
+    actorName: string;
+    actorRole: string;
+    action: string;
+    hkTime: string;
+    summaryZh: string;
+    summaryEn: string;
+  }
+): Promise<boolean> {
+  // Strictly send ONLY to private ADMIN_DISCORD_WEBHOOK_URL — never spam the public group
+  const privateUrl = env.ADMIN_DISCORD_WEBHOOK_URL?.trim();
+  if (!privateUrl) return false;
+
+  const roleLabel = entry.actorRole === "owner" ? "主管理員 (Owner)" : "管理員 (Admin)";
+  return postWebhook(privateUrl, {
+    username: "JustinTse257MTR 審計通知 / Audit",
+    embeds: [
+      {
+        title: `🛡️ 管理員操作紀錄 / Admin Audit: ${entry.action}`,
+        color: entry.actorRole === "owner" ? 0x0b3c5d : 0x7c3aed,
+        fields: [
+          { name: "操作人 / Actor", value: `**${entry.actorName}** (${roleLabel})`, inline: true },
+          { name: "香港時間 / Time (HKT)", value: entry.hkTime, inline: true },
+          { name: "變更摘要 (繁)", value: entry.summaryZh.slice(0, 900) },
+          { name: "Summary (EN)", value: entry.summaryEn.slice(0, 900) }
+        ],
+        footer: { text: "JustinTse257MTR 伺服器 · Immutable Audit Log" }
+      }
+    ]
+  });
+}

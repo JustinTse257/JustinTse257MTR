@@ -71,6 +71,9 @@ export function SuggestionsView({
   const [targetName, setTargetName] = useState("");
   const [targetUrl, setTargetUrl] = useState("");
   const [selectedModPath, setSelectedModPath] = useState("");
+  const [suggestedSide, setSuggestedSide] = useState<"both" | "client" | "unknown">("unknown");
+  const [suggestedOptional, setSuggestedOptional] = useState(false);
+  const [suggestedRpMode, setSuggestedRpMode] = useState<"admin" | "auto" | "optional">("admin");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -167,6 +170,17 @@ export function SuggestionsView({
   const applyHit = (hit: ModrinthSearchHit) => {
     setTargetName(hit.title);
     setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
+    if (reqType === "mod") {
+      if (hit.serverSide === "required") {
+        setSuggestedSide("both");
+        setSuggestedOptional(false);
+      } else if (hit.serverSide === "unsupported") {
+        setSuggestedSide("client");
+      } else {
+        setSuggestedSide("unknown");
+        setSuggestedOptional(false);
+      }
+    }
     clearMrResults();
   };
 
@@ -199,6 +213,9 @@ export function SuggestionsView({
         targetUrl: targetUrl.trim() || undefined,
         modFile: finalModFile,
         currentVersion: finalCurVer,
+        suggestedSide: reqType === "mod" ? suggestedSide : undefined,
+        suggestedOptional: reqType === "mod" && suggestedSide === "client" ? suggestedOptional : undefined,
+        suggestedRpMode: reqType === "resourcepack" ? suggestedRpMode : undefined,
         notes: notes.trim() || undefined
       });
       if (res.deduplicated) {
@@ -216,6 +233,9 @@ export function SuggestionsView({
       }
       setTargetName("");
       setTargetUrl("");
+      setSuggestedSide("unknown");
+      setSuggestedOptional(false);
+      setSuggestedRpMode("admin");
       setNotes("");
       onRefreshSuggestions();
     } catch (err) {
@@ -503,10 +523,81 @@ export function SuggestionsView({
                     type="url"
                     className="input"
                     value={targetUrl}
-                    onChange={(e) => setTargetUrl(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTargetUrl(val);
+                      if (reqType === "mod" && !val.includes("modrinth.com")) {
+                        setSuggestedSide("unknown");
+                        setSuggestedOptional(false);
+                      }
+                    }}
                     placeholder="https://modrinth.com/..."
                   />
                 </div>
+
+                {reqType === "mod" && (
+                  <div className="field">
+                    <span>{lang === "zh" ? "模組安裝環境判定" : "Mod Environment"}</span>
+                    {suggestedSide === "both" ? (
+                      <div className="alert alert-warn">
+                        <strong>
+                          {lang === "zh"
+                            ? "雙端必裝（需同步伺服器，已鎖定不可設為可選模組）"
+                            : "Dual-side required (must sync with server; cannot be optional)"}
+                        </strong>
+                      </div>
+                    ) : suggestedSide === "client" ? (
+                      <div className="stack-sm">
+                        <span className="badge badge-client">
+                          {lang === "zh" ? "純客戶端模組（自動判定）" : "Client-only Mod (auto-detected)"}
+                        </span>
+                        <select
+                          className="input"
+                          value={suggestedOptional ? "optional" : "required"}
+                          onChange={(e) => setSuggestedOptional(e.target.value === "optional")}
+                          aria-label={lang === "zh" ? "建議安裝模式" : "Suggested install mode"}
+                        >
+                          <option value="required">
+                            {lang === "zh" ? "建議必裝（所有玩家自動載入）" : "Required (auto-loaded for all players)"}
+                          </option>
+                          <option value="optional">
+                            {lang === "zh" ? "讓玩家自由勾選（可選模組）" : "Let players toggle (Optional mod)"}
+                          </option>
+                        </select>
+                      </div>
+                    ) : (
+                      <span className="muted-sm">
+                        {lang === "zh"
+                          ? "待管理員確認（從上方 Modrinth 搜尋選取將自動判定雙端／純客戶端）"
+                          : "Pending admin verification (picking from Modrinth search auto-detects side)"}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {reqType === "resourcepack" && (
+                  <div className="field">
+                    <label htmlFor="suggest-rp-mode">
+                      {lang === "zh" ? "建議資源包套用方式" : "Suggested Resource Pack Mode"}
+                    </label>
+                    <select
+                      id="suggest-rp-mode"
+                      className="input"
+                      value={suggestedRpMode}
+                      onChange={(e) => setSuggestedRpMode(e.target.value as "admin" | "auto" | "optional")}
+                    >
+                      <option value="admin">
+                        {lang === "zh" ? "由管理員決定（預設）" : "Decided by Admin (Default)"}
+                      </option>
+                      <option value="auto">
+                        {lang === "zh" ? "進遊戲自動套用 (Paxi)" : "Auto-apply on launch (Paxi)"}
+                      </option>
+                      <option value="optional">
+                        {lang === "zh" ? "預先下載（可自行開啟）" : "Pre-download (Optional toggle)"}
+                      </option>
+                    </select>
+                  </div>
+                )}
 
                 <div className="field">
                   <label htmlFor="suggest-notes">{t.notesLabel}</label>

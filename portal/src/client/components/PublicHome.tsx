@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import type { Lang, PackInventory, PortalConfig, PublicUser } from "../../shared/types";
+import type { ChangelogItem, Lang, PackInventory, PortalConfig, PublicUser } from "../../shared/types";
+import { api } from "../api";
 import { getDict } from "../i18n";
 import {
   AppleIcon,
@@ -39,6 +40,31 @@ export function PublicHome({
   const [tab, setTab] = useState<"mods" | "rps">("mods");
   const [filter, setFilter] = useState("");
   const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
+  const [changelogItems, setChangelogItems] = useState<ChangelogItem[]>([]);
+  const [changelogPage, setChangelogPage] = useState(0);
+  const [changelogHasMore, setChangelogHasMore] = useState(false);
+  const [changelogLoading, setChangelogLoading] = useState(false);
+  const [changelogError, setChangelogError] = useState("");
+
+  const loadChangelog = async (nextPage: number, append: boolean) => {
+    if (changelogLoading) return;
+    setChangelogLoading(true);
+    setChangelogError("");
+    try {
+      const res = await api.getChangelog(nextPage, 20);
+      setChangelogItems((prev) => {
+        if (!append) return res.items;
+        const seen = new Set(prev.map((x) => x.sha));
+        return [...prev, ...res.items.filter((x) => !seen.has(x.sha))];
+      });
+      setChangelogPage(res.page);
+      setChangelogHasMore(res.hasMore);
+    } catch (err) {
+      setChangelogError(err instanceof Error ? err.message : "Failed to load changelog");
+    } finally {
+      setChangelogLoading(false);
+    }
+  };
 
   const toggleDesc = (path: string) => {
     setExpandedDesc((prev) => ({ ...prev, [path]: !prev[path] }));
@@ -400,6 +426,75 @@ export function PublicHome({
           </div>
         )}
       </section>
+
+      {/* Collapsible Zero-Maintenance Changelog (paginated GitHub commit history) */}
+      <details
+        className="card faq-card"
+        onToggle={(e) => {
+          if ((e.currentTarget as HTMLDetailsElement).open && changelogPage === 0 && !changelogLoading) {
+            loadChangelog(1, false);
+          }
+        }}
+      >
+        <summary className="faq-summary">
+          <div className="faq-summary-left">
+            <ClockIcon size={17} className="faq-icon" />
+            <span className="faq-summary-title">
+              {lang === "zh" ? "近期更新紀錄 (Changelog)" : "Recent Updates (Changelog)"}
+            </span>
+            <span className="faq-summary-hint">
+              {lang === "zh" ? "點擊展開瀏覽模組與資源包變更歷史" : "Click to browse mod & pack commit history"}
+            </span>
+          </div>
+          <ChevronDownIcon size={16} className="details-chevron" />
+        </summary>
+        <div className="faq-list">
+          {changelogError && (
+            <div className="alert alert-danger" role="alert">
+              {changelogError}
+            </div>
+          )}
+          {changelogLoading && changelogItems.length === 0 ? (
+            <p className="muted-note">{t.loading}</p>
+          ) : changelogItems.length === 0 ? (
+            <p className="muted-note">
+              {lang === "zh" ? "暫無更新紀錄。" : "No changelog entries yet."}
+            </p>
+          ) : (
+            <div className="stack-sm">
+              {changelogItems.map((c) => (
+                <div key={c.sha} className="faq-item">
+                  <div className="row-gap wrap-row" style={{ justifyContent: "space-between", width: "100%" }}>
+                    <a href={c.url} target="_blank" rel="noreferrer" className="text-link">
+                      <strong>{c.message}</strong>
+                      <ExternalLinkIcon size={12} />
+                    </a>
+                    <span className="muted-sm">
+                      {new Date(c.date).toLocaleString(lang === "zh" ? "zh-HK" : "en-US")} · {c.author}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              {changelogHasMore && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  disabled={changelogLoading}
+                  onClick={() => loadChangelog(changelogPage + 1, true)}
+                >
+                  {changelogLoading
+                    ? lang === "zh"
+                      ? "載入中..."
+                      : "Loading..."
+                    : lang === "zh"
+                      ? "載入更多更新紀錄"
+                      : "Load More Updates"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

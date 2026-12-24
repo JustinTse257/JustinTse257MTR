@@ -98,6 +98,9 @@ export const api = {
     targetUrl?: string;
     modFile?: string;
     currentVersion?: string;
+    suggestedSide?: "both" | "client" | "unknown";
+    suggestedOptional?: boolean;
+    suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
   }) =>
     req<{ ok: boolean; deduplicated: boolean; issueNumber: number; issueUrl: string }>("/api/suggestions", {
@@ -105,7 +108,12 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
+  getChangelog: (page = 1, perPage = 20) =>
+    req<import("../shared/types").ChangelogPageResponse>(`/api/changelog?page=${page}&per_page=${perPage}`),
+
   // Admin / Owner
+  adminListAuditLogs: (offset = 0, limit = 20) =>
+    req<import("../shared/types").AuditLogPageResponse>(`/api/admin/audit-logs?offset=${offset}&limit=${limit}`),
   adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
   adminApproveUser: (id: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/approve`, { method: "POST" }),

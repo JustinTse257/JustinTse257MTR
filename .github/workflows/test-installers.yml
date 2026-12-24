@@ -29,10 +29,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -168,11 +168,13 @@ jobs:
           print(f"✅ launcher_profiles.json verified: javaArgs={java_args}")
           PY
 
-          # Verify desktop .command shortcut syntax & executability
-          SHORTCUT="$FAKE_HOME/Desktop/更新JustinTse257MTR.command"
+          # Verify desktop manager shortcut & manager.sh syntax
+          SHORTCUT="$FAKE_HOME/Desktop/JustinTse257MTR 管理器.command"
           test -x "$SHORTCUT"
           bash -n "$SHORTCUT"
-          echo "✅ Desktop shortcut passed bash -n"
+          test -x "$INST_DIR/manager.sh"
+          bash -n "$INST_DIR/manager.sh"
+          echo "✅ Desktop manager shortcut and manager.sh passed bash -n"
 
           # Verify unsup.jar & unsup.ini downloaded
           test -s "$INST_DIR/unsup.jar"
@@ -247,10 +249,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -350,19 +352,22 @@ jobs:
           if ($NewProf.javaArgs -notmatch "-Xmx\d+[GMgm]") { throw "Missing -Xmx in $($NewProf.javaArgs)" }
           Write-Host "✅ launcher_profiles.json verified: javaArgs=$($NewProf.javaArgs)"
 
-          # Verify desktop .bat shortcut exists (Shell Desktop folder or USERPROFILE\Desktop) and is UTF-8 without BOM
+          # Verify desktop manager .bat shortcut & manager.ps1 exist and are UTF-8 without BOM
           $DesktopCandidates = @(
-            (Join-Path ([Environment]::GetFolderPath("Desktop")) "更新JustinTse257MTR.bat"),
-            (Join-Path (Join-Path $FakeProfile "Desktop") "更新JustinTse257MTR.bat")
+            (Join-Path ([Environment]::GetFolderPath("Desktop")) "JustinTse257MTR 管理器.bat"),
+            (Join-Path (Join-Path $FakeProfile "Desktop") "JustinTse257MTR 管理器.bat")
           )
           $BatPath = $DesktopCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $BatPath) { throw "Desktop .bat shortcut not found in any Desktop path" }
+          if (-not $BatPath) { throw "Desktop manager .bat shortcut not found in any Desktop path" }
           $BatBytes = [System.IO.File]::ReadAllBytes($BatPath)
-          if ($BatBytes.Length -le 0) { throw "Desktop .bat shortcut is empty" }
+          if ($BatBytes.Length -le 0) { throw "Desktop manager .bat shortcut is empty" }
           if ($BatBytes.Length -ge 3 -and $BatBytes[0] -eq 0xEF -and $BatBytes[1] -eq 0xBB -and $BatBytes[2] -eq 0xBF) {
-            throw "Desktop .bat shortcut must not have UTF-8 BOM"
+            throw "Desktop manager .bat shortcut must not have UTF-8 BOM"
           }
-          Write-Host "✅ Desktop shortcut verified: $BatPath ($($BatBytes.Length) bytes, UTF-8 no BOM)"
+          if (-not (Test-Path -LiteralPath (Join-Path $InstDir "manager.ps1"))) {
+            throw "Missing manager.ps1 in instance directory"
+          }
+          Write-Host "✅ Desktop manager shortcut verified: $BatPath ($($BatBytes.Length) bytes, UTF-8 no BOM)"
 
           # Verify unsup.jar & unsup.ini
           $JarPath = Join-Path $InstDir "unsup.jar"
@@ -394,7 +399,8 @@ jobs:
 
           Push-Location $InstDir
           try {
-            & java -Djava.awt.headless=true -jar unsup.jar client
+            # Quote -D property so PowerShell does not split on dots
+            & java "-Djava.awt.headless=true" -jar unsup.jar client
             if ($LASTEXITCODE -ne 0) {
               throw "unsup.jar sync failed with exit code $LASTEXITCODE"
             }

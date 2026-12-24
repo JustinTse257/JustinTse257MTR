@@ -91,6 +91,9 @@ export interface SuggestionItem {
   targetUrl?: string;
   modFile?: string;
   currentVersion?: string;
+  suggestedSide?: "both" | "client" | "unknown";
+  suggestedOptional?: boolean;
+  suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
   declineReason?: string;
   upvotes: number;
@@ -109,6 +112,8 @@ export interface ModrinthSearchHit {
   downloads: number;
   author: string;
   pageUrl: string;
+  serverSide?: "required" | "optional" | "unsupported" | "unknown";
+  clientSide?: "required" | "optional" | "unsupported" | "unknown";
   latestVersionNumber?: string;
   latestVersionId?: string;
   latestVersionUrl?: string;
@@ -230,4 +235,41 @@ export interface AternosTodoItem {
   action: "add" | "update" | "remove";
   name: string;
   detail: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  hkTime: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: string;
+  summaryZh: string;
+  summaryEn: string;
+  details?: Record<string, unknown>;
+}
+
+export interface AuditLogPageResponse {
+  items: AuditLogEntry[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export interface ChangelogItem {
+  sha: string;
+  shortSha: string;
+  message: string;
+  author: string;
+  date: string;
+  url: string;
+}
+
+export interface ChangelogPageResponse {
+  items: ChangelogItem[];
+  page: number;
+  perPage: number;
+  hasMore: boolean;
+  cached: boolean;
 }

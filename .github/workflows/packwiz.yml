@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     if: "${{ github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'chore: auto refresh packwiz index')) }}"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v5
         with:
@@ -168,7 +168,15 @@ jobs:
               sys.exit(0)
 
           parsed = json.loads(raw)
-          ops = parsed["operations"] if isinstance(parsed, dict) and "operations" in parsed else parsed
+          actor_name = ""
+          if isinstance(parsed, dict):
+              actor_name = re.sub(r"[\r\n]+", " ", str(parsed.get("actor") or "")).strip()[:40]
+              ops = parsed.get("operations", [])
+          else:
+              ops = parsed
+          if actor_name and os.environ.get("GITHUB_ENV"):
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+                  ef.write(f"BATCH_ACTOR={actor_name}\n")
           if not isinstance(ops, list):
               raise ValueError("batch_payload must be a JSON array or {operations: [...]}")
 
@@ -353,7 +361,11 @@ jobs:
           else
             git add -A
             if [ "$ACTION" = "batch_sync" ]; then
-              COMMIT_MSG="chore: packwiz batch_sync via portal"
+              if [ -n "${BATCH_ACTOR:-}" ]; then
+                COMMIT_MSG="packwiz: batch_sync by ${BATCH_ACTOR}"
+              else
+                COMMIT_MSG="packwiz: batch_sync via portal"
+              fi
             elif [ -n "$TARGET" ]; then
               COMMIT_MSG="chore: packwiz ${ACTION} ${TARGET}"
             else

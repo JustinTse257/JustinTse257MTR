@@ -67,7 +67,22 @@ export function AdminDashboard({
   const t = getDict(lang);
   const isOwner = currentUser.role === "owner";
   const isDevMode = isOwner && Boolean(currentUser.devMode);
-  const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(initialTab);
+  const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review" | "audit">(initialTab);
+
+  const [auditLogs, setAuditLogs] = useState<import("../../shared/types").AuditLogEntry[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  // Pre-approval tweak modal for suggestions (never overwrites formal description with player notes)
+  const [approveTarget, setApproveTarget] = useState<SuggestionItem | null>(null);
+  const [approveSide, setApproveSide] = useState<"both" | "client">("both");
+  const [approveOptional, setApproveOptional] = useState(false);
+  const [approveRpMode, setApproveRpMode] = useState<"auto" | "optional">("auto");
+  const [approveDescZh, setApproveDescZh] = useState("");
+  const [approveDescEn, setApproveDescEn] = useState("");
+  const [approveAiLoading, setApproveAiLoading] = useState(false);
+  const [approveSubmitting, setApproveSubmitting] = useState(false);
 
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -570,11 +585,68 @@ export function AdminDashboard({
     }
   };
 
-  const handleApproveSuggestion = async (s: SuggestionItem, addToQueueAlso: boolean) => {
+  const loadAuditLogs = async (offset = 0, append = false) => {
+    setAuditLoading(true);
+    try {
+      const res = await api.adminListAuditLogs(offset, 20);
+      setAuditLogs((prev) => {
+        if (!append) return res.items;
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...res.items.filter((x) => !seen.has(x.id))];
+      });
+      setAuditTotal(res.total);
+      setAuditHasMore(res.hasMore);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to load audit logs", "err");
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const openApproveModal = (s: SuggestionItem) => {
+    setApproveTarget(s);
+    setApproveSide(s.suggestedSide === "client" ? "client" : "both");
+    setApproveOptional(s.suggestedSide === "client" && Boolean(s.suggestedOptional));
+    setApproveRpMode(s.suggestedRpMode === "optional" ? "optional" : "auto");
+    setApproveDescZh("");
+    setApproveDescEn("");
+  };
+
+  const handleGenerateApproveDesc = async () => {
+    if (!approveTarget) return;
+    setApproveAiLoading(true);
+    try {
+      const res = await api.adminGenerateDescription({
+        name: approveTarget.targetName,
+        kind: approveTarget.type === "resourcepack" ? "resourcepack" : "mod",
+        existingZh: approveDescZh.trim() || undefined,
+        existingEn: approveDescEn.trim() || undefined,
+        save: false
+      });
+      if (res.zh) setApproveDescZh(res.zh);
+      if (res.en) setApproveDescEn(res.en);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI generation failed", "err");
+    } finally {
+      setApproveAiLoading(false);
+    }
+  };
+
+  const handleConfirmApprove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approveTarget) return;
+    const s = approveTarget;
     const decision = s.type === "mod-update" ? "updated" : "approved";
+    setApproveSubmitting(true);
     try {
       const res = await api.adminResolveSuggestion(s.issueNumber, { decision });
-      if (addToQueueAlso && s.targetUrl) {
+      const formalDesc =
+        approveDescZh.trim() && approveDescEn.trim()
+          ? `${approveDescZh.trim()} / ${approveDescEn.trim()}`
+          : approveDescZh.trim() || approveDescEn.trim() || undefined;
+      const isOptionalMod = approveSide === "client" && approveOptional;
+
+      if (s.targetUrl) {
         if (s.type === "mod-update" && s.modFile && s.targetUrl.includes("modrinth.com/")) {
           pushQueue([
             {
@@ -582,19 +654,83 @@ export function AdminDashboard({
               path: s.modFile,
               name: s.targetName,
               url: s.targetUrl,
-              side: "both"
+              side: approveSide
             }
           ]);
         } else if (s.type === "mod" && s.targetUrl.includes("modrinth.com/")) {
-          pushQueue([{ op: "modrinth_add", url: s.targetUrl, name: s.targetName, side: "both", meta_folder: "mods" }]);
+          pushQueue([
+            {
+              op: "modrinth_add",
+              url: s.targetUrl,
+              name: s.targetName,
+              side: approveSide,
+              meta_folder: "mods",
+              optional: isOptionalMod || undefined,
+              optional_default: isOptionalMod ? true : undefined,
+              optional_description: isOptionalMod ? formalDesc : undefined
+            }
+          ]);
+        } else if (s.type === "mod" && s.targetUrl.includes("curseforge.com/")) {
+          pushQueue([
+            {
+              op: "curseforge_add",
+              url: s.targetUrl,
+              name: s.targetName,
+              side: approveSide,
+              optional: isOptionalMod || undefined,
+              optional_default: isOptionalMod ? true : undefined,
+              optional_description: isOptionalMod ? formalDesc : undefined
+            }
+          ]);
+        } else if (s.type === "mod") {
+          pushQueue([
+            {
+              op: "url_add_mod",
+              url: s.targetUrl,
+              name: s.targetName,
+              side: approveSide,
+              optional: isOptionalMod || undefined,
+              optional_default: isOptionalMod ? true : undefined,
+              optional_description: isOptionalMod ? formalDesc : undefined
+            }
+          ]);
         } else if (s.type === "resourcepack" && s.targetUrl.includes("modrinth.com/")) {
           pushQueue([
-            { op: "modrinth_add", url: s.targetUrl, name: s.targetName, meta_folder: "config/paxi/resourcepacks" }
+            {
+              op: "modrinth_add",
+              url: s.targetUrl,
+              name: s.targetName,
+              meta_folder: approveRpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks"
+            }
           ]);
         } else if (s.type === "resourcepack") {
-          pushQueue([{ op: "url_add_rp_auto", url: s.targetUrl, name: s.targetName }]);
+          pushQueue([
+            {
+              op: approveRpMode === "auto" ? "url_add_rp_auto" : "url_add_rp_optional",
+              url: s.targetUrl,
+              name: s.targetName
+            }
+          ]);
         }
       }
+      setApproveTarget(null);
+      setWhatsappModal(res.whatsappMessage);
+      onRefreshAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Resolve failed", "err");
+    } finally {
+      setApproveSubmitting(false);
+    }
+  };
+
+  const handleApproveSuggestion = async (s: SuggestionItem, addToQueueAlso: boolean) => {
+    if (addToQueueAlso) {
+      openApproveModal(s);
+      return;
+    }
+    const decision = s.type === "mod-update" ? "updated" : "approved";
+    try {
+      const res = await api.adminResolveSuggestion(s.issueNumber, { decision });
       setWhatsappModal(res.whatsappMessage);
       onRefreshAll();
     } catch (err) {
@@ -767,6 +903,19 @@ export function AdminDashboard({
               <InboxIcon size={15} />
               <span>{t.adminTabReview}</span>
               {pendingSuggestions.length > 0 && <span className="count-pill">{pendingSuggestions.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "audit"}
+              className={`tab-btn ${subTab === "audit" ? "active" : ""}`}
+              onClick={() => {
+                setSubTab("audit");
+                loadAuditLogs(0, false);
+              }}
+            >
+              <ListIcon size={15} />
+              <span>{lang === "zh" ? "操作紀錄" : "Audit Log"}</span>
             </button>
           </div>
         </div>
@@ -1572,6 +1721,72 @@ export function AdminDashboard({
             )}
           </section>
         )}
+
+        {/* 6. Immutable Admin Audit Log */}
+        {subTab === "audit" && (
+          <section className="card stack-md">
+            <div className="section-toolbar">
+              <h2 className="section-title icon-heading">
+                <ListIcon size={17} />
+                <span>
+                  {lang === "zh" ? "操作審計紀錄 (Audit Log)" : "Admin Audit Log"} ({auditTotal})
+                </span>
+              </h2>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost btn-nowrap"
+                disabled={auditLoading}
+                onClick={() => loadAuditLogs(0, false)}
+              >
+                <RefreshIcon size={13} />
+                <span>{t.refresh}</span>
+              </button>
+            </div>
+            <p className="muted-sm">
+              {lang === "zh"
+                ? "所有管理員關鍵操作均自動寫入不可刪除紀錄，並即時推送私人 Discord 通知予主管理員。"
+                : "All critical admin actions are recorded immutably and pushed to the private admin Discord webhook."}
+            </p>
+            {auditLoading && auditLogs.length === 0 ? (
+              <p className="muted-note">{t.loading}</p>
+            ) : auditLogs.length === 0 ? (
+              <p className="muted-note">{lang === "zh" ? "暫無操作紀錄。" : "No audit logs recorded yet."}</p>
+            ) : (
+              <div className="board-list">
+                {auditLogs.map((log) => (
+                  <article key={log.id} className="board-item">
+                    <div className="board-item-head">
+                      <div className="board-item-title-row">
+                        <span className={`badge ${log.actorRole === "owner" ? "badge-danger" : "badge-both"}`}>
+                          {log.actorRole === "owner" ? (lang === "zh" ? "主管理員" : "Owner") : (lang === "zh" ? "管理員" : "Admin")}
+                        </span>
+                        <strong>{log.actorName}</strong>
+                        <span className="muted-sm">{log.hkTime}</span>
+                      </div>
+                      {isDevMode && <span className="badge badge-neutral mono">{log.action}</span>}
+                    </div>
+                    <p className="board-notes">{lang === "zh" ? log.summaryZh : log.summaryEn}</p>
+                    {isDevMode && log.details && (
+                      <pre className="cmd-code mono" style={{ fontSize: "0.75rem", maxHeight: "180px", overflow: "auto" }}>
+                        {JSON.stringify(log.details, null, 2)}
+                      </pre>
+                    )}
+                  </article>
+                ))}
+                {auditHasMore && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    disabled={auditLoading}
+                    onClick={() => loadAuditLogs(auditLogs.length, true)}
+                  >
+                    {auditLoading ? t.loadingMore : t.loadMoreBtn}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
       {/* Persistent Batch Publish Queue Sidebar */}
@@ -1921,6 +2136,136 @@ export function AdminDashboard({
                 + {t.addToQueue}
               </button>
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setOptTarget(null)}>
+                {t.cancel}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+      {/* Pre-Approval Tweak Modal: configure side / optional / RP mode & formal bilingual description */}
+      <ModalDialog
+        open={Boolean(approveTarget)}
+        title={lang === "zh" ? "批核並設定參數" : "Approve & Configure Parameters"}
+        onClose={() => setApproveTarget(null)}
+        closeLabel={t.close}
+      >
+        {approveTarget && (
+          <form className="stack-md" onSubmit={handleConfirmApprove}>
+            <div>
+              <strong>
+                #{approveTarget.issueNumber} {approveTarget.targetName}
+              </strong>
+              {approveTarget.notes && (
+                <p className="muted-sm" style={{ marginTop: "0.3rem" }}>
+                  {lang === "zh" ? "玩家建議理由（僅供參考，不會覆蓋正式描述）：" : "Player note (reference only): "}
+                  {approveTarget.notes}
+                </p>
+              )}
+            </div>
+
+            {approveTarget.type !== "resourcepack" ? (
+              <>
+                <div className="field">
+                  <label htmlFor="approve-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
+                  <select
+                    id="approve-side"
+                    className="input"
+                    value={approveSide}
+                    onChange={(e) => {
+                      const next = e.target.value as "both" | "client";
+                      setApproveSide(next);
+                      if (next !== "client") setApproveOptional(false);
+                    }}
+                  >
+                    <option value="both">{t.sideBoth}</option>
+                    <option value="client">{t.sideClient}</option>
+                  </select>
+                </div>
+
+                {approveTarget.type === "mod" && (
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={approveOptional}
+                      disabled={approveSide !== "client"}
+                      onChange={(e) => setApproveOptional(e.target.checked)}
+                    />
+                    <span>
+                      {approveSide === "client"
+                        ? lang === "zh"
+                          ? "設為可選模組（玩家可於 unsup 自由勾選）"
+                          : "Mark as optional mod (player-toggleable in unsup)"
+                        : lang === "zh"
+                          ? "雙端模組已鎖定必裝，不可設為可選"
+                          : "Dual-side mods are always required"}
+                    </span>
+                  </label>
+                )}
+              </>
+            ) : (
+              <div className="field">
+                <label htmlFor="approve-rp-mode">{lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}</label>
+                <select
+                  id="approve-rp-mode"
+                  className="input"
+                  value={approveRpMode}
+                  onChange={(e) => setApproveRpMode(e.target.value as "auto" | "optional")}
+                >
+                  <option value="auto">{t.rpAuto}</option>
+                  <option value="optional">{t.rpOptional}</option>
+                </select>
+              </div>
+            )}
+
+            <div className="stack-sm">
+              <div className="row-gap wrap-row" style={{ justifyContent: "space-between", width: "100%" }}>
+                <span className="muted-sm">
+                  {lang === "zh"
+                    ? "正式繁／英用途描述（可選模組會同步寫入 unsup 勾選視窗）"
+                    : "Formal bilingual description (synced to unsup optional prompt)"}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-secondary btn-nowrap"
+                  disabled={approveAiLoading}
+                  onClick={handleGenerateApproveDesc}
+                >
+                  {approveAiLoading
+                    ? lang === "zh"
+                      ? "AI 生成中..."
+                      : "Generating..."
+                    : lang === "zh"
+                      ? "✨ AI 預填正式描述"
+                      : "✨ AI Prefill Description"}
+                </button>
+              </div>
+              <input
+                type="text"
+                className="input"
+                placeholder={lang === "zh" ? "繁體中文正式用途描述（選填）" : "Traditional Chinese description (optional)"}
+                value={approveDescZh}
+                onChange={(e) => setApproveDescZh(e.target.value)}
+                maxLength={200}
+              />
+              <input
+                type="text"
+                className="input"
+                placeholder={lang === "zh" ? "English formal purpose description (optional)" : "English formal description (optional)"}
+                value={approveDescEn}
+                onChange={(e) => setApproveDescEn(e.target.value)}
+                maxLength={200}
+              />
+            </div>
+
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={approveSubmitting}>
+                {approveSubmitting
+                  ? "..."
+                  : lang === "zh"
+                    ? "確認批核並加入隊列"
+                    : "Confirm Approve & Queue"}
+              </button>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setApproveTarget(null)}>
                 {t.cancel}
               </button>
             </div>
