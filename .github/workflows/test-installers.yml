@@ -449,7 +449,8 @@ jobs:
           '@
           $VerifyFile = Join-Path $env:RUNNER_TEMP "verify_pack.py"
           [System.IO.File]::WriteAllText($VerifyFile, $VerifyScript, $Utf8NoBom)
-          & python $VerifyFile $PWD.Path $InstDir
+          $env:PYTHONUTF8 = "1"
+          & python -X utf8 $VerifyFile $PWD.Path $InstDir
           if ($LASTEXITCODE -ne 0) {
             throw "Pack file verification failed with exit code $LASTEXITCODE"
           }
