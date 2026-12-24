@@ -192,17 +192,18 @@ function Select-RamInteractive {
 }
 
 function Select-FolderInteractive {
-    if (Test-IsInteractive) {
-        try {
-            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
-            $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-            $dlg.Description = "選擇 Minecraft 遊戲資料夾"
-            $dlg.ShowNewFolderButton = $true
-            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
-                return $dlg.SelectedPath
-            }
-        } catch {}
+    if (-not (Test-IsInteractive)) {
+        return $null
     }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = "選擇 Minecraft 遊戲資料夾"
+        $dlg.ShowNewFolderButton = $true
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+            return $dlg.SelectedPath
+        }
+    } catch {}
     while ($true) {
         $p = Read-Host "請輸入或貼上目標遊戲資料夾路徑（輸入 q 不儲存並離開）"
         if ($null -eq $p) { return $null }

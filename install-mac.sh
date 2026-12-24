@@ -333,12 +333,12 @@ prompt_ram_selection() {
             SELECTED_RAM="$parsed"
             return 0
           else
-            echo "⚠️  數值「$TTY_CHOICE」無效或超出安全範圍（須介乎 2G–${MAX_SAFE_RAM_GB}G，或 2048–$((MAX_SAFE_RAM_GB * 1024)) MB），請重新輸入。"
+            echo "⚠️  數值「${TTY_CHOICE}」無效或超出安全範圍（須介乎 2G–${MAX_SAFE_RAM_GB}G，或 2048–$((MAX_SAFE_RAM_GB * 1024)) MB），請重新輸入。"
           fi
         done
       fi
     fi
-    echo "⚠️  輸入無效「$raw」，請輸入 0–${custom_idx} 或 q 離開。"
+    echo "⚠️  輸入無效「${raw}」，請輸入 0–${custom_idx} 或 q 離開。"
   done
 }
 
@@ -503,7 +503,7 @@ prompt_profile_selection() {
 
     echo ""
     if [ -n "$filter_kw" ]; then
-      echo "已篩選關鍵字「$filter_kw」（符合 ${vis_total} / ${total} 個設定檔）："
+      echo "已篩選關鍵字「${filter_kw}」（符合 ${vis_total} / ${total} 個設定檔）："
     else
       echo "偵測到 ${total} 個啟動器設定檔（已將 1.19.4 / Fabric / MTR 相關置頂）："
     fi
@@ -531,7 +531,7 @@ prompt_profile_selection() {
     echo "  [q] 不儲存並離開"
     echo ""
 
-    if ! read_tty_choice "請輸入編號 [0-$limit，Enter 預設 0，a/s/m/q]: "; then
+    if ! read_tty_choice "請輸入編號 [0-${limit}，Enter 預設 0，a/s/m/q]: "; then
       echo "ℹ️  偵測到非互動終端（無 /dev/tty），自動採用預設選項 [0]。"
       SEL_KIND="standalone"
       SEL_KEY="JustinTse257MTR"
@@ -593,7 +593,7 @@ prompt_profile_selection() {
       return 0
     fi
 
-    echo "⚠️  輸入無效「$choice」，請輸入 0–${limit}、a、s、m 或 q 離開。"
+    echo "⚠️  輸入無效「${choice}」，請輸入 0–${limit}、a、s、m 或 q 離開。"
   done
 }
 
@@ -603,7 +603,7 @@ inherit_user_configs() {
   for cfg_file in "options.txt" "servers.dat"; do
     if [ -f "$MC_DIR/$cfg_file" ] && [ ! -e "$target_dir/$cfg_file" ]; then
       cp -p "$MC_DIR/$cfg_file" "$target_dir/$cfg_file"
-      echo "✅ 已從原 Minecraft 目錄繼承 $cfg_file（按鍵設定／伺服器列表）"
+      echo "✅ 已從原 Minecraft 目錄繼承 ${cfg_file}（按鍵設定／伺服器列表）"
     fi
   done
 }
@@ -763,7 +763,7 @@ with open(tmp_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
     mv -f "$TMP_PROF" "$PROFILES"
-    echo "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FABRIC_VER，-Xmx${SELECTED_RAM})"
+    echo "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR (${FABRIC_VER}，-Xmx${SELECTED_RAM})"
   else
     echo "ℹ️  未偵測到官方啟動器設定檔 ($PROFILES)，已配置獨立資料夾：$DST_REAL"
   fi
@@ -797,7 +797,7 @@ with open(tmp_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
   mv -f "$TMP_PROF" "$PROFILES"
-  echo "✅ 已更新官方啟動器安裝檔「$SEL_NAME」（-javaagent:unsup.jar -Xmx${SELECTED_RAM}）"
+  echo "✅ 已更新官方啟動器安裝檔「${SEL_NAME}」（-javaagent:unsup.jar -Xmx${SELECTED_RAM}）"
 elif [ "$SEL_KIND" = "prism" ]; then
   PRISM_CFG="$SEL_KEY/instance.cfg"
   if [ ! -f "$PRISM_CFG.bak" ]; then
@@ -833,7 +833,7 @@ if not has_jvmargs:
 with open(cfg_path, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 PY
-  echo "✅ 已更新 Prism Launcher 實例「$SEL_NAME」（OverrideJavaArgs=true，JvmArgs 含 -javaagent:unsup.jar -Xmx${SELECTED_RAM}）"
+  echo "✅ 已更新 Prism Launcher 實例「${SEL_NAME}」（OverrideJavaArgs=true，JvmArgs 含 -javaagent:unsup.jar -Xmx${SELECTED_RAM}）"
 else
   echo "✅ 已配置手動資料夾：$DST_REAL"
 fi
@@ -853,7 +853,7 @@ fi
 if [ -n "$FABRIC_WARN" ]; then
   echo ""
   echo "⚠️  $FABRIC_WARN"
-  echo "   請先安裝 Fabric Loader ≥ $MIN_FABRIC_VER（對應 Minecraft 1.19.4）："
+  echo "   請先安裝 Fabric Loader ≥ ${MIN_FABRIC_VER}（對應 Minecraft 1.19.4）："
   echo "   👉 https://fabricmc.net/use/installer/"
 fi
 
@@ -1083,7 +1083,7 @@ while true; do
       exit $?
       ;;
     *)
-      echo "⚠️  無效選項「$CHOICE」，請輸入 1、2、3、4 或 q 離開。"
+      echo "⚠️  無效選項「${CHOICE}」，請輸入 1、2、3、4 或 q 離開。"
       ;;
   esac
 done
