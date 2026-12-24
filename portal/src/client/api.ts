@@ -118,8 +118,10 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  getChangelog: (page = 1, perPage = 20) =>
-    req<import("../shared/types").ChangelogPageResponse>(`/api/changelog?page=${page}&per_page=${perPage}`),
+  getChangelog: (page = 1, perPage = 20, mode: "summary" | "git" = "summary") =>
+    req<import("../shared/types").ChangelogPageResponse>(
+      `/api/changelog?page=${page}&per_page=${perPage}${mode === "git" ? "&mode=git" : ""}`
+    ),
 
   // Admin / Owner
   adminListAuditLogs: (offset = 0, limit = 20) =>

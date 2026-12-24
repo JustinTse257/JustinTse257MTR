@@ -920,7 +920,7 @@ export async function getPackChangelog(
   env: Env,
   page = 1,
   perPage = 20
-): Promise<import("../shared/types").ChangelogPageResponse> {
+): Promise<import("../shared/types").GitChangelogPageResponse> {
   const safePage = Math.max(1, Math.floor(Number.isFinite(page) ? page : 1));
   const safePerPage = Math.min(50, Math.max(1, Math.floor(Number.isFinite(perPage) ? perPage : 20)));
   const cacheKey = `cache:changelog:v1:p${safePage}:n${safePerPage}`;
@@ -928,8 +928,8 @@ export async function getPackChangelog(
   const cached = await env.PORTAL_KV.get(cacheKey);
   if (cached) {
     try {
-      const parsed = JSON.parse(cached) as import("../shared/types").ChangelogPageResponse;
-      return { ...parsed, cached: true };
+      const parsed = JSON.parse(cached) as import("../shared/types").GitChangelogPageResponse;
+      return { ...parsed, mode: "git", cached: true };
     } catch {
       // ignore broken cache
     }
@@ -961,7 +961,8 @@ export async function getPackChangelog(
     };
   });
 
-  const response: import("../shared/types").ChangelogPageResponse = {
+  const response: import("../shared/types").GitChangelogPageResponse = {
+    mode: "git",
     items,
     page: safePage,
     perPage: safePerPage,

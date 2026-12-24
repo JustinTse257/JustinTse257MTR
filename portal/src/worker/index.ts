@@ -36,8 +36,10 @@ import {
 } from "./github";
 import {
   appendAuditLog,
+  appendPublicChangelog,
   buildUserAvatarLookup,
   checkRateLimit,
+  listPublicChangelogs,
   createMemberUser,
   deleteMemberUser,
   dismissCustomScan,
@@ -691,11 +693,23 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       return json(result, result.deduplicated ? 200 : 201);
     }
 
-    // 5b. Public Changelog (paginated GitHub commit history for pack changes, KV cached >= 60s)
+    // 5b. Public Changelog (plain-language KV summaries by default; raw Git commits restricted to owner devMode)
     if (path === "/api/changelog" && method === "GET") {
       const page = Number(url.searchParams.get("page") || "1");
       const perPage = Number(url.searchParams.get("per_page") || "20");
-      const data = await getPackChangelog(env, page, perPage);
+      const mode = url.searchParams.get("mode") || "summary";
+      if (mode === "git") {
+        const user = await resolveSessionUser(request, env);
+        if (!user || user.role !== "owner" || !user.devMode) {
+          return json(
+            { error: "僅限主管理員開啟開發者模式檢視 Git 提交紀錄 / Git commit history requires owner Developer Mode." },
+            403
+          );
+        }
+        const gitData = await getPackChangelog(env, page, perPage);
+        return json(gitData);
+      }
+      const data = await listPublicChangelogs(env.PORTAL_KV, page, perPage);
       return json(data);
     }
 
@@ -1127,6 +1141,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           summaryEn: `Published ${enrichedOps.length} mod/pack change(s): ${opSummaryList.slice(0, 5).join(", ")}${enrichedOps.length > 5 ? "..." : ""}`,
           details: { count: enrichedOps.length, operations: enrichedOps }
         });
+        await appendPublicChangelog(env.PORTAL_KV, enrichedOps);
 
         // Asynchronously generate bilingual descriptions via Workers AI for newly added items (never overwrites manual)
         if (env.AI) {

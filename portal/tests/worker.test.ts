@@ -1555,22 +1555,76 @@ description = "Optional client loader"
     expect(p2.items[0].action).toBe("description_update");
     expect(p2.hasMore).toBe(false);
 
-    // 5. Verify public Changelog pagination + KV cache TTL >= 60
-    const clRes = await handleApiRequest(new Request("https://portal.example/api/changelog?page=1&per_page=2"), env);
+    // 5. Verify public plain-language Changelog (from PORTAL_KV) + pagination
+    const clRes = await handleApiRequest(new Request("https://portal.example/api/changelog?page=1&per_page=1"), env);
     expect(clRes.status).toBe(200);
     const clData = (await clRes.json()) as {
+      mode: string;
+      items: Array<{ id: string; summaryZh: string; summaryEn: string; createdAt: string }>;
+      total: number;
+      hasMore: boolean;
+    };
+    expect(clData.mode).toBe("summary");
+    expect(clData.total).toBe(1);
+    expect(clData.items.length).toBe(1);
+    expect(clData.items[0].summaryZh).toContain("設為可選模組");
+    expect(clData.items[0].summaryEn).toContain("Marked as optional mod");
+    expect(clData.items[0].summaryZh).not.toContain("batch_sync");
+    expect(clData.hasMore).toBe(false);
+
+    // 6. Raw Git commit history (?mode=git) is strictly gated behind owner Developer Mode
+    const guestGitRes = await handleApiRequest(
+      new Request("https://portal.example/api/changelog?mode=git&page=1&per_page=2"),
+      env
+    );
+    expect(guestGitRes.status).toBe(403);
+
+    const ownerNoDevGitRes = await handleApiRequest(
+      new Request("https://portal.example/api/changelog?mode=git&page=1&per_page=2", {
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+    expect(ownerNoDevGitRes.status).toBe(403);
+
+    // Enable owner Developer Mode, then verify ?mode=git returns paginated GitHub commits + KV cache TTL >= 60
+    const enableDevRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ devMode: true })
+      }),
+      env
+    );
+    expect(enableDevRes.status).toBe(200);
+
+    const gitClRes = await handleApiRequest(
+      new Request("https://portal.example/api/changelog?mode=git&page=1&per_page=2", {
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+    expect(gitClRes.status).toBe(200);
+    const gitClData = (await gitClRes.json()) as {
+      mode: string;
       items: Array<{ shortSha: string; message: string }>;
       hasMore: boolean;
       cached: boolean;
     };
-    expect(clData.items.length).toBe(2);
-    expect(clData.items[0].message).toBe("packwiz: batch_sync by JT257");
-    expect(clData.hasMore).toBe(true);
-    expect(clData.cached).toBe(false);
+    expect(gitClData.mode).toBe("git");
+    expect(gitClData.items.length).toBe(2);
+    expect(gitClData.items[0].message).toBe("packwiz: batch_sync by JT257");
+    expect(gitClData.hasMore).toBe(true);
+    expect(gitClData.cached).toBe(false);
 
-    const clCachedRes = await handleApiRequest(new Request("https://portal.example/api/changelog?page=1&per_page=2"), env);
-    const clCached = (await clCachedRes.json()) as { cached: boolean };
-    expect(clCached.cached).toBe(true);
+    const gitClCachedRes = await handleApiRequest(
+      new Request("https://portal.example/api/changelog?mode=git&page=1&per_page=2", {
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+    const gitClCached = (await gitClCachedRes.json()) as { cached: boolean };
+    expect(gitClCached.cached).toBe(true);
     const clTtl = kv.recordedTtls.find((r) => r.key.startsWith("cache:changelog:"));
     expect(clTtl).toBeDefined();
     expect(clTtl!.ttl).toBeGreaterThanOrEqual(60);

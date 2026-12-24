@@ -335,6 +335,15 @@ export interface AuditLogPageResponse {
   hasMore: boolean;
 }
 
+export interface PublicChangelogEntry {
+  id: string;
+  createdAt: string;
+  summaryZh: string;
+  summaryEn: string;
+  changesZh: string[];
+  changesEn: string[];
+}
+
 export interface ChangelogItem {
   sha: string;
   shortSha: string;
@@ -344,10 +353,22 @@ export interface ChangelogItem {
   url: string;
 }
 
-export interface ChangelogPageResponse {
+export interface PublicChangelogPageResponse {
+  mode: "summary";
+  items: PublicChangelogEntry[];
+  total: number;
+  page: number;
+  perPage: number;
+  hasMore: boolean;
+}
+
+export interface GitChangelogPageResponse {
+  mode: "git";
   items: ChangelogItem[];
   page: number;
   perPage: number;
   hasMore: boolean;
   cached: boolean;
 }
+
+export type ChangelogPageResponse = PublicChangelogPageResponse | GitChangelogPageResponse;
