@@ -1,0 +1,195 @@
+export type Lang = "zh" | "en";
+
+export type UserRole = "member" | "admin";
+export type UserStatus = "pending" | "approved" | "disabled";
+
+export interface PublicUser {
+  id: string;
+  displayName: string;
+  role: UserRole;
+  status: UserStatus;
+  createdAt: string;
+  avatarColor: string;
+  initials: string;
+}
+
+export interface SessionResponse {
+  authenticated: boolean;
+  user: PublicUser | null;
+}
+
+export interface PortalConfig {
+  siteNameZh: string;
+  siteNameEn: string;
+  mcVersion: string;
+  fabricLoaderMin: string;
+  mtrVersion: string;
+  macInstallCmd: string;
+  winInstallCmd: string;
+  inviteRequired: boolean;
+  repoUrl: string;
+  aternosModsUrl: string;
+}
+
+export interface PackModItem {
+  path: string;
+  slug: string;
+  name: string;
+  filename: string;
+  side: "both" | "client" | "server";
+  downloadUrl: string;
+  sourceUrl: string;
+  modrinthProjectId?: string;
+  modrinthVersionId?: string;
+  versionLabel: string;
+  mtr3Locked: boolean;
+}
+
+export interface PackResourcePackItem {
+  path: string;
+  name: string;
+  filename: string;
+  mode: "auto" | "optional";
+  isMetafile: boolean;
+  downloadUrl: string;
+  sourceUrl: string;
+  modrinthProjectId?: string;
+  modrinthVersionId?: string;
+}
+
+export interface PackInventory {
+  fetchedAt: string;
+  cached: boolean;
+  mods: PackModItem[];
+  resourcePacks: PackResourcePackItem[];
+}
+
+export type SuggestionType = "mod" | "resourcepack" | "mod-update";
+export type SuggestionStatus = "pending" | "approved" | "updated" | "declined";
+
+export interface SuggestionItem {
+  issueNumber: number;
+  issueUrl: string;
+  title: string;
+  type: SuggestionType;
+  status: SuggestionStatus;
+  submitterName: string;
+  submitterId?: string;
+  targetName: string;
+  targetUrl?: string;
+  modFile?: string;
+  currentVersion?: string;
+  notes?: string;
+  declineReason?: string;
+  upvotes: number;
+  upvoters: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModrinthSearchHit {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  iconUrl: string;
+  projectType: "mod" | "resourcepack";
+  downloads: number;
+  author: string;
+  pageUrl: string;
+  latestVersionNumber?: string;
+  latestVersionId?: string;
+  latestVersionUrl?: string;
+  mtr4Risk: boolean;
+  mtr4WarningReason?: string;
+}
+
+export interface ModrinthVersionOption {
+  id: string;
+  versionNumber: string;
+  name: string;
+  versionType: string;
+  datePublished: string;
+  filename: string;
+  pageUrl: string;
+  downloadUrl: string;
+  loaders: string[];
+  gameVersions: string[];
+  mtr4Risk: boolean;
+  mtr4WarningReason?: string;
+}
+
+export interface ModUpdateCheckItem {
+  path: string;
+  slug: string;
+  name: string;
+  side: "both" | "client" | "server";
+  modrinthProjectId: string;
+  currentVersionId: string;
+  currentVersionLabel: string;
+  latestVersionId?: string;
+  latestVersionNumber?: string;
+  latestVersionUrl?: string;
+  latestIsMtr4Risk: boolean;
+  safeUpdateVersionId?: string;
+  safeUpdateVersionNumber?: string;
+  safeUpdateVersionUrl?: string;
+  hasSafeUpdate: boolean;
+  hasAnyNewer: boolean;
+  mtr3Locked: boolean;
+}
+
+export type BatchOperation =
+  | {
+      op: "modrinth_add";
+      url: string;
+      name?: string;
+      side?: "both" | "client";
+      meta_folder?: "mods" | "config/paxi/resourcepacks" | "resourcepacks";
+      mtr4Risk?: boolean;
+    }
+  | {
+      op: "modrinth_update";
+      path?: string;
+      name?: string;
+      url: string;
+      side?: "both" | "client";
+      currentVersion?: string;
+      newVersion?: string;
+    }
+  | {
+      op: "curseforge_add";
+      url: string;
+      name?: string;
+      side?: "both" | "client";
+    }
+  | {
+      op: "url_add_rp_auto" | "url_add_rp_optional";
+      url: string;
+      name?: string;
+    }
+  | {
+      op: "url_add_mod";
+      url: string;
+      name?: string;
+      side?: "both" | "client";
+    }
+  | {
+      op: "move_rp";
+      from: string;
+      to_mode: "auto" | "optional";
+      name?: string;
+    }
+  | {
+      op: "remove";
+      path?: string;
+      name?: string;
+      side?: "both" | "client" | "server";
+      kind?: "mod" | "resourcepack";
+    };
+
+export interface AternosTodoItem {
+  action: "add" | "update" | "remove";
+  name: string;
+  detail: string;
+}

@@ -1,0 +1,187 @@
+import type { SuggestionStatus, SuggestionType } from "../shared/types";
+import type { Env } from "./types";
+
+function formatHkTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("zh-HK", {
+      timeZone: "Asia/Hong_Kong",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(new Date(iso)) + " (HKT)";
+  } catch {
+    return iso;
+  }
+}
+
+async function postWebhook(url: string | undefined, payload: Record<string, unknown>): Promise<boolean> {
+  if (!url || !url.trim()) return false;
+  try {
+    const res = await fetch(url.trim(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function notifyAdminNewRegistration(
+  env: Env,
+  params: { displayName: string; createdAt: string; adminPortalUrl: string }
+): Promise<boolean> {
+  const webhookUrl = env.ADMIN_DISCORD_WEBHOOK_URL?.trim() || env.DISCORD_WEBHOOK_URL?.trim();
+  if (!webhookUrl) return false;
+
+  const hkTime = formatHkTime(params.createdAt);
+  return postWebhook(webhookUrl, {
+    username: "JustinTse257MTR 伺服器 Portal",
+    embeds: [
+      {
+        title: "👤 新會員註冊待批核 / New Member Registration Pending",
+        color: 0xd97706,
+        fields: [
+          { name: "申請名稱 / Display Name", value: `**${params.displayName}**`, inline: true },
+          { name: "申請時間 / Time", value: hkTime, inline: true },
+          {
+            name: "管理後台審批 / Admin Approval",
+            value: `[前往會員管理分頁 / Open Admin Members](${params.adminPortalUrl})`
+          }
+        ],
+        footer: { text: "JustinTse257MTR 伺服器 · JustinTse257MTR Server" }
+      }
+    ]
+  });
+}
+
+const TYPE_LABELS: Record<SuggestionType, { zh: string; en: string }> = {
+  mod: { zh: "建議新模組", en: "New Mod Suggestion" },
+  resourcepack: { zh: "建議新資源包", en: "New Resource Pack" },
+  "mod-update": { zh: "催促更新模組", en: "Mod Update Request" }
+};
+
+export async function notifyDiscordSuggestion(
+  env: Env,
+  params: {
+    type: SuggestionType;
+    submitterName: string;
+    targetName: string;
+    targetUrl?: string;
+    notes?: string;
+    issueNumber: number;
+    issueUrl: string;
+    deduplicated?: boolean;
+  }
+): Promise<boolean> {
+  if (!env.DISCORD_WEBHOOK_URL?.trim()) return false;
+  const label = TYPE_LABELS[params.type];
+  const title = params.deduplicated
+    ? `🔔 模組催更 +1 / Mod Update +1 (#${params.issueNumber})`
+    : `📬 新玩家建議 / New Suggestion (#${params.issueNumber})`;
+
+  const fields = [
+    { name: "類型 / Type", value: `${label.zh} / ${label.en}`, inline: true },
+    { name: "提交者 / Submitted By", value: params.submitterName, inline: true },
+    { name: "項目 / Target", value: params.targetUrl ? `[${params.targetName}](${params.targetUrl})` : params.targetName }
+  ];
+  if (params.notes) {
+    fields.push({ name: "備註 / Notes", value: params.notes.slice(0, 400) });
+  }
+  fields.push({ name: "GitHub Issue", value: `[#${params.issueNumber}](${params.issueUrl})`, inline: true });
+
+  return postWebhook(env.DISCORD_WEBHOOK_URL, {
+    username: "JustinTse257MTR 伺服器 Portal",
+    embeds: [
+      {
+        title,
+        color: params.deduplicated ? 0x2563eb : 0x0b5394,
+        fields,
+        footer: { text: "JustinTse257MTR 伺服器 · JustinTse257MTR Server" }
+      }
+    ]
+  });
+}
+
+export async function notifyDiscordResolution(
+  env: Env,
+  params: {
+    issueNumber: number;
+    issueUrl: string;
+    targetName: string;
+    submitterName: string;
+    decision: Exclude<SuggestionStatus, "pending">;
+    reason?: string;
+  }
+): Promise<boolean> {
+  if (!env.DISCORD_WEBHOOK_URL?.trim()) return false;
+
+  const statusMeta = {
+    approved: { zh: "🟢 已通過並加入", en: "Approved & Added", color: 0x0f9d58 },
+    updated: { zh: "🔵 已更新版本", en: "Updated", color: 0x2563eb },
+    declined: { zh: "🔴 未通過", en: "Declined", color: 0xc8102e }
+  }[params.decision];
+
+  const fields: Array<{ name: string; value: string; inline?: boolean }> = [
+    { name: "項目 / Item", value: params.targetName, inline: true },
+    { name: "提交者 / Submitter", value: params.submitterName, inline: true },
+    { name: "狀態 / Status", value: `${statusMeta.zh} / ${statusMeta.en}`, inline: false }
+  ];
+  if (params.reason) {
+    fields.push({ name: "管理員備註／原因 / Admin Note", value: params.reason.slice(0, 500) });
+  }
+  fields.push({ name: "詳情 / Issue", value: `[#${params.issueNumber}](${params.issueUrl})` });
+
+  return postWebhook(env.DISCORD_WEBHOOK_URL, {
+    username: "JustinTse257MTR 伺服器 Portal",
+    embeds: [
+      {
+        title: `📢 建議審批結果 / Suggestion Decision (#${params.issueNumber})`,
+        color: statusMeta.color,
+        fields,
+        footer: { text: "JustinTse257MTR 伺服器 · JustinTse257MTR Server" }
+      }
+    ]
+  });
+}
+
+export function buildWhatsappResolutionText(params: {
+  issueNumber: number;
+  targetName: string;
+  submitterName: string;
+  decision: Exclude<SuggestionStatus, "pending">;
+  reason?: string;
+}): string {
+  const reasonLineZh = params.reason ? `\n備註／原因：${params.reason}` : "";
+  const reasonLineEn = params.reason ? `\nNote / Reason: ${params.reason}` : "";
+
+  if (params.decision === "approved") {
+    return [
+      `【JustinTse257MTR 伺服器 通知】`,
+      `🟢 ${params.submitterName} 建議的《${params.targetName}》（#${params.issueNumber}）已獲批核並加入更新隊列！待同步完成後，開 Game 或執行桌面更新器即可自動同步。${reasonLineZh}`,
+      ``,
+      `[JustinTse257MTR Server Notice]`,
+      `🟢 "${params.targetName}" (#${params.issueNumber}) suggested by ${params.submitterName} has been approved and queued! Once published, restart Minecraft or run the desktop updater to sync automatically.${reasonLineEn}`
+    ].join("\n");
+  }
+  if (params.decision === "updated") {
+    return [
+      `【JustinTse257MTR 伺服器 通知】`,
+      `🔵 ${params.submitterName} 催更的《${params.targetName}》（#${params.issueNumber}）已安排更新！待同步完成後，開 Game 或執行桌面更新器即可自動更新。${reasonLineZh}`,
+      ``,
+      `[JustinTse257MTR Server Notice]`,
+      `🔵 Update request for "${params.targetName}" (#${params.issueNumber}) by ${params.submitterName} has been scheduled! Restart Minecraft or run the desktop updater once published.${reasonLineEn}`
+    ].join("\n");
+  }
+  return [
+    `【JustinTse257MTR 伺服器 通知】`,
+    `🔴 ${params.submitterName} 提交的《${params.targetName}》（#${params.issueNumber}）暫未獲通過。${reasonLineZh}`,
+    ``,
+    `[JustinTse257MTR Server Notice]`,
+    `🔴 "${params.targetName}" (#${params.issueNumber}) submitted by ${params.submitterName} was declined.${reasonLineEn}`
+  ].join("\n");
+}

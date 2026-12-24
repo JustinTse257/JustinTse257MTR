@@ -3,3 +3,4 @@ install-mac.sh
 install-win.ps1
 .github/**
 **/.gitkeep
+portal/**

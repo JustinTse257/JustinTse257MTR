@@ -1,0 +1,498 @@
+import React, { useMemo, useState } from "react";
+import type {
+  Lang,
+  ModrinthSearchHit,
+  PackInventory,
+  PublicUser,
+  SuggestionItem,
+  SuggestionType
+} from "../../shared/types";
+import { api } from "../api";
+import { getDict, MTR3_LOCKED_WARNING, SAFE_RESOURCE_SITES } from "../i18n";
+import { Avatar } from "./Avatar";
+
+interface SuggestionsViewProps {
+  lang: Lang;
+  user: PublicUser | null;
+  pack: PackInventory | null;
+  suggestions: SuggestionItem[];
+  loading: boolean;
+  onRefreshSuggestions: () => void;
+  onOpenAuth: (tab: "login" | "register") => void;
+  onToast: (msg: string, tone?: "ok" | "err") => void;
+  onCopy: (text: string) => void;
+}
+
+const MTR3_WARN_SLUGS = new Set([
+  "minecraft-transit-railway",
+  "jcm",
+  "the-tube",
+  "station-decoration",
+  "mtr-ante",
+  "mtr-nte"
+]);
+
+export function SuggestionsView({
+  lang,
+  user,
+  pack,
+  suggestions,
+  loading,
+  onRefreshSuggestions,
+  onOpenAuth,
+  onToast,
+  onCopy
+}: SuggestionsViewProps) {
+  const t = getDict(lang);
+
+  // Submission form state
+  const [reqType, setReqType] = useState<SuggestionType>("mod");
+  const [mrQuery, setMrQuery] = useState("");
+  const [rpOnly1194, setRpOnly1194] = useState(true);
+  const [mrHits, setMrHits] = useState<ModrinthSearchHit[]>([]);
+  const [mrSearching, setMrSearching] = useState(false);
+
+  const [targetName, setTargetName] = useState("");
+  const [targetUrl, setTargetUrl] = useState("");
+  const [selectedModPath, setSelectedModPath] = useState("");
+  const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Progress board filter
+  const [boardFilter, setBoardFilter] = useState<"all" | "mine">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "updated" | "declined">("all");
+
+  const canSubmit = Boolean(user && (user.role === "admin" || user.status === "approved"));
+  const isPendingMember = Boolean(user && user.role === "member" && user.status === "pending");
+
+  const selectedMod = useMemo(() => {
+    return (pack?.mods || []).find((m) => m.path === selectedModPath) || null;
+  }, [pack, selectedModPath]);
+
+  const showMtr3LockWarning = Boolean(
+    reqType === "mod-update" && selectedMod && MTR3_WARN_SLUGS.has(selectedMod.slug)
+  );
+
+  const handleMrSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mrQuery.trim()) return;
+    setMrSearching(true);
+    try {
+      const res = await api.searchModrinth({
+        q: mrQuery.trim(),
+        type: reqType === "resourcepack" ? "resourcepack" : "mod",
+        only1194: reqType === "resourcepack" ? rpOnly1194 : true,
+        limit: 8
+      });
+      setMrHits(res.hits);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Search failed", "err");
+    } finally {
+      setMrSearching(false);
+    }
+  };
+
+  const applyHit = (hit: ModrinthSearchHit) => {
+    setTargetName(hit.title);
+    setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
+    setMrHits([]);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+
+    let finalName = targetName.trim();
+    let finalModFile: string | undefined;
+    let finalCurVer: string | undefined;
+
+    if (reqType === "mod-update") {
+      if (!selectedMod) {
+        onToast(lang === "zh" ? "請先選擇要催更嘅現有模組" : "Please select an existing mod", "err");
+        return;
+      }
+      finalName = selectedMod.name;
+      finalModFile = selectedMod.path;
+      finalCurVer = selectedMod.versionLabel;
+    } else if (!finalName) {
+      onToast(lang === "zh" ? "請輸入項目名稱或從 Modrinth 搜尋揀選" : "Please enter item name or pick from Modrinth", "err");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.submitSuggestion({
+        type: reqType,
+        targetName: finalName,
+        targetUrl: targetUrl.trim() || undefined,
+        modFile: finalModFile,
+        currentVersion: finalCurVer,
+        notes: notes.trim() || undefined
+      });
+      if (res.deduplicated) {
+        onToast(
+          lang === "zh"
+            ? `此模組已有催更單，已為你於 #${res.issueNumber} 加上 +1！`
+            : `Existing update request found — added your +1 to #${res.issueNumber}!`,
+          "ok"
+        );
+      } else {
+        onToast(
+          lang === "zh" ? `已成功提交建議 #${res.issueNumber}！` : `Suggestion #${res.issueNumber} submitted!`,
+          "ok"
+        );
+      }
+      setTargetName("");
+      setTargetUrl("");
+      setNotes("");
+      onRefreshSuggestions();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Submit failed", "err");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const visibleSuggestions = useMemo(() => {
+    return suggestions.filter((s) => {
+      if (boardFilter === "mine" && user) {
+        const isMine =
+          s.submitterId === user.id ||
+          s.submitterName.toLowerCase() === user.displayName.toLowerCase() ||
+          s.upvoters.some((u) => u.toLowerCase() === user.displayName.toLowerCase());
+        if (!isMine) return false;
+      }
+      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      return true;
+    });
+  }, [suggestions, boardFilter, statusFilter, user]);
+
+  const notifyAdminMsg = user
+    ? lang === "zh"
+      ? `我喺 JustinTse257MTR 伺服器網站申請咗帳號《${user.displayName}》，麻煩幫手批核！`
+      : `I just registered an account "${user.displayName}" on the JustinTse257MTR Server portal, please approve!`
+    : "";
+
+  const statusBadge = (status: SuggestionItem["status"]) => {
+    switch (status) {
+      case "pending":
+        return <span className="status-badge status-pending">🟡 {t.statusPending}</span>;
+      case "approved":
+        return <span className="status-badge status-approved">🟢 {t.statusApproved}</span>;
+      case "updated":
+        return <span className="status-badge status-updated">🔵 {t.statusUpdated}</span>;
+      case "declined":
+        return <span className="status-badge status-declined">🔴 {t.statusDeclined}</span>;
+    }
+  };
+
+  const typeLabel = (tp: SuggestionType) => {
+    if (tp === "mod") return t.typeNewMod;
+    if (tp === "resourcepack") return t.typeNewRp;
+    return t.typeModUpdate;
+  };
+
+  return (
+    <div className="stack-lg">
+      {/* Submission Form + Safe Resource Sites */}
+      <div className="suggest-layout">
+        <section className="card">
+          <h2 className="section-title">{t.suggestSectionTitle}</h2>
+
+          {!user ? (
+            <div className="auth-gate">
+              <p>{t.suggestNeedLogin}</p>
+              <div className="row-gap">
+                <button type="button" className="btn btn-primary" onClick={() => onOpenAuth("login")}>
+                  {t.submitLogin}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => onOpenAuth("register")}>
+                  {t.memberRegisterTitle}
+                </button>
+              </div>
+            </div>
+          ) : isPendingMember ? (
+            <div className="alert alert-warn">
+              <strong>⏳ {t.pendingBannerTitle}</strong>
+              <p>{t.pendingBannerDesc}</p>
+              <div className="copy-box-inline">
+                <code className="copy-preview">{notifyAdminMsg}</code>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => onCopy(notifyAdminMsg)}>
+                  {t.copyNotifyAdmin}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="stack-md">
+              <div className="submitter-pill">
+                <Avatar name={user.displayName} color={user.avatarColor} initials={user.initials} size={24} />
+                <span>
+                  {lang === "zh" ? "以會員身分提交：" : "Submitting as: "}
+                  <strong>{user.displayName}</strong>
+                </span>
+              </div>
+
+              {/* 3 Request Types */}
+              <div className="seg-control" role="tablist" aria-label="Suggestion Type">
+                {(["mod", "resourcepack", "mod-update"] as SuggestionType[]).map((tp) => (
+                  <button
+                    key={tp}
+                    type="button"
+                    role="tab"
+                    aria-selected={reqType === tp}
+                    className={`seg-btn ${reqType === tp ? "active" : ""}`}
+                    onClick={() => {
+                      setReqType(tp);
+                      setMrHits([]);
+                    }}
+                  >
+                    {typeLabel(tp)}
+                  </button>
+                ))}
+              </div>
+
+              {/* Built-in Modrinth Search for New Mod / New RP */}
+              {reqType !== "mod-update" && (
+                <div className="search-box">
+                  <form className="search-row" onSubmit={handleMrSearch}>
+                    <input
+                      type="search"
+                      className="input"
+                      value={mrQuery}
+                      onChange={(e) => setMrQuery(e.target.value)}
+                      placeholder={
+                        reqType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder
+                      }
+                    />
+                    {reqType === "resourcepack" && (
+                      <label className="toggle-pill">
+                        <input
+                          type="checkbox"
+                          checked={rpOnly1194}
+                          onChange={(e) => setRpOnly1194(e.target.checked)}
+                        />
+                        <span>{rpOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
+                      </label>
+                    )}
+                    <button type="submit" className="btn btn-secondary" disabled={mrSearching}>
+                      {mrSearching ? "..." : t.searchBtn}
+                    </button>
+                  </form>
+
+                  {mrHits.length > 0 && (
+                    <div className="mr-results">
+                      {mrHits.map((h) => (
+                        <div key={h.projectId} className="mr-hit">
+                          {h.iconUrl ? (
+                            <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
+                          ) : (
+                            <div className="mr-icon mr-icon-placeholder">📦</div>
+                          )}
+                          <div className="mr-hit-info">
+                            <div className="mr-hit-title">
+                              <strong>{h.title}</strong>
+                              {h.latestVersionNumber && (
+                                <span className="version-tag">{h.latestVersionNumber}</span>
+                              )}
+                              {h.mtr4Risk && <span className="badge badge-danger">⚠️ {t.mtr4RiskBadge}</span>}
+                            </div>
+                            <p className="muted-sm line-clamp-2">{h.description}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => applyHit(h)}
+                          >
+                            {t.selectFromSearch}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Actual Submission Form */}
+              <form className="stack-sm" onSubmit={handleSubmit}>
+                {reqType === "mod-update" ? (
+                  <div className="field">
+                    <label htmlFor="existing-mod-select">{t.selectExistingMod}</label>
+                    <select
+                      id="existing-mod-select"
+                      className="input"
+                      value={selectedModPath}
+                      onChange={(e) => setSelectedModPath(e.target.value)}
+                      required
+                    >
+                      <option value="">
+                        {lang === "zh" ? "-- 請選擇伺服器現有模組 --" : "-- Select an existing server mod --"}
+                      </option>
+                      {(pack?.mods || []).map((m) => (
+                        <option key={m.path} value={m.path}>
+                          {m.name} ({t.currentLockedVer}: {m.versionLabel})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label htmlFor="suggest-target-name">{t.targetNameLabel}</label>
+                    <input
+                      id="suggest-target-name"
+                      type="text"
+                      className="input"
+                      value={targetName}
+                      onChange={(e) => setTargetName(e.target.value)}
+                      maxLength={140}
+                      required
+                    />
+                  </div>
+                )}
+
+                {showMtr3LockWarning && (
+                  <div className="alert alert-danger" role="alert">
+                    {MTR3_LOCKED_WARNING[lang]}
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="suggest-target-url">{t.targetUrlLabel}</label>
+                  <input
+                    id="suggest-target-url"
+                    type="url"
+                    className="input"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="https://modrinth.com/..."
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="suggest-notes">{t.notesLabel}</label>
+                  <textarea
+                    id="suggest-notes"
+                    className="input textarea"
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    maxLength={1000}
+                  />
+                </div>
+
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? t.submitting : t.submitSuggestionBtn}
+                </button>
+              </form>
+            </div>
+          )}
+        </section>
+
+        {/* Safe Resource Sites Sidebar */}
+        <aside className="card safe-sites-card">
+          <h3 className="section-title-sm">🛡️ {t.safeSitesTitle}</h3>
+          <div className="safe-sites-list">
+            {SAFE_RESOURCE_SITES.map((s) => (
+              <a key={s.name} href={s.url} target="_blank" rel="noreferrer" className="safe-site-item">
+                <div>
+                  <strong>{s.name}</strong>
+                  <span className="muted-sm">{lang === "zh" ? s.tagZh : s.tagEn}</span>
+                </div>
+                <span aria-hidden="true">↗</span>
+              </a>
+            ))}
+          </div>
+          <p className="compat-tip">⚠️ {t.safeSitesTip}</p>
+        </aside>
+      </div>
+
+      {/* Public Progress Board */}
+      <section className="card">
+        <div className="section-toolbar">
+          <h2 className="section-title">{t.boardTitle}</h2>
+          <div className="toolbar-actions">
+            {user && (
+              <div className="seg-control seg-sm">
+                <button
+                  type="button"
+                  className={`seg-btn ${boardFilter === "all" ? "active" : ""}`}
+                  onClick={() => setBoardFilter("all")}
+                >
+                  {t.filterAll}
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${boardFilter === "mine" ? "active" : ""}`}
+                  onClick={() => setBoardFilter("mine")}
+                >
+                  {t.filterMine}
+                </button>
+              </div>
+            )}
+            <select
+              className="input input-sm"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              aria-label="Filter status"
+            >
+              <option value="all">{t.filterAll}</option>
+              <option value="pending">🟡 {t.statusPending}</option>
+              <option value="approved">🟢 {t.statusApproved}</option>
+              <option value="updated">🔵 {t.statusUpdated}</option>
+              <option value="declined">🔴 {t.statusDeclined}</option>
+            </select>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onRefreshSuggestions} disabled={loading}>
+              ↻ {t.refresh}
+            </button>
+          </div>
+        </div>
+
+        {loading && suggestions.length === 0 ? (
+          <div className="empty-state">{t.loading}</div>
+        ) : visibleSuggestions.length === 0 ? (
+          <div className="empty-state">{t.noSuggestions}</div>
+        ) : (
+          <div className="board-list">
+            {visibleSuggestions.map((s) => (
+              <article key={s.issueNumber} className="board-item">
+                <div className="board-item-head">
+                  <div className="board-item-title-row">
+                    {statusBadge(s.status)}
+                    <span className="badge badge-neutral">{typeLabel(s.type)}</span>
+                    <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
+                      #{s.issueNumber} {s.targetName}
+                    </a>
+                  </div>
+                  <div className="board-item-right">
+                    {s.upvotes > 0 && (
+                      <span className="upvote-pill">
+                        🔥 +{s.upvotes} {t.upvotesLabel}
+                      </span>
+                    )}
+                    <div className="submitter-mini">
+                      <Avatar name={s.submitterName} size={22} />
+                      <span>{s.submitterName}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {s.targetUrl && (
+                  <p className="board-meta">
+                    <a href={s.targetUrl} target="_blank" rel="noreferrer" className="text-link">
+                      {s.targetUrl} ↗
+                    </a>
+                  </p>
+                )}
+                {s.notes && <p className="board-notes">{s.notes}</p>}
+                {s.status === "declined" && s.declineReason && (
+                  <div className="decline-box">
+                    <strong>{t.declineReasonLabel}</strong> {s.declineReason}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

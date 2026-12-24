@@ -14,12 +14,17 @@ on:
           - url_add_rp_optional
           - remove
           - refresh_only
+          - batch_sync
       target:
         description: 'Modrinth/CurseForge 版本網址、資源包直鏈 URL（或 remove 時填 mod 檔名）'
         required: false
         type: string
       name:
         description: '資源包名稱（僅 url_add_rp_auto / url_add_rp_optional 使用，留空則自動從網址檔名產生）'
+        required: false
+        type: string
+      batch_payload:
+        description: '批量同步 JSON 變更清單（僅 batch_sync 使用）'
         required: false
         type: string
   push:
@@ -58,6 +63,7 @@ jobs:
           ACTION: ${{ github.event.inputs.action }}
           TARGET: ${{ github.event.inputs.target }}
           RP_INPUT_NAME: ${{ github.event.inputs.name }}
+          BATCH_PAYLOAD: ${{ github.event.inputs.batch_payload }}
         run: |
           set -euo pipefail
           export PATH="$(go env GOPATH)/bin:$PATH"
@@ -81,9 +87,203 @@ jobs:
               packwiz url add -y --meta-folder resourcepacks "$RP_NAME" "$TARGET"
             elif [ "$ACTION" = "remove" ]; then
               packwiz remove "$TARGET"
+            elif [ "$ACTION" = "batch_sync" ]; then
+              python3 - << 'PY'
+          import glob, json, os, re, shutil, subprocess, sys, urllib.parse
+
+          ALLOWED_PREFIXES = ("mods/", "config/paxi/resourcepacks/", "resourcepacks/")
+          RP_PREFIXES = ("config/paxi/resourcepacks/", "resourcepacks/")
+
+          def safe_rel(p: str, prefixes=ALLOWED_PREFIXES) -> str:
+              if not isinstance(p, str) or not p.strip():
+                  raise ValueError("Empty path")
+              norm = os.path.normpath(p.replace("\\", "/")).replace("\\", "/")
+              if norm.startswith("/") or norm.startswith("..") or "/../" in norm:
+                  raise ValueError(f"Unsafe path: {p}")
+              if not any(norm.startswith(pref) and len(norm) > len(pref) for pref in prefixes):
+                  raise ValueError(f"Path outside allowed folders: {norm}")
+              return norm
+
+          def derive_name(url: str, fallback: str = "item") -> str:
+              u = urllib.parse.urlparse(url)
+              base = urllib.parse.unquote(os.path.basename(u.path.rstrip("/")))
+              stem, _ = os.path.splitext(base)
+              cleaned = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff ]+", "-", stem).strip(" -")
+              return cleaned or fallback
+
+          def set_pw_side(pw_path: str, side: str) -> None:
+              if side not in ("both", "client", "server"):
+                  return
+              if not os.path.isfile(pw_path):
+                  return
+              text = open(pw_path, "r", encoding="utf-8").read()
+              if re.search(r'(?m)^side\s*=\s*"[^"]*"', text):
+                  new_text = re.sub(r'(?m)^side\s*=\s*"[^"]*"', f'side = "{side}"', text, count=1)
+              else:
+                  new_text = f'side = "{side}"\n' + text
+              with open(pw_path, "w", encoding="utf-8") as f:
+                  f.write(new_text)
+
+          def get_pw_side(pw_path: str):
+              if not os.path.isfile(pw_path):
+                  return None
+              m = re.search(r'(?m)^side\s*=\s*"([^"]+)"', open(pw_path, "r", encoding="utf-8").read())
+              return m.group(1) if m else None
+
+          def snapshot_folder(folder: str):
+              if not os.path.isdir(folder):
+                  return {}
+              return {p: os.path.getmtime(p) for p in glob.glob(os.path.join(folder, "*.pw.toml"))}
+
+          def run_cmd(args):
+              print("Running:", args, flush=True)
+              subprocess.run(args, check=True)
+
+          raw = os.environ.get("BATCH_PAYLOAD", "").strip()
+          if not raw:
+              print("No batch_payload provided; running refresh only.")
+              sys.exit(0)
+
+          parsed = json.loads(raw)
+          ops = parsed["operations"] if isinstance(parsed, dict) and "operations" in parsed else parsed
+          if not isinstance(ops, list):
+              raise ValueError("batch_payload must be a JSON array or {operations: [...]}")
+
+          for idx, item in enumerate(ops, 1):
+              if not isinstance(item, dict):
+                  raise ValueError(f"Operation #{idx} must be an object")
+              op = str(item.get("op", "")).strip()
+              print(f"=== [{idx}/{len(ops)}] op={op} ===", flush=True)
+
+              if op in ("modrinth_add", "modrinth_update"):
+                  url = str(item.get("url", "")).strip()
+                  if not url.startswith("https://"):
+                      raise ValueError(f"Invalid Modrinth URL: {url}")
+                  meta_folder = item.get("meta_folder")
+                  side = item.get("side")
+                  prev_side = None
+
+                  if op == "modrinth_update":
+                      old_path = item.get("path")
+                      old_name = item.get("name")
+                      if old_path:
+                          rel = safe_rel(old_path, ("mods/",))
+                          prev_side = get_pw_side(rel)
+                          if os.path.exists(rel):
+                              os.remove(rel)
+                      elif old_name:
+                          cand = safe_rel(f"mods/{old_name}.pw.toml", ("mods/",))
+                          prev_side = get_pw_side(cand)
+                          run_cmd(["packwiz", "remove", str(old_name)])
+                      if not side and prev_side:
+                          side = prev_side
+
+                  target_folder = "mods"
+                  cmd = ["packwiz", "modrinth", "add", "-y"]
+                  if meta_folder:
+                      mf = meta_folder.strip().strip("/")
+                      if mf not in ("mods", "config/paxi/resourcepacks", "resourcepacks"):
+                          raise ValueError(f"Disallowed meta_folder: {mf}")
+                      os.makedirs(mf, exist_ok=True)
+                      cmd.extend(["--meta-folder", mf])
+                      target_folder = mf
+                  cmd.append(url)
+
+                  before = snapshot_folder(target_folder)
+                  run_cmd(cmd)
+                  after = snapshot_folder(target_folder)
+                  changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
+                  if side and target_folder == "mods":
+                      for pw_p in changed:
+                          set_pw_side(pw_p, str(side))
+
+              elif op == "curseforge_add":
+                  url = str(item.get("url", "")).strip()
+                  if not url.startswith("https://"):
+                      raise ValueError(f"Invalid CurseForge URL: {url}")
+                  side = item.get("side")
+                  before = snapshot_folder("mods")
+                  run_cmd(["packwiz", "curseforge", "add", "-y", url])
+                  after = snapshot_folder("mods")
+                  changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
+                  if side:
+                      for pw_p in changed:
+                          set_pw_side(pw_p, str(side))
+
+              elif op in ("url_add_rp_auto", "url_add_rp_optional", "url_add_mod"):
+                  url = str(item.get("url", "")).strip()
+                  if not url.startswith(("https://", "http://")):
+                      raise ValueError(f"Invalid URL: {url}")
+                  if op == "url_add_rp_auto":
+                      folder = "config/paxi/resourcepacks"
+                  elif op == "url_add_rp_optional":
+                      folder = "resourcepacks"
+                  else:
+                      folder = "mods"
+                  os.makedirs(folder, exist_ok=True)
+                  rp_name = str(item.get("name") or "").strip() or derive_name(url, "resourcepack" if folder != "mods" else "mod")
+                  before = snapshot_folder(folder)
+                  run_cmd(["packwiz", "url", "add", "-y", "--meta-folder", folder, rp_name, url])
+                  after = snapshot_folder(folder)
+                  changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
+                  side = item.get("side")
+                  if side and folder == "mods":
+                      for pw_p in changed:
+                          set_pw_side(pw_p, str(side))
+
+              elif op == "move_rp":
+                  src = safe_rel(str(item.get("from", "")), RP_PREFIXES)
+                  to_mode = str(item.get("to_mode", "")).strip()
+                  if to_mode == "auto":
+                      dest_dir = "config/paxi/resourcepacks"
+                  elif to_mode == "optional":
+                      dest_dir = "resourcepacks"
+                  else:
+                      raise ValueError(f"Invalid to_mode: {to_mode}")
+                  if not os.path.isfile(src):
+                      raise FileNotFoundError(f"Source file not found: {src}")
+                  os.makedirs(dest_dir, exist_ok=True)
+                  dst = os.path.join(dest_dir, os.path.basename(src))
+                  if os.path.normpath(src) != os.path.normpath(dst):
+                      if os.path.exists(dst):
+                          os.remove(dst)
+                      shutil.move(src, dst)
+                      print(f"Moved {src} -> {dst}", flush=True)
+
+              elif op == "remove":
+                  raw_path = str(item.get("path") or "").strip()
+                  raw_name = str(item.get("name") or "").strip()
+                  if raw_path:
+                      rel = safe_rel(raw_path, ALLOWED_PREFIXES)
+                      if os.path.isfile(rel):
+                          os.remove(rel)
+                          print(f"Removed file: {rel}", flush=True)
+                      else:
+                          print(f"File already absent, skipping: {rel}", flush=True)
+                  elif raw_name:
+                      run_cmd(["packwiz", "remove", raw_name])
+                  else:
+                      raise ValueError("remove requires path or name")
+              else:
+                  raise ValueError(f"Unsupported operation: {op}")
+          PY
             fi
           fi
+
           packwiz refresh
+
+          # 驗證 index.toml 與 pack.toml 一致，且絕不包含 portal/**
+          python3 - << 'PY'
+          import hashlib, tomllib
+          pack = tomllib.load(open("pack.toml", "rb"))
+          idx = tomllib.load(open("index.toml", "rb"))
+          actual = hashlib.sha256(open("index.toml", "rb").read()).hexdigest()
+          assert actual == pack["index"]["hash"], f"index.toml sha256 mismatch: {actual} != {pack['index']['hash']}"
+          for entry in idx.get("files", []):
+              f = entry.get("file", "")
+              assert not f.startswith("portal/"), f"portal file leaked into index.toml: {f}"
+          print(f"Verified index.toml ({len(idx.get('files', []))} files, sha256={actual})")
+          PY
 
       - name: 自動 Commit 更新
         env:
@@ -98,7 +298,9 @@ jobs:
             COMMIT_MSG="chore: auto refresh packwiz index"
           else
             git add -A
-            if [ -n "$TARGET" ]; then
+            if [ "$ACTION" = "batch_sync" ]; then
+              COMMIT_MSG="chore: packwiz batch_sync via portal"
+            elif [ -n "$TARGET" ]; then
               COMMIT_MSG="chore: packwiz ${ACTION} ${TARGET}"
             else
               COMMIT_MSG="chore: packwiz ${ACTION}"

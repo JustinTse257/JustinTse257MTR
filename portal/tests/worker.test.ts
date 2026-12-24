@@ -1,0 +1,423 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SITE_NAMES } from "../src/client/i18n";
+import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
+import { buildAternosTodos, parsePwToml } from "../src/worker/github";
+import { handleApiRequest } from "../src/worker/index";
+import { detectMtr4Risk } from "../src/worker/modrinth";
+import type { Env } from "../src/worker/types";
+
+class MemoryKV {
+  store = new Map<string, string>();
+  async get(key: string): Promise<string | null> {
+    return this.store.has(key) ? this.store.get(key)! : null;
+  }
+  async put(key: string, value: string): Promise<void> {
+    this.store.set(key, value);
+  }
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
+}
+
+function makeEnv(kv: MemoryKV, overrides: Partial<Env> = {}): Env {
+  return {
+    PORTAL_KV: kv as unknown as KVNamespace,
+    GITHUB_OWNER: "JustinTse257",
+    GITHUB_REPO: "JustinTse257MTR",
+    GITHUB_BRANCH: "main",
+    RELEASE_TAG: "resourcepacks",
+    GITHUB_TOKEN: "ghp_super_secret_token_never_expose",
+    ADMIN_PASSWORD: "super-strong-admin-pass",
+    SESSION_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    INVITE_CODE: "MTR322",
+    DISCORD_WEBHOOK_URL: "https://discord.example/public-hook",
+    ADMIN_DISCORD_WEBHOOK_URL: "https://discord.example/admin-private-hook",
+    ...overrides
+  };
+}
+
+function extractCookie(res: Response): string {
+  const sc = res.headers.get("Set-Cookie") || "";
+  return sc.split(";")[0];
+}
+
+describe("Crypto & Session Security", () => {
+  it("hashes password with PBKDF2 + unique random salt and verifies properly", async () => {
+    const h1 = await hashPassword("mySecret123");
+    const h2 = await hashPassword("mySecret123");
+    expect(h1.salt).not.toBe(h2.salt);
+    expect(h1.hash).not.toBe(h2.hash);
+    expect(await verifyPassword("mySecret123", h1.hash, h1.salt, h1.iterations)).toBe(true);
+    expect(await verifyPassword("wrongPass", h1.hash, h1.salt, h1.iterations)).toBe(false);
+  });
+
+  it("signs and rejects tampered HMAC-SHA256 session tokens", async () => {
+    const secret = "test-secret-key-at-least-32-chars-long";
+    const token = await createSessionToken(
+      { sub: "u1", displayName: "小明", role: "member", status: "approved" },
+      secret
+    );
+    const ok = await verifySessionToken(token, secret);
+    expect(ok?.displayName).toBe("小明");
+    const tampered = token.slice(0, -2) + (token.endsWith("AA") ? "BB" : "AA");
+    expect(await verifySessionToken(tampered, secret)).toBeNull();
+  });
+});
+
+describe("Bilingual Naming, MTR 4 Risk Detection & Aternos Checklist", () => {
+  it("enforces exact bilingual site names", () => {
+    expect(SITE_NAMES.zh).toBe("JustinTse257MTR 伺服器");
+    expect(SITE_NAMES.en).toBe("JustinTse257MTR Server");
+  });
+
+  it("flags MTR 4 risk versions while allowing MTR 3 versions", () => {
+    expect(detectMtr4Risk({ slug: "jcm", versionNumber: "v2.3.1+1.19.4" }).risk).toBe(true);
+    expect(detectMtr4Risk({ slug: "jcm", versionNumber: "1.19.4-1.2.2" }).risk).toBe(false);
+    expect(detectMtr4Risk({ slug: "the-tube", versionNumber: "FABRIC-2.2.4+1.19.4" }).risk).toBe(true);
+    expect(detectMtr4Risk({ slug: "the-tube", versionNumber: "1.19.4-2.1.2" }).risk).toBe(false);
+    expect(detectMtr4Risk({ slug: "fangsu-mtr-addon", versionNumber: "MTR3+1.6.0+fabric.1.19.4" }).risk).toBe(false);
+    expect(detectMtr4Risk({ slug: "fangsu-mtr-addon", versionNumber: "MTR4+1.6.0+fabric.1.19.4" }).risk).toBe(true);
+  });
+
+  it("parses .pw.toml and generates Aternos checklist only for side=both mods", () => {
+    const parsed = parsePwToml(`
+name = "Paxi"
+filename = "Paxi-1.19.4-Fabric-3.2.0.jar"
+side = "client"
+[download]
+url = "https://cdn.modrinth.com/data/CU0PAyzb/versions/t0EvcKWk/Paxi-1.19.4-Fabric-3.2.0.jar"
+[update.modrinth]
+mod-id = "CU0PAyzb"
+version = "t0EvcKWk"
+`);
+    expect(parsed.side).toBe("client");
+    expect(parsed.modrinthProjectId).toBe("CU0PAyzb");
+
+    const todos = buildAternosTodos([
+      { op: "modrinth_add", url: "https://modrinth.com/mod/foo/version/1", name: "DualMod", side: "both" },
+      { op: "modrinth_add", url: "https://modrinth.com/mod/bar/version/1", name: "ClientMod", side: "client" },
+      { op: "url_add_rp_auto", url: "https://example.com/rp.zip", name: "MyRP" },
+      { op: "move_rp", from: "resourcepacks/a.pw.toml", to_mode: "auto", name: "a" },
+      { op: "remove", path: "mods/paxi.pw.toml", name: "Paxi", side: "client", kind: "mod" },
+      { op: "remove", path: "mods/old.pw.toml", name: "OldDual", side: "both", kind: "mod" }
+    ]);
+    expect(todos.map((t) => `${t.action}:${t.name}`)).toEqual(["add:DualMod", "remove:OldDual"]);
+  });
+});
+
+describe("Worker API: Registration, Approval, Role Isolation, Notifications & Deduplication", () => {
+  let kv: MemoryKV;
+  let env: Env;
+  let webhookCalls: Array<{ url: string; body: unknown }>;
+  let mockIssues: Array<{
+    number: number;
+    html_url: string;
+    title: string;
+    body: string;
+    state: "open" | "closed";
+    comments: number;
+    created_at: string;
+    updated_at: string;
+    labels: Array<{ name: string }>;
+  }>;
+  let mockComments: Map<number, Array<{ id: number; body: string; created_at: string }>>;
+
+  beforeEach(() => {
+    kv = new MemoryKV();
+    env = makeEnv(kv);
+    webhookCalls = [];
+    mockIssues = [];
+    mockComments = new Map();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method || "GET").toUpperCase();
+
+        // Discord webhooks
+        if (url.startsWith("https://discord.example/")) {
+          webhookCalls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+          return new Response("ok", { status: 204 });
+        }
+
+        // GitHub Issues API mock
+        if (url.includes("/issues") && !url.includes("/comments") && method === "GET" && url.includes("labels=portal-suggestion")) {
+          return new Response(JSON.stringify(mockIssues), { status: 200 });
+        }
+        if (url.endsWith("/issues") && method === "POST") {
+          const payload = JSON.parse(String(init?.body || "{}"));
+          const num = mockIssues.length + 10;
+          const created = {
+            number: num,
+            html_url: `https://github.com/JustinTse257/JustinTse257MTR/issues/${num}`,
+            title: payload.title,
+            body: payload.body,
+            state: "open" as const,
+            comments: 0,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            labels: (payload.labels || []).map((name: string) => ({ name }))
+          };
+          mockIssues.push(created);
+          mockComments.set(num, []);
+          return new Response(JSON.stringify(created), { status: 201 });
+        }
+        const singleIssueMatch = url.match(/\/issues\/(\d+)$/);
+        if (singleIssueMatch && method === "GET") {
+          const found = mockIssues.find((i) => i.number === Number(singleIssueMatch[1]));
+          return found ? new Response(JSON.stringify(found), { status: 200 }) : new Response("{}", { status: 404 });
+        }
+        if (singleIssueMatch && method === "PATCH") {
+          const found = mockIssues.find((i) => i.number === Number(singleIssueMatch[1]));
+          if (!found) return new Response("{}", { status: 404 });
+          const patch = JSON.parse(String(init?.body || "{}"));
+          if (patch.state) found.state = patch.state;
+          if (patch.labels) found.labels = patch.labels.map((name: string) => ({ name }));
+          return new Response(JSON.stringify(found), { status: 200 });
+        }
+        const commentsMatch = url.match(/\/issues\/(\d+)\/comments/);
+        if (commentsMatch && method === "GET") {
+          return new Response(JSON.stringify(mockComments.get(Number(commentsMatch[1])) || []), { status: 200 });
+        }
+        if (commentsMatch && method === "POST") {
+          const num = Number(commentsMatch[1]);
+          const payload = JSON.parse(String(init?.body || "{}"));
+          const list = mockComments.get(num) || [];
+          const comment = { id: list.length + 1, body: payload.body, created_at: new Date().toISOString() };
+          list.push(comment);
+          mockComments.set(num, list);
+          const issue = mockIssues.find((i) => i.number === num);
+          if (issue) issue.comments = list.length;
+          return new Response(JSON.stringify(comment), { status: 201 });
+        }
+        if (url.includes("/actions/workflows/packwiz.yml/dispatches") && method === "POST") {
+          return new Response("", { status: 204 });
+        }
+
+        return new Response(JSON.stringify({ error: `Unmocked URL: ${method} ${url}` }), { status: 500 });
+      })
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("never exposes secrets via /api/config", async () => {
+    const res = await handleApiRequest(new Request("https://portal.example/api/config"), env);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain(env.GITHUB_TOKEN);
+    expect(text).not.toContain(env.ADMIN_PASSWORD);
+    expect(text).not.toContain(env.SESSION_SECRET);
+    expect(text).not.toContain(env.INVITE_CODE!);
+    expect(text).not.toContain("discord.example");
+    const data = JSON.parse(text);
+    expect(data.inviteRequired).toBe(true);
+    expect(data.siteNameZh).toBe("JustinTse257MTR 伺服器");
+    expect(data.siteNameEn).toBe("JustinTse257MTR Server");
+  });
+
+  it("enforces invite code, sends admin private webhook on registration, blocks pending & non-admin, and approves flow", async () => {
+    // 1. Wrong invite code -> 403
+    const badReg = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.1.1.1" },
+        body: JSON.stringify({ displayName: "小明", password: "password123", inviteCode: "WRONG" })
+      }),
+      env
+    );
+    expect(badReg.status).toBe(403);
+
+    // 2. Valid registration -> 201 pending + admin private webhook called
+    const okReg = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.1.1.2" },
+        body: JSON.stringify({ displayName: "小明", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    expect(okReg.status).toBe(201);
+    const regData = (await okReg.json()) as {
+      user: { id: string; status: string; displayName: string };
+      notifyAdminTextZh: string;
+      notifyAdminTextEn: string;
+    };
+    expect(regData.user.status).toBe("pending");
+    expect(regData.notifyAdminTextZh).toBe("我喺 JustinTse257MTR 伺服器網站申請咗帳號《小明》，麻煩幫手批核！");
+    expect(regData.notifyAdminTextEn).toBe(
+      'I just registered an account "小明" on the JustinTse257MTR Server portal, please approve!'
+    );
+    // Must use ADMIN_DISCORD_WEBHOOK_URL (not public)
+    expect(webhookCalls.length).toBe(1);
+    expect(webhookCalls[0].url).toBe("https://discord.example/admin-private-hook");
+
+    const memberCookie = extractCookie(okReg);
+    expect(memberCookie).toContain("jtmtr_session=");
+
+    // 3. Duplicate display name (case-insensitive) -> 409
+    const dupReg = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.1.1.3" },
+        body: JSON.stringify({ displayName: "小明", password: "password456", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    expect(dupReg.status).toBe(409);
+
+    // 4. Pending member cannot submit suggestion -> 403
+    const pendingSuggest = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({ type: "mod", targetName: "SomeMod" })
+      }),
+      env
+    );
+    expect(pendingSuggest.status).toBe(403);
+
+    // 5. Member cannot access admin APIs -> 403
+    const memberAdminTry = await handleApiRequest(
+      new Request("https://portal.example/api/admin/users", { headers: { Cookie: memberCookie } }),
+      env
+    );
+    expect(memberAdminTry.status).toBe(403);
+
+    // 6. Admin logs in, sees pendingCount = 1, approves 小明
+    const adminLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(adminLogin.status).toBe(200);
+    const adminCookie = extractCookie(adminLogin);
+
+    const listRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/users", { headers: { Cookie: adminCookie } }),
+      env
+    );
+    const listData = (await listRes.json()) as { pendingCount: number; users: Array<{ id: string }> };
+    expect(listData.pendingCount).toBe(1);
+
+    const approveRes = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${regData.user.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: adminCookie }
+      }),
+      env
+    );
+    expect(approveRes.status).toBe(200);
+
+    // 7. Approved member submits mod-update suggestion (ignores forged submitterName)
+    const firstUpdate = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({
+          type: "mod-update",
+          targetName: "FangSu MTR Addon",
+          modFile: "mods/fangsu-mtr-addon.pw.toml",
+          currentVersion: "1.6.0",
+          submitterName: "FAKE_SPOOFED_USER"
+        })
+      }),
+      env
+    );
+    expect(firstUpdate.status).toBe(201);
+    const u1 = (await firstUpdate.json()) as { deduplicated: boolean; issueNumber: number };
+    expect(u1.deduplicated).toBe(false);
+    expect(mockIssues[0].body).toContain("小明");
+    expect(mockIssues[0].body).not.toContain("FAKE_SPOOFED_USER");
+
+    // 8. Same member trying to +1 same mod update again -> 409 (after clearing rate limit)
+    await kv.delete(`ratelimit:suggest:${regData.user.id}`);
+    const sameMemberDup = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({
+          type: "mod-update",
+          targetName: "FangSu MTR Addon",
+          modFile: "mods/fangsu-mtr-addon.pw.toml"
+        })
+      }),
+      env
+    );
+    expect(sameMemberDup.status).toBe(409);
+
+    // 9. Second approved member submits same mod-update -> deduplicated +1 on existing issue!
+    const reg2 = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.1.1.4" },
+        body: JSON.stringify({ displayName: "Alex", password: "password789", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const reg2Data = (await reg2.json()) as { user: { id: string } };
+    const cookie2 = extractCookie(reg2);
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${reg2Data.user.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: adminCookie }
+      }),
+      env
+    );
+
+    const upvoteRes = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie2 },
+        body: JSON.stringify({
+          type: "mod-update",
+          targetName: "FangSu MTR Addon",
+          modFile: "mods/fangsu-mtr-addon.pw.toml"
+        })
+      }),
+      env
+    );
+    expect(upvoteRes.status).toBe(200);
+    const upData = (await upvoteRes.json()) as { deduplicated: boolean; issueNumber: number };
+    expect(upData.deduplicated).toBe(true);
+    expect(upData.issueNumber).toBe(u1.issueNumber);
+    expect(mockIssues.length).toBe(1); // Did NOT open duplicate issue
+
+    // 10. Admin declines issue and receives bilingual WhatsApp announcement
+    const resolveRes = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/suggestions/${u1.issueNumber}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ decision: "declined", reason: "僅支援 MTR 4 / MTR 4 only" })
+      }),
+      env
+    );
+    expect(resolveRes.status).toBe(200);
+    const resData = (await resolveRes.json()) as { whatsappMessage: string; item: { status: string } };
+    expect(resData.item.status).toBe("declined");
+    expect(resData.whatsappMessage).toContain("JustinTse257MTR 伺服器");
+    expect(resData.whatsappMessage).toContain("JustinTse257MTR Server");
+    expect(resData.whatsappMessage).toContain("僅支援 MTR 4");
+  });
+
+  it("falls back to DISCORD_WEBHOOK_URL when ADMIN_DISCORD_WEBHOOK_URL is unset", async () => {
+    const fallbackEnv = makeEnv(kv, { ADMIN_DISCORD_WEBHOOK_URL: undefined, INVITE_CODE: undefined });
+    const reg = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "2.2.2.2" },
+        body: JSON.stringify({ displayName: "Chris", password: "password123" })
+      }),
+      fallbackEnv
+    );
+    expect(reg.status).toBe(201);
+    expect(webhookCalls.length).toBe(1);
+    expect(webhookCalls[0].url).toBe("https://discord.example/public-hook");
+  });
+});

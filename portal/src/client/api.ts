@@ -1,0 +1,139 @@
+import type {
+  AternosTodoItem,
+  BatchOperation,
+  ModrinthSearchHit,
+  ModrinthVersionOption,
+  ModUpdateCheckItem,
+  PackInventory,
+  PortalConfig,
+  PublicUser,
+  SessionResponse,
+  SuggestionItem,
+  SuggestionStatus,
+  SuggestionType
+} from "../shared/types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "include",
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers || {})
+    }
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new ApiError(String(data.error || `HTTP ${res.status}`), res.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  getConfig: () => req<PortalConfig>("/api/config"),
+  getMe: () => req<SessionResponse>("/api/auth/me"),
+  register: (payload: { displayName: string; password: string; inviteCode?: string }) =>
+    req<{ ok: boolean; user: PublicUser; notifyAdminTextZh: string; notifyAdminTextEn: string }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  login: (payload: { mode: "member" | "admin"; displayName?: string; password: string }) =>
+    req<{ ok: boolean; user: PublicUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  getPack: (refresh = false) => req<PackInventory>(`/api/pack${refresh ? "?refresh=1" : ""}`),
+
+  searchModrinth: (params: { q: string; type: "mod" | "resourcepack"; only1194?: boolean; limit?: number }) => {
+    const qs = new URLSearchParams({
+      q: params.q,
+      type: params.type,
+      only1194: params.only1194 === false ? "0" : "1",
+      limit: String(params.limit ?? 10)
+    });
+    return req<{ hits: ModrinthSearchHit[] }>(`/api/modrinth/search?${qs.toString()}`);
+  },
+
+  getModrinthVersions: (projectId: string, type: "mod" | "resourcepack", only1194 = true, slug?: string) => {
+    const qs = new URLSearchParams({ type, only1194: only1194 ? "1" : "0" });
+    if (slug) qs.set("slug", slug);
+    return req<{ versions: ModrinthVersionOption[] }>(
+      `/api/modrinth/versions/${encodeURIComponent(projectId)}?${qs.toString()}`
+    );
+  },
+
+  listSuggestions: (refresh = false) =>
+    req<{ items: SuggestionItem[] }>(`/api/suggestions${refresh ? "?refresh=1" : ""}`),
+
+  submitSuggestion: (payload: {
+    type: SuggestionType;
+    targetName: string;
+    targetUrl?: string;
+    modFile?: string;
+    currentVersion?: string;
+    notes?: string;
+  }) =>
+    req<{ ok: boolean; deduplicated: boolean; issueNumber: number; issueUrl: string }>("/api/suggestions", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  // Admin
+  adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
+  adminApproveUser: (id: string) =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  adminSetUserStatus: (id: string, status: "approved" | "disabled") =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status })
+    }),
+  adminResetPassword: (id: string, newPassword: string) =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {
+      method: "POST",
+      body: JSON.stringify({ newPassword })
+    }),
+  adminDeleteUser: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  adminCheckUpdates: () => req<{ checkedAt: string; updates: ModUpdateCheckItem[] }>("/api/admin/check-updates"),
+
+  adminUploadRelease: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ ok: boolean; downloadUrl: string; assetName: string; releaseUrl: string }>(
+      "/api/admin/upload-release",
+      { method: "POST", body: fd }
+    );
+  },
+
+  adminBatchSync: (operations: BatchOperation[]) =>
+    req<{ ok: boolean; triggered: boolean; workflowUrl: string; aternosTodos: AternosTodoItem[] }>(
+      "/api/admin/batch-sync",
+      {
+        method: "POST",
+        body: JSON.stringify({ operations })
+      }
+    ),
+
+  adminResolveSuggestion: (
+    issueNumber: number,
+    payload: { decision: Exclude<SuggestionStatus, "pending">; reason?: string }
+  ) =>
+    req<{ ok: boolean; item: SuggestionItem; whatsappMessage: string }>(
+      `/api/admin/suggestions/${issueNumber}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    )
+};
