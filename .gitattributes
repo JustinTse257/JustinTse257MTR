@@ -1,0 +1,3 @@
+# Ensure Packwiz manifests and shell scripts always use LF line endings so SHA-256 hashes stay consistent across OSes
+*.toml text eol=lf
+*.sh text eol=lf

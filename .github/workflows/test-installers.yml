@@ -242,6 +242,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
+      - name: Disable Git autocrlf to preserve Packwiz TOML SHA-256 hashes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
