@@ -2,10 +2,11 @@ import React, { useMemo, useState } from "react";
 import type { Lang, PackInventory, PortalConfig } from "../../shared/types";
 import { getDict } from "../i18n";
 import {
-  AlertIcon,
   AppleIcon,
+  ChevronDownIcon,
   CopyIcon,
   ExternalLinkIcon,
+  HelpCircleIcon,
   InfoTipIcon,
   RefreshIcon,
   WindowsIcon
@@ -49,16 +50,18 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
     );
   }, [pack, filter]);
 
+  const faqItems = [
+    { q: t.faqQ1, a: t.faqA1 },
+    { q: t.faqQ2, a: t.faqA2 },
+    { q: t.faqQ3, a: t.faqA3 }
+  ];
+
   return (
     <div className="stack-lg">
       {/* Hero & One-Line Install */}
       <section className="card hero-card">
         <div className="hero-top">
           <div className="hero-copy">
-            <div className="lock-pill">
-              <AlertIcon size={16} className="lock-pill-icon" />
-              <span>{t.lockBanner}</span>
-            </div>
             <h2 className="hero-title">{t.heroTitle}</h2>
             <p className="hero-subtitle">{t.heroSubtitle}</p>
           </div>
@@ -70,7 +73,7 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
             </div>
             <div className="spec-box">
               <span className="spec-label">Fabric Loader</span>
-              <strong>&gt;= {config.fabricLoaderMin}</strong>
+              <strong>≥ {config.fabricLoaderMin}</strong>
             </div>
             <div className="spec-box spec-box-accent">
               <span className="spec-label">MTR Core</span>
@@ -98,6 +101,16 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
             <pre className="cmd-code">
               <code>{config.macInstallCmd}</code>
             </pre>
+            <details className="install-help">
+              <summary className="install-help-summary">
+                <span>{t.macHelpSummary}</span>
+                <ChevronDownIcon size={14} className="details-chevron" />
+              </summary>
+              <ol className="install-help-steps">
+                <li>{t.macHelpStep1}</li>
+                <li>{t.macHelpStep2}</li>
+              </ol>
+            </details>
           </div>
 
           <div className="cmd-card">
@@ -118,6 +131,16 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
             <pre className="cmd-code">
               <code>{config.winInstallCmd}</code>
             </pre>
+            <details className="install-help">
+              <summary className="install-help-summary">
+                <span>{t.winHelpSummary}</span>
+                <ChevronDownIcon size={14} className="details-chevron" />
+              </summary>
+              <ol className="install-help-steps">
+                <li>{t.winHelpStep1}</li>
+                <li>{t.winHelpStep2}</li>
+              </ol>
+            </details>
           </div>
         </div>
 
@@ -126,23 +149,48 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
             <InfoTipIcon size={15} className="tip-icon" />
             <span>{t.closeLauncherTip}</span>
           </p>
-          <div className="launcher-links">
-            <span className="muted-note">{t.recommendedLaunchers}</span>
-            <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
-              <span>Prism Launcher</span>
-              <ExternalLinkIcon size={12} />
-            </a>
-            <a href="https://modrinth.com/app" target="_blank" rel="noreferrer" className="chip-link">
-              <span>Modrinth App</span>
-              <ExternalLinkIcon size={12} />
-            </a>
-            <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
-              <span>Fabric Installer</span>
-              <ExternalLinkIcon size={12} />
-            </a>
+          <div className="launcher-links-groups">
+            <div className="launcher-links">
+              <span className="muted-note">{t.officialLauncherRequired}</span>
+              <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
+                <span>Fabric Installer</span>
+                <ExternalLinkIcon size={12} />
+              </a>
+            </div>
+            <div className="launcher-links">
+              <span className="muted-note">{t.recommendedLaunchers}</span>
+              <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
+                <span>Prism Launcher</span>
+                <ExternalLinkIcon size={12} />
+              </a>
+              <a href="https://modrinth.com/app" target="_blank" rel="noreferrer" className="chip-link">
+                <span>Modrinth App</span>
+                <ExternalLinkIcon size={12} />
+              </a>
+            </div>
           </div>
         </div>
       </section>
+
+      {/* Collapsible FAQ (collapsed by default to keep home clean) */}
+      <details className="card faq-card">
+        <summary className="faq-summary">
+          <div className="faq-summary-left">
+            <HelpCircleIcon size={17} className="faq-icon" />
+            <span className="faq-summary-title">{t.faqTitle}</span>
+            <span className="faq-summary-hint">{t.faqHint}</span>
+          </div>
+          <ChevronDownIcon size={16} className="details-chevron" />
+        </summary>
+        <div className="faq-list">
+          {faqItems.map((item, idx) => (
+            <div key={idx} className="faq-item">
+              <h3 className="faq-q">{item.q}</h3>
+              <p className="faq-a">{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </details>
 
       {/* Live Mods & Resource Packs Inventory */}
       <section className="card">

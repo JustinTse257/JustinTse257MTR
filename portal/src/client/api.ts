@@ -50,6 +50,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
+  updateProfile: (payload: { displayName?: string; avatarColor?: string; avatarDataUrl?: string | null }) =>
+    req<{ ok: boolean; user: PublicUser }>("/api/auth/profile", {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
   logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   getPack: (refresh = false) => req<PackInventory>(`/api/pack${refresh ? "?refresh=1" : ""}`),

@@ -3,9 +3,7 @@ import {
   buildClearSessionCookie,
   buildSessionSetCookie,
   createSessionToken,
-  getInitials,
   getSessionCookie,
-  pickAvatarColor,
   timingSafeEqual,
   verifyPassword,
   verifySessionToken
@@ -25,14 +23,20 @@ import {
   uploadResourcePackToRelease
 } from "./github";
 import {
+  buildUserAvatarLookup,
   checkRateLimit,
   createMemberUser,
   deleteMemberUser,
+  getAdminProfile,
   getUserByDisplayName,
   getUserById,
   listAllUsers,
+  normalizeDisplayName,
   resetMemberPassword,
+  toPublicAdmin,
   toPublicUser,
+  updateAdminProfile,
+  updateMemberProfile,
   updateMemberStatus
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, searchModrinth } from "./modrinth";
@@ -67,18 +71,11 @@ async function resolveSessionUser(request: Request, env: Env): Promise<PublicUse
   if (!payload) return null;
 
   if (payload.role === "admin") {
-    return {
-      id: "admin",
-      displayName: "Admin",
-      role: "admin",
-      status: "approved",
-      createdAt: new Date(payload.iat * 1000).toISOString(),
-      avatarColor: "#C8102E",
-      initials: "AD"
-    };
+    const adminProfile = await getAdminProfile(env.PORTAL_KV);
+    return toPublicAdmin(adminProfile, new Date(payload.iat * 1000).toISOString());
   }
 
-  // Always hydrate member status from KV so approve/disable/delete takes effect immediately
+  // Always hydrate member status & profile from KV so approve/disable/profile edits take effect immediately
   const record = await getUserById(env.PORTAL_KV, payload.sub);
   if (!record || record.status === "disabled") {
     return null;
@@ -216,7 +213,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         siteNameEn: "JustinTse257MTR Server",
         mcVersion: "1.19.4",
         fabricLoaderMin: "0.18.4",
-        mtrVersion: "3.2.2",
+        mtrVersion: "3.2.2-hotfix-1",
         macInstallCmd: "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash",
         winInstallCmd: "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
@@ -310,19 +307,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         if (!env.ADMIN_PASSWORD || !timingSafeEqual(body.password, env.ADMIN_PASSWORD)) {
           return json({ error: "管理員密碼錯誤 / Invalid admin password." }, 401);
         }
+        const adminProfile = await getAdminProfile(env.PORTAL_KV);
         const token = await createSessionToken(
-          { sub: "admin", displayName: "Admin", role: "admin", status: "approved" },
+          { sub: "admin", displayName: adminProfile.displayName, role: "admin", status: "approved" },
           env.SESSION_SECRET
         );
-        const adminUser: PublicUser = {
-          id: "admin",
-          displayName: "Admin",
-          role: "admin",
-          status: "approved",
-          createdAt: new Date().toISOString(),
-          avatarColor: "#C8102E",
-          initials: "AD"
-        };
+        const adminUser = toPublicAdmin(adminProfile, new Date().toISOString());
         return json({ ok: true, user: adminUser }, 200, { "Set-Cookie": buildSessionSetCookie(token, request) });
       }
 
@@ -352,6 +342,60 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         env.SESSION_SECRET
       );
       return json({ ok: true, user: toPublicUser(record) }, 200, {
+        "Set-Cookie": buildSessionSetCookie(token, request)
+      });
+    }
+
+    if (path === "/api/auth/profile" && (method === "PATCH" || method === "POST")) {
+      const user = await resolveSessionUser(request, env);
+      if (!user) {
+        return json({ error: "請先登入後再修改個人設定 / Please sign in to update your profile." }, 401);
+      }
+      const body = await readJsonBody<{
+        displayName?: string;
+        avatarColor?: string;
+        avatarDataUrl?: string | null;
+      }>(request);
+      if (!body) {
+        return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+      }
+
+      if (user.role === "admin") {
+        const res = await updateAdminProfile(env.PORTAL_KV, {
+          displayName: body.displayName,
+          avatarColor: body.avatarColor,
+          avatarDataUrl: body.avatarDataUrl
+        });
+        if (!res.ok) {
+          return json({ error: res.error }, res.status);
+        }
+        const token = await createSessionToken(
+          { sub: "admin", displayName: res.profile.displayName, role: "admin", status: "approved" },
+          env.SESSION_SECRET
+        );
+        return json({ ok: true, user: toPublicAdmin(res.profile) }, 200, {
+          "Set-Cookie": buildSessionSetCookie(token, request)
+        });
+      }
+
+      const res = await updateMemberProfile(env.PORTAL_KV, user.id, {
+        displayName: body.displayName,
+        avatarColor: body.avatarColor,
+        avatarDataUrl: body.avatarDataUrl
+      });
+      if (!res.ok) {
+        return json({ error: res.error }, res.status);
+      }
+      const token = await createSessionToken(
+        {
+          sub: res.user.id,
+          displayName: res.user.displayName,
+          role: "member",
+          status: res.user.status
+        },
+        env.SESSION_SECRET
+      );
+      return json({ ok: true, user: toPublicUser(res.user) }, 200, {
         "Set-Cookie": buildSessionSetCookie(token, request)
       });
     }
@@ -401,7 +445,22 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       let allowForce = false;
       const user = await resolveSessionUser(request, env);
       if (force && user?.role === "admin") allowForce = true;
-      const items = await listSuggestions(env, allowForce);
+      const [rawItems, avatarLookup] = await Promise.all([
+        listSuggestions(env, allowForce),
+        buildUserAvatarLookup(env.PORTAL_KV)
+      ]);
+      const items = rawItems.map((item) => {
+        const profile =
+          (item.submitterId ? avatarLookup.byId.get(item.submitterId) : undefined) ||
+          avatarLookup.byName.get(normalizeDisplayName(item.submitterName));
+        if (!profile) return item;
+        return {
+          ...item,
+          submitterName: profile.displayName || item.submitterName,
+          submitterAvatarUrl: profile.avatarDataUrl,
+          submitterAvatarColor: profile.avatarColor
+        };
+      });
       return json({ items });
     }
 

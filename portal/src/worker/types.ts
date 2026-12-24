@@ -28,6 +28,14 @@ export interface StoredUserRecord {
   createdAt: string;
   updatedAt: string;
   avatarColor: string;
+  avatarDataUrl?: string;
+}
+
+export interface AdminProfileRecord {
+  displayName: string;
+  avatarColor: string;
+  avatarDataUrl?: string;
+  updatedAt: string;
 }
 
 export interface SessionPayload {

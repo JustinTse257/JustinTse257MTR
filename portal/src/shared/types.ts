@@ -11,6 +11,7 @@ export interface PublicUser {
   createdAt: string;
   avatarColor: string;
   initials: string;
+  avatarDataUrl?: string;
 }
 
 export interface SessionResponse {
@@ -75,6 +76,8 @@ export interface SuggestionItem {
   status: SuggestionStatus;
   submitterName: string;
   submitterId?: string;
+  submitterAvatarUrl?: string;
+  submitterAvatarColor?: string;
   targetName: string;
   targetUrl?: string;
   modFile?: string;

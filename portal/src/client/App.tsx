@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
 import { api } from "./api";
+import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
-import { Avatar } from "./components/Avatar";
-import { ClockIcon, CopyIcon, ExternalLinkIcon, LockIcon } from "./components/Icons";
+import { Avatar, AVATAR_PALETTE } from "./components/Avatar";
+import {
+  ClockIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  ImageIcon,
+  LockIcon,
+  RefreshIcon
+} from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
@@ -14,7 +22,7 @@ const DEFAULT_CONFIG: PortalConfig = {
   siteNameEn: SITE_NAMES.en,
   mcVersion: "1.19.4",
   fabricLoaderMin: "0.18.4",
-  mtrVersion: "3.2.2",
+  mtrVersion: "3.2.2-hotfix-1",
   macInstallCmd: "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash",
   winInstallCmd: "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex",
   inviteRequired: false,
@@ -43,7 +51,7 @@ export function App() {
   const logoClicksRef = useRef<number[]>([]);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
-  // Auth modals
+  // Unified Auth Modal (Member Login / Register / Admin Login)
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register" | "admin">("login");
   const [displayName, setDisplayName] = useState("");
@@ -56,6 +64,15 @@ export function App() {
     zh: string;
     en: string;
   } | null>(null);
+
+  // Profile Settings Modal (both members and admin)
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileColor, setProfileColor] = useState(AVATAR_PALETTE[0]);
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
   // Toast
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
@@ -177,6 +194,50 @@ export function App() {
     setAuthModalOpen(true);
   };
 
+  const openProfileModal = () => {
+    if (!user) return;
+    setProfileName(user.displayName);
+    setProfileColor(user.avatarColor || AVATAR_PALETTE[0]);
+    setProfileAvatarUrl(user.avatarDataUrl || null);
+    setProfileError("");
+    setProfileModalOpen(true);
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setProfileError("");
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      setProfileAvatarUrl(dataUrl);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Failed to process image");
+    }
+  };
+
+  const handleProfileSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setProfileError("");
+    setProfileSaving(true);
+    try {
+      const res = await api.updateProfile({
+        displayName: profileName.trim(),
+        avatarColor: profileColor,
+        avatarDataUrl: profileAvatarUrl
+      });
+      setUser(res.user);
+      setProfileModalOpen(false);
+      showToast(t.profileSavedToast, "ok");
+      loadSuggestions(false);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Profile update failed");
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
@@ -228,9 +289,12 @@ export function App() {
     await api.logout().catch(() => {});
     setUser(null);
     setPendingMemberCount(0);
+    setProfileModalOpen(false);
     if (page === "admin") setPage("home");
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
+
+  const isAdmin = user?.role === "admin";
 
   return (
     <div className="app-shell">
@@ -247,7 +311,9 @@ export function App() {
               <img src="/ftr-badge.png" alt="FTR" className="brand-logo" width={40} height={33} />
               <span className="brand-text">
                 <span className="brand-title">{t.siteName}</span>
-                <span className="brand-sub">MC 1.19.4 · Fabric · MTR 3.2.2</span>
+                <span className="brand-sub">
+                  MC {config.mcVersion} · Fabric · MTR {config.mtrVersion}
+                </span>
               </span>
             </button>
 
@@ -263,13 +329,27 @@ export function App() {
 
               {user ? (
                 <div className="user-pill">
-                  <Avatar name={user.displayName} color={user.avatarColor} initials={user.initials} size={26} />
-                  <div className="user-pill-text">
-                    <strong className="user-pill-name">{user.displayName}</strong>
-                    {user.status === "pending" && (
-                      <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    className="user-profile-trigger"
+                    onClick={openProfileModal}
+                    title={t.profileOpenTitle}
+                    aria-label={t.profileOpenTitle}
+                  >
+                    <Avatar
+                      name={user.displayName}
+                      color={user.avatarColor}
+                      initials={user.initials}
+                      src={user.avatarDataUrl}
+                      size={26}
+                    />
+                    <span className="user-pill-text">
+                      <strong className="user-pill-name">{user.displayName}</strong>
+                      {user.status === "pending" && (
+                        <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
+                      )}
+                    </span>
+                  </button>
                   <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={handleLogout}>
                     {t.logoutBtn}
                   </button>
@@ -287,7 +367,7 @@ export function App() {
             </div>
           </div>
 
-          <nav className="main-nav" aria-label="Main navigation">
+          <nav className={`main-nav ${isAdmin ? "has-admin-tab" : ""}`} aria-label="Main navigation">
             <button
               type="button"
               className={`nav-btn ${page === "home" ? "active" : ""}`}
@@ -302,7 +382,7 @@ export function App() {
             >
               <span>{t.navSuggestions}</span>
             </button>
-            {user?.role === "admin" ? (
+            {isAdmin && (
               <button
                 type="button"
                 className={`nav-btn ${page === "admin" ? "active" : ""}`}
@@ -311,15 +391,6 @@ export function App() {
                 <LockIcon size={14} />
                 <span>{t.navAdmin}</span>
                 {pendingMemberCount > 0 && <span className="red-dot-badge">{pendingMemberCount}</span>}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="nav-btn nav-btn-subtle"
-                onClick={() => openAuthModal("admin")}
-              >
-                <LockIcon size={14} />
-                <span>{t.adminLoginBtn}</span>
               </button>
             )}
           </nav>
@@ -334,7 +405,7 @@ export function App() {
             config={config}
             pack={pack}
             loading={loadingPack}
-            onRefresh={() => loadPack(user?.role === "admin")}
+            onRefresh={() => loadPack(isAdmin)}
             onCopy={handleCopy}
           />
         )}
@@ -346,14 +417,14 @@ export function App() {
             pack={pack}
             suggestions={suggestions}
             loading={loadingSuggestions}
-            onRefreshSuggestions={() => loadSuggestions(user?.role === "admin")}
+            onRefreshSuggestions={() => loadSuggestions(isAdmin)}
             onOpenAuth={(tab) => openAuthModal(tab)}
             onToast={showToast}
             onCopy={handleCopy}
           />
         )}
 
-        {page === "admin" && user?.role === "admin" && (
+        {page === "admin" && isAdmin && (
           <AdminDashboard
             lang={lang}
             config={config}
@@ -381,16 +452,10 @@ export function App() {
         </p>
       </footer>
 
-      {/* Auth Modal (Member Login / Register / Admin Login) */}
+      {/* Unified Auth Modal: Member Login / Register / Admin */}
       <ModalDialog
         open={authModalOpen}
-        title={
-          authTab === "register"
-            ? t.memberRegisterTitle
-            : authTab === "admin"
-              ? t.adminLoginTitle
-              : t.memberLoginTitle
-        }
+        title={t.authModalTitle}
         onClose={() => setAuthModalOpen(false)}
         closeLabel={t.close}
       >
@@ -422,30 +487,45 @@ export function App() {
           </div>
         ) : (
           <div className="stack-md">
-            {authTab !== "admin" && (
-              <div className="seg-control">
-                <button
-                  type="button"
-                  className={`seg-btn ${authTab === "login" ? "active" : ""}`}
-                  onClick={() => {
-                    setAuthTab("login");
-                    setAuthError("");
-                  }}
-                >
-                  {t.memberLoginTitle}
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${authTab === "register" ? "active" : ""}`}
-                  onClick={() => {
-                    setAuthTab("register");
-                    setAuthError("");
-                  }}
-                >
-                  {t.memberRegisterTitle}
-                </button>
-              </div>
-            )}
+            <div className="seg-control seg-3" role="tablist" aria-label="Authentication Mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authTab === "login"}
+                className={`seg-btn ${authTab === "login" ? "active" : ""}`}
+                onClick={() => {
+                  setAuthTab("login");
+                  setAuthError("");
+                }}
+              >
+                {t.authTabLogin}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authTab === "register"}
+                className={`seg-btn ${authTab === "register" ? "active" : ""}`}
+                onClick={() => {
+                  setAuthTab("register");
+                  setAuthError("");
+                }}
+              >
+                {t.authTabRegister}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authTab === "admin"}
+                className={`seg-btn ${authTab === "admin" ? "active" : ""}`}
+                onClick={() => {
+                  setAuthTab("admin");
+                  setAuthError("");
+                }}
+              >
+                <LockIcon size={13} />
+                <span>{t.authTabAdmin}</span>
+              </button>
+            </div>
 
             <form className="stack-sm" onSubmit={handleAuthSubmit}>
               {authTab !== "admin" && (
@@ -467,7 +547,9 @@ export function App() {
               )}
 
               <div className="field">
-                <label htmlFor="auth-password">{t.passwordLabel}</label>
+                <label htmlFor="auth-password">
+                  {authTab === "admin" ? t.adminPasswordLabel : t.passwordLabel}
+                </label>
                 <input
                   id="auth-password"
                   type="password"
@@ -512,6 +594,111 @@ export function App() {
             </form>
           </div>
         )}
+      </ModalDialog>
+
+      {/* Profile Settings Modal (Display Name + Custom Avatar + Color) */}
+      <ModalDialog
+        open={profileModalOpen}
+        title={t.profileTitle}
+        onClose={() => setProfileModalOpen(false)}
+        closeLabel={t.close}
+      >
+        <form className="stack-md" onSubmit={handleProfileSave}>
+          <p className="muted-note">{t.profileSubtitle}</p>
+
+          <div className="profile-avatar-editor">
+            <Avatar
+              name={profileName || user?.displayName || "User"}
+              color={profileColor}
+              src={profileAvatarUrl || undefined}
+              size={72}
+            />
+            <div className="profile-avatar-controls">
+              <span className="profile-avatar-caption">{t.profileAvatarLabel}</span>
+              <div className="row-gap wrap-row">
+                <input
+                  ref={avatarFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  onChange={handleAvatarFileChange}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap"
+                  onClick={() => avatarFileInputRef.current?.click()}
+                >
+                  <ImageIcon size={14} />
+                  <span>{t.profileUploadBtn}</span>
+                </button>
+                {profileAvatarUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost btn-nowrap"
+                    onClick={() => setProfileAvatarUrl(null)}
+                  >
+                    <RefreshIcon size={13} />
+                    <span>{t.profileResetAvatarBtn}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="profile-display-name">{t.profileDisplayNameLabel}</label>
+            <input
+              id="profile-display-name"
+              type="text"
+              className="input"
+              minLength={2}
+              maxLength={20}
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="field">
+            <span>{t.profileColorLabel}</span>
+            <div className="color-swatches" role="radiogroup" aria-label={t.profileColorLabel}>
+              {AVATAR_PALETTE.map((hex) => {
+                const selected = profileColor.toUpperCase() === hex.toUpperCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={hex}
+                    className={`color-swatch ${selected ? "selected" : ""}`}
+                    style={{ backgroundColor: hex }}
+                    onClick={() => setProfileColor(hex)}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {profileError && (
+            <div className="alert alert-danger" role="alert">
+              {profileError}
+            </div>
+          )}
+
+          <div className="row-gap wrap-row">
+            <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving}>
+              {profileSaving ? t.profileSaving : t.profileSaveBtn}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-nowrap"
+              onClick={() => setProfileModalOpen(false)}
+            >
+              {t.cancel}
+            </button>
+          </div>
+        </form>
       </ModalDialog>
 
       {/* Hidden Easter Egg Modal: Full FakeTR Logo */}

@@ -244,7 +244,13 @@ export function SuggestionsView({
           ) : (
             <div className="stack-md">
               <div className="submitter-pill">
-                <Avatar name={user.displayName} color={user.avatarColor} initials={user.initials} size={24} />
+                <Avatar
+                  name={user.displayName}
+                  color={user.avatarColor}
+                  initials={user.initials}
+                  src={user.avatarDataUrl}
+                  size={24}
+                />
                 <span>
                   {lang === "zh" ? "以會員身分提交：" : "Submitting as: "}
                   <strong>{user.displayName}</strong>
@@ -510,7 +516,12 @@ export function SuggestionsView({
                       </span>
                     )}
                     <div className="submitter-mini">
-                      <Avatar name={s.submitterName} size={22} />
+                      <Avatar
+                        name={s.submitterName}
+                        color={s.submitterAvatarColor}
+                        src={s.submitterAvatarUrl}
+                        size={22}
+                      />
                       <span>{s.submitterName}</span>
                     </div>
                   </div>

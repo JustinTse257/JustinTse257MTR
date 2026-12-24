@@ -225,6 +225,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     expect(data.inviteRequired).toBe(true);
     expect(data.siteNameZh).toBe("JustinTse257MTR 伺服器");
     expect(data.siteNameEn).toBe("JustinTse257MTR Server");
+    expect(data.mtrVersion).toBe("3.2.2-hotfix-1");
   });
 
   it("enforces invite code, sends admin private webhook on registration, blocks pending & non-admin, and approves flow", async () => {
@@ -447,4 +448,232 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     expect(sugTtl).toBeDefined();
     expect(sugTtl!.ttl).toBeGreaterThanOrEqual(60);
   });
+
+  it("supports member & admin profile editing with name uniqueness, <=32KB avatar validation, reset & board hydration", async () => {
+    // 1. Unauthenticated profile update -> 401
+    const unauth = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: "NoAuth" })
+      }),
+      env
+    );
+    expect(unauth.status).toBe(401);
+
+    // 2. Register two members
+    const regA = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.1" },
+        body: JSON.stringify({ displayName: "Alice", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const regB = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.2" },
+        body: JSON.stringify({ displayName: "Bob", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    expect(regA.status).toBe(201);
+    expect(regB.status).toBe(201);
+    const userAData = (await regA.json()) as { user: { id: string } };
+    let cookieA = extractCookie(regA);
+
+    // 3. Rename conflict with existing member (case-insensitive) -> 409
+    const dupRename = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ displayName: "bob" })
+      }),
+      env
+    );
+    expect(dupRename.status).toBe(409);
+
+    // 4. Member attempting reserved admin name -> 400
+    const reservedRename = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ displayName: "Admin" })
+      }),
+      env
+    );
+    expect(reservedRename.status).toBe(400);
+
+    // 5. Reject oversized avatar (> 32KB) and invalid MIME data URL -> 400
+    const hugeAvatar = "data:image/webp;base64," + "A".repeat(33 * 1024);
+    const tooBigRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ avatarDataUrl: hugeAvatar })
+      }),
+      env
+    );
+    expect(tooBigRes.status).toBe(400);
+
+    const badMimeRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ avatarDataUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" })
+      }),
+      env
+    );
+    expect(badMimeRes.status).toBe(400);
+
+    // 6. Valid member rename + valid <=32KB WebP avatar + color -> 200
+    const validAvatar = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+    const okProfile = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({
+          displayName: "AliceHK",
+          avatarColor: "#0F766E",
+          avatarDataUrl: validAvatar
+        })
+      }),
+      env
+    );
+    expect(okProfile.status).toBe(200);
+    const updatedA = (await okProfile.json()) as {
+      user: { displayName: string; avatarColor: string; avatarDataUrl?: string };
+    };
+    expect(updatedA.user.displayName).toBe("AliceHK");
+    expect(updatedA.user.avatarColor).toBe("#0F766E");
+    expect(updatedA.user.avatarDataUrl).toBe(validAvatar);
+    cookieA = extractCookie(okProfile);
+
+    // Old display name can no longer log in; new display name logs in cleanly
+    const oldLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.3" },
+        body: JSON.stringify({ mode: "member", displayName: "Alice", password: "password123" })
+      }),
+      env
+    );
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.4" },
+        body: JSON.stringify({ mode: "member", displayName: "AliceHK", password: "password123" })
+      }),
+      env
+    );
+    expect(newLogin.status).toBe(200);
+
+    // 7. Admin login via unified endpoint, approves AliceHK, customizes own Admin profile & persists across re-login
+    const adminLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.5" },
+        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(adminLogin.status).toBe(200);
+    let adminCookie = extractCookie(adminLogin);
+
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${userAData.user.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: adminCookie }
+      }),
+      env
+    );
+
+    // AliceHK submits a suggestion -> GET /api/suggestions hydrates AliceHK's custom avatar
+    const sugPost = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ type: "mod", targetName: "RailSignageMod" })
+      }),
+      env
+    );
+    expect(sugPost.status).toBe(201);
+
+    const boardRes = await handleApiRequest(new Request("https://portal.example/api/suggestions"), env);
+    expect(boardRes.status).toBe(200);
+    const boardData = (await boardRes.json()) as {
+      items: Array<{ submitterName: string; submitterAvatarUrl?: string; submitterAvatarColor?: string }>;
+    };
+    expect(boardData.items[0].submitterName).toBe("AliceHK");
+    expect(boardData.items[0].submitterAvatarUrl).toBe(validAvatar);
+    expect(boardData.items[0].submitterAvatarColor).toBe("#0F766E");
+
+    // Reset AliceHK avatar back to default initials
+    const resetAvatarRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookieA },
+        body: JSON.stringify({ avatarDataUrl: null })
+      }),
+      env
+    );
+    expect(resetAvatarRes.status).toBe(200);
+    const resetData = (await resetAvatarRes.json()) as { user: { avatarDataUrl?: string } };
+    expect(resetData.user.avatarDataUrl).toBeUndefined();
+
+    // Admin cannot take an existing member's display name -> 409
+    const adminDup = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ displayName: "Bob" })
+      }),
+      env
+    );
+    expect(adminDup.status).toBe(409);
+
+    // Admin updates own display name & avatar -> reflected in /api/auth/me and subsequent logins
+    const adminEdit = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          displayName: "站長 Justin",
+          avatarColor: "#BD013C",
+          avatarDataUrl: validAvatar
+        })
+      }),
+      env
+    );
+    expect(adminEdit.status).toBe(200);
+    adminCookie = extractCookie(adminEdit);
+
+    const adminMe = await handleApiRequest(
+      new Request("https://portal.example/api/auth/me", { headers: { Cookie: adminCookie } }),
+      env
+    );
+    const adminMeData = (await adminMe.json()) as {
+      user: { displayName: string; role: string; avatarDataUrl?: string };
+    };
+    expect(adminMeData.user.role).toBe("admin");
+    expect(adminMeData.user.displayName).toBe("站長 Justin");
+    expect(adminMeData.user.avatarDataUrl).toBe(validAvatar);
+
+    // Re-login as admin still returns customized profile from KV
+    const adminRelogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.6" },
+        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const adminReloginData = (await adminRelogin.json()) as { user: { displayName: string; avatarDataUrl?: string } };
+    expect(adminReloginData.user.displayName).toBe("站長 Justin");
+    expect(adminReloginData.user.avatarDataUrl).toBe(validAvatar);
+  });
 });
+

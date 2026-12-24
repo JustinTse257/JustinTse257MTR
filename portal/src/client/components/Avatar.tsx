@@ -1,14 +1,14 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 
-const PALETTE = [
+export const AVATAR_PALETTE = [
+  "#BD013C",
   "#0B5394",
-  "#C8102E",
   "#0F766E",
   "#7C3AED",
   "#B45309",
   "#1D4ED8",
   "#047857",
-  "#BE123C",
+  "#C8102E",
   "#0369A1",
   "#4338CA"
 ];
@@ -17,7 +17,7 @@ function computeColor(name: string): string {
   let hash = 0;
   const s = name.trim().toLowerCase();
   for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
-  return PALETTE[hash % PALETTE.length];
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
 }
 
 function computeInitials(name: string): string {
@@ -35,13 +35,36 @@ export function Avatar({
   name,
   color,
   initials,
+  src,
   size = 30
 }: {
   name: string;
   color?: string;
   initials?: string;
+  src?: string;
   size?: number;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
+  if (src && !imgFailed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        className="initials-avatar avatar-img"
+        style={{ width: size, height: size }}
+        aria-hidden="true"
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
   const bg = color || computeColor(name);
   const text = initials || computeInitials(name);
   return (

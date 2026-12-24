@@ -483,7 +483,7 @@ export function AdminDashboard({
                 {pendingUsers.map((u) => (
                   <div key={u.id} className="member-row member-row-pending">
                     <div className="member-id">
-                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} />
+                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
                       <div>
                         <strong>{u.displayName}</strong>
                         <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
@@ -523,7 +523,7 @@ export function AdminDashboard({
                 {otherUsers.map((u) => (
                   <div key={u.id} className="member-row">
                     <div className="member-id">
-                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} />
+                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
                       <div>
                         <strong>{u.displayName}</strong>{" "}
                         <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
@@ -1005,7 +1005,12 @@ export function AdminDashboard({
                         )}
                       </div>
                       <div className="submitter-mini">
-                        <Avatar name={s.submitterName} size={22} />
+                        <Avatar
+                          name={s.submitterName}
+                          color={s.submitterAvatarColor}
+                          src={s.submitterAvatarUrl}
+                          size={22}
+                        />
                         <span>{s.submitterName}</span>
                       </div>
                     </div>

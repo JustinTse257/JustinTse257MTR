@@ -1,11 +1,15 @@
 import type { PublicUser, UserStatus } from "../shared/types";
 import { getInitials, hashPassword, pickAvatarColor } from "./crypto";
-import type { StoredUserRecord } from "./types";
+import type { AdminProfileRecord, StoredUserRecord } from "./types";
 
 const USERS_INDEX_KEY = "users:index";
 const USER_KEY_PREFIX = "user:id:";
 const NAME_KEY_PREFIX = "user:name:";
+const ADMIN_PROFILE_KEY = "admin:profile";
 const RATELIMIT_PREFIX = "ratelimit:";
+
+export const MIN_KV_TTL_SECONDS = 60;
+export const MAX_AVATAR_DATA_URL_BYTES = 32 * 1024; // 32 KB strict limit
 
 export function normalizeDisplayName(name: string): string {
   return name.trim().toLowerCase();
@@ -19,11 +23,28 @@ export function toPublicUser(rec: StoredUserRecord): PublicUser {
     status: rec.status,
     createdAt: rec.createdAt,
     avatarColor: rec.avatarColor,
-    initials: getInitials(rec.displayName)
+    initials: getInitials(rec.displayName),
+    avatarDataUrl: rec.avatarDataUrl
   };
 }
 
-export function validateDisplayName(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+export function toPublicAdmin(rec: AdminProfileRecord, iatIso?: string): PublicUser {
+  return {
+    id: "admin",
+    displayName: rec.displayName,
+    role: "admin",
+    status: "approved",
+    createdAt: iatIso || rec.updatedAt,
+    avatarColor: rec.avatarColor,
+    initials: getInitials(rec.displayName),
+    avatarDataUrl: rec.avatarDataUrl
+  };
+}
+
+export function validateDisplayName(
+  raw: string,
+  allowAdminReserved = false
+): { ok: true; value: string } | { ok: false; error: string } {
   const value = raw.trim();
   const len = Array.from(value).length;
   if (len < 2 || len > 20) {
@@ -33,10 +54,70 @@ export function validateDisplayName(raw: string): { ok: true; value: string } | 
     return { ok: false, error: "顯示名稱不可包含特殊控制字元 / Display name contains invalid characters." };
   }
   const lower = normalizeDisplayName(value);
-  if (["admin", "administrator", "管理員", "system", "系統"].includes(lower)) {
+  if (!allowAdminReserved && ["admin", "administrator", "管理員", "system", "系統"].includes(lower)) {
     return { ok: false, error: "此名稱為系統保留字 / This display name is reserved." };
   }
   return { ok: true, value };
+}
+
+export function validateAvatarColor(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  const v = raw.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(v)) {
+    return { ok: false, error: "無效的頭像顏色格式 / Invalid avatar color hex." };
+  }
+  return { ok: true, value: v.toUpperCase() };
+}
+
+export function validateAvatarDataUrl(
+  raw: string | null | undefined
+): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (raw === null || raw === "") {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "無效的頭像資料格式 / Invalid avatar data format." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+
+  const bytes = new TextEncoder().encode(trimmed).byteLength;
+  if (bytes > MAX_AVATAR_DATA_URL_BYTES) {
+    return {
+      ok: false,
+      error: "頭像檔案過大，壓縮後必須小於 32KB / Avatar data exceeds the 32KB limit."
+    };
+  }
+  if (!/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: "僅支援 WebP / JPEG / PNG 頭像圖片 / Only WebP, JPEG, or PNG data URLs are allowed."
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export async function getAdminProfile(kv: KVNamespace): Promise<AdminProfileRecord> {
+  const raw = await kv.get(ADMIN_PROFILE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<AdminProfileRecord>;
+      if (parsed && typeof parsed.displayName === "string" && parsed.displayName.trim()) {
+        return {
+          displayName: parsed.displayName.trim(),
+          avatarColor: parsed.avatarColor || "#BD013C",
+          avatarDataUrl: parsed.avatarDataUrl || undefined,
+          updatedAt: parsed.updatedAt || new Date().toISOString()
+        };
+      }
+    } catch {
+      // fall through to defaults
+    }
+  }
+  return {
+    displayName: "Admin",
+    avatarColor: "#BD013C",
+    updatedAt: new Date().toISOString()
+  };
 }
 
 export async function getUserIds(kv: KVNamespace): Promise<string[]> {
@@ -80,7 +161,7 @@ export async function createMemberUser(
   displayName: string,
   password: string
 ): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
-  const check = validateDisplayName(displayName);
+  const check = validateDisplayName(displayName, false);
   if (!check.ok) {
     return { ok: false, status: 400, error: check.error };
   }
@@ -90,7 +171,8 @@ export async function createMemberUser(
 
   const norm = normalizeDisplayName(check.value);
   const existingId = await kv.get(`${NAME_KEY_PREFIX}${norm}`);
-  if (existingId) {
+  const adminProfile = await getAdminProfile(kv);
+  if (existingId || normalizeDisplayName(adminProfile.displayName) === norm) {
     return { ok: false, status: 409, error: "此顯示名稱已被註冊，請換另一個名稱 / Display name is already taken." };
   }
 
@@ -121,6 +203,144 @@ export async function createMemberUser(
     kv.put(USERS_INDEX_KEY, JSON.stringify(ids))
   ]);
   return { ok: true, user: record };
+}
+
+export async function updateMemberProfile(
+  kv: KVNamespace,
+  id: string,
+  patch: {
+    displayName?: string;
+    avatarColor?: string;
+    avatarDataUrl?: string | null;
+  }
+): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
+  const existing = await getUserById(kv, id);
+  if (!existing) {
+    return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
+  }
+
+  let nextName = existing.displayName;
+  let nextNorm = existing.normalizedName;
+  if (patch.displayName !== undefined) {
+    const nameCheck = validateDisplayName(patch.displayName, false);
+    if (!nameCheck.ok) return { ok: false, status: 400, error: nameCheck.error };
+    nextName = nameCheck.value;
+    nextNorm = normalizeDisplayName(nextName);
+    if (nextNorm !== existing.normalizedName) {
+      const takenById = await kv.get(`${NAME_KEY_PREFIX}${nextNorm}`);
+      const adminProfile = await getAdminProfile(kv);
+      if ((takenById && takenById !== id) || normalizeDisplayName(adminProfile.displayName) === nextNorm) {
+        return { ok: false, status: 409, error: "此顯示名稱已被使用，請換另一個名稱 / Display name is already taken." };
+      }
+    }
+  }
+
+  let nextColor = existing.avatarColor;
+  if (patch.avatarColor !== undefined) {
+    const colorCheck = validateAvatarColor(patch.avatarColor);
+    if (!colorCheck.ok) return { ok: false, status: 400, error: colorCheck.error };
+    nextColor = colorCheck.value;
+  }
+
+  let nextAvatar = existing.avatarDataUrl;
+  if (patch.avatarDataUrl !== undefined) {
+    const avCheck = validateAvatarDataUrl(patch.avatarDataUrl);
+    if (!avCheck.ok) return { ok: false, status: 400, error: avCheck.error };
+    nextAvatar = avCheck.value;
+  }
+
+  const updated: StoredUserRecord = {
+    ...existing,
+    displayName: nextName,
+    normalizedName: nextNorm,
+    avatarColor: nextColor,
+    avatarDataUrl: nextAvatar,
+    updatedAt: new Date().toISOString()
+  };
+
+  const ops: Promise<unknown>[] = [kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
+  if (nextNorm !== existing.normalizedName) {
+    ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
+    ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
+  }
+  await Promise.all(ops);
+  return { ok: true, user: updated };
+}
+
+export async function updateAdminProfile(
+  kv: KVNamespace,
+  patch: {
+    displayName?: string;
+    avatarColor?: string;
+    avatarDataUrl?: string | null;
+  }
+): Promise<{ ok: true; profile: AdminProfileRecord } | { ok: false; status: number; error: string }> {
+  const existing = await getAdminProfile(kv);
+
+  let nextName = existing.displayName;
+  if (patch.displayName !== undefined) {
+    const nameCheck = validateDisplayName(patch.displayName, true);
+    if (!nameCheck.ok) return { ok: false, status: 400, error: nameCheck.error };
+    nextName = nameCheck.value;
+    const nextNorm = normalizeDisplayName(nextName);
+    if (nextNorm !== normalizeDisplayName(existing.displayName)) {
+      const takenByMember = await kv.get(`${NAME_KEY_PREFIX}${nextNorm}`);
+      if (takenByMember) {
+        return { ok: false, status: 409, error: "此顯示名稱已被會員使用 / Display name is already taken by a member." };
+      }
+    }
+  }
+
+  let nextColor = existing.avatarColor;
+  if (patch.avatarColor !== undefined) {
+    const colorCheck = validateAvatarColor(patch.avatarColor);
+    if (!colorCheck.ok) return { ok: false, status: 400, error: colorCheck.error };
+    nextColor = colorCheck.value;
+  }
+
+  let nextAvatar = existing.avatarDataUrl;
+  if (patch.avatarDataUrl !== undefined) {
+    const avCheck = validateAvatarDataUrl(patch.avatarDataUrl);
+    if (!avCheck.ok) return { ok: false, status: 400, error: avCheck.error };
+    nextAvatar = avCheck.value;
+  }
+
+  const updated: AdminProfileRecord = {
+    displayName: nextName,
+    avatarColor: nextColor,
+    avatarDataUrl: nextAvatar,
+    updatedAt: new Date().toISOString()
+  };
+  await kv.put(ADMIN_PROFILE_KEY, JSON.stringify(updated));
+  return { ok: true, profile: updated };
+}
+
+export async function buildUserAvatarLookup(kv: KVNamespace): Promise<{
+  byId: Map<string, { displayName: string; avatarColor: string; avatarDataUrl?: string }>;
+  byName: Map<string, { displayName: string; avatarColor: string; avatarDataUrl?: string }>;
+}> {
+  const [users, admin] = await Promise.all([listAllUsers(kv), getAdminProfile(kv)]);
+  const byId = new Map<string, { displayName: string; avatarColor: string; avatarDataUrl?: string }>();
+  const byName = new Map<string, { displayName: string; avatarColor: string; avatarDataUrl?: string }>();
+
+  const adminEntry = {
+    displayName: admin.displayName,
+    avatarColor: admin.avatarColor,
+    avatarDataUrl: admin.avatarDataUrl
+  };
+  byId.set("admin", adminEntry);
+  byName.set(normalizeDisplayName(admin.displayName), adminEntry);
+
+  for (const u of users) {
+    const entry = {
+      displayName: u.displayName,
+      avatarColor: u.avatarColor,
+      avatarDataUrl: u.avatarDataUrl
+    };
+    byId.set(u.id, entry);
+    byName.set(u.normalizedName, entry);
+  }
+  return { byId, byName };
 }
 
 export async function updateMemberStatus(
@@ -174,8 +394,6 @@ export async function deleteMemberUser(kv: KVNamespace, id: string): Promise<boo
   ]);
   return true;
 }
-
-export const MIN_KV_TTL_SECONDS = 60;
 
 export function clampKvTtl(ttlSeconds: number): number {
   if (!Number.isFinite(ttlSeconds)) return MIN_KV_TTL_SECONDS;
