@@ -45,6 +45,7 @@ interface AdminDashboardProps {
   suggestions: SuggestionItem[];
   initialTab?: "members" | "modrinth" | "external" | "manage" | "review";
   onRefreshAll: () => void;
+  onToggleDevMode: (next: boolean) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onCopy: (text: string, label?: string) => void;
   onPendingCountChange: (count: number) => void;
@@ -58,12 +59,14 @@ export function AdminDashboard({
   suggestions,
   initialTab = "members",
   onRefreshAll,
+  onToggleDevMode,
   onToast,
   onCopy,
   onPendingCountChange
 }: AdminDashboardProps) {
   const t = getDict(lang);
   const isOwner = currentUser.role === "owner";
+  const isDevMode = isOwner && Boolean(currentUser.devMode);
   const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(initialTab);
 
   const [users, setUsers] = useState<PublicUser[]>([]);
@@ -77,7 +80,13 @@ export function AdminDashboard({
   const [mrQuery, setMrQuery] = useState("");
   const [mrOnly1194, setMrOnly1194] = useState(true);
   const [mrHits, setMrHits] = useState<ModrinthSearchHit[]>([]);
+  const [mrTotalHits, setMrTotalHits] = useState(0);
+  const [mrHasMore, setMrHasMore] = useState(false);
+  const [mrSearched, setMrSearched] = useState(false);
+  const [mrActiveQuery, setMrActiveQuery] = useState("");
+  const [mrError, setMrError] = useState("");
   const [mrLoading, setMrLoading] = useState(false);
+  const [mrLoadingMore, setMrLoadingMore] = useState(false);
   const [mrSideMap, setMrSideMap] = useState<Record<string, "both" | "client">>({});
   const [mrOptMap, setMrOptMap] = useState<Record<string, boolean>>({});
   const [mrRpModeMap, setMrRpModeMap] = useState<Record<string, "auto" | "optional">>({});
@@ -114,6 +123,7 @@ export function AdminDashboard({
     filename: string;
     kind: "mod" | "resourcepack";
     modrinthProjectId?: string;
+    modrinthVersionId?: string;
   } | null>(null);
   const [descZh, setDescZh] = useState("");
   const [descEn, setDescEn] = useState("");
@@ -233,23 +243,79 @@ export function AdminDashboard({
     }
   };
 
+  const clearMrResults = () => {
+    setMrHits([]);
+    setMrTotalHits(0);
+    setMrHasMore(false);
+    setMrSearched(false);
+    setMrActiveQuery("");
+    setMrError("");
+    setMrSelected({});
+  };
+
+  const handleMrQueryChange = (val: string) => {
+    setMrQuery(val);
+    if (!val.trim()) {
+      clearMrResults();
+    }
+  };
+
   const handleMrSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mrQuery.trim()) return;
+    const q = mrQuery.trim();
+    if (!q) {
+      clearMrResults();
+      return;
+    }
     setMrLoading(true);
+    setMrError("");
     setMrSelected({});
     try {
       const res = await api.searchModrinth({
-        q: mrQuery.trim(),
+        q,
         type: mrType,
         only1194: mrType === "resourcepack" ? mrOnly1194 : true,
-        limit: 12
+        limit: 15,
+        offset: 0
       });
       setMrHits(res.hits);
+      setMrTotalHits(res.total_hits);
+      setMrHasMore(res.hasMore);
+      setMrSearched(true);
+      setMrActiveQuery(q);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Modrinth search failed", "err");
+      const msg = err instanceof Error ? err.message : "Modrinth search failed";
+      setMrError(msg);
+      onToast(msg, "err");
     } finally {
       setMrLoading(false);
+    }
+  };
+
+  const handleMrLoadMore = async () => {
+    if (!mrActiveQuery || mrLoadingMore || !mrHasMore) return;
+    setMrLoadingMore(true);
+    setMrError("");
+    try {
+      const res = await api.searchModrinth({
+        q: mrActiveQuery,
+        type: mrType,
+        only1194: mrType === "resourcepack" ? mrOnly1194 : true,
+        limit: 15,
+        offset: mrHits.length
+      });
+      setMrHits((prev) => {
+        const seen = new Set(prev.map((x) => x.projectId));
+        return [...prev, ...res.hits.filter((x) => !seen.has(x.projectId))];
+      });
+      setMrTotalHits(res.total_hits);
+      setMrHasMore(res.hasMore);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Load more failed";
+      setMrError(msg);
+      onToast(msg, "err");
+    } finally {
+      setMrLoadingMore(false);
     }
   };
 
@@ -328,6 +394,7 @@ export function AdminDashboard({
     filename: string;
     kind: "mod" | "resourcepack";
     modrinthProjectId?: string;
+    modrinthVersionId?: string;
     descriptionZh?: string;
     descriptionEn?: string;
   }) => {
@@ -336,7 +403,8 @@ export function AdminDashboard({
       name: item.name,
       filename: item.filename,
       kind: item.kind,
-      modrinthProjectId: item.modrinthProjectId
+      modrinthProjectId: item.modrinthProjectId,
+      modrinthVersionId: item.modrinthVersionId
     });
     setDescZh(item.descriptionZh || "");
     setDescEn(item.descriptionEn || "");
@@ -353,19 +421,27 @@ export function AdminDashboard({
         name: descTarget.name,
         filename: descTarget.filename,
         kind: descTarget.kind,
-        rawDescription: descEn || descZh || undefined,
         modrinthProjectId: descTarget.modrinthProjectId,
+        modrinthVersionId: descTarget.modrinthVersionId,
+        existingZh: descZh.trim() || undefined,
+        existingEn: descEn.trim() || undefined,
         save: false
       });
       if (res.zh) setDescZh(res.zh);
       if (res.en) setDescEn(res.en);
+      const depInfo =
+        res.requiredDependencies && res.requiredDependencies.length > 0
+          ? lang === "zh"
+            ? `（已參考必要前置：${res.requiredDependencies.join("、")}）`
+            : ` (Required deps: ${res.requiredDependencies.join(", ")})`
+          : "";
       if (!res.usedAi && res.fallbackReason) {
-        setAiNotice(res.fallbackReason);
+        setAiNotice(`${res.fallbackReason}${depInfo}`);
       } else {
         setAiNotice(
           lang === "zh"
-            ? "已透過 Workers AI 生成雙語簡介，請檢查後點擊「儲存描述」。"
-            : "Generated via Workers AI — review and click Save Description."
+            ? `已自動生成雙語簡介${depInfo}，請檢查後點擊「儲存描述」。`
+            : `Bilingual summary generated${depInfo} — review and click Save Description.`
         );
       }
     } catch (err) {
@@ -483,9 +559,12 @@ export function AdminDashboard({
       const res = await api.adminBatchSync(queue);
       setQueue([]);
       setAternosResult({ workflowUrl: res.workflowUrl, aternosTodos: res.aternosTodos });
-      onToast(lang === "zh" ? "已觸發單次批量同步 Workflow！" : "Batch sync workflow dispatched!", "ok");
+      onToast(
+        lang === "zh" ? "已送出全部變更，正在背景自動同步！" : "Changes submitted and syncing in the background!",
+        "ok"
+      );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Batch sync failed", "err");
+      onToast(err instanceof Error ? err.message : "Publish failed", "err");
     } finally {
       setPublishing(false);
     }
@@ -545,37 +624,95 @@ export function AdminDashboard({
   const selectedRemoveCount = Object.values(selectedRemovePaths).filter(Boolean).length;
 
   const describeOp = (op: BatchOperation): string => {
+    if (isDevMode) {
+      switch (op.op) {
+        case "modrinth_add":
+          return `[modrinth_add] ${op.name || op.url} (${op.meta_folder || "mods"}, side=${op.side || "both"}${
+            op.optional ? `, optional=true` : ""
+          })`;
+        case "modrinth_update":
+          return `[modrinth_update] ${op.name || op.path} ${op.newVersion ? `→ ${op.newVersion}` : ""}`;
+        case "curseforge_add":
+          return `[curseforge_add] ${op.name || op.url} (side=${op.side || "both"}${op.optional ? ", optional=true" : ""})`;
+        case "url_add_rp_auto":
+          return `[url_add_rp_auto] ${op.name || op.url} → config/paxi/resourcepacks/`;
+        case "url_add_rp_optional":
+          return `[url_add_rp_optional] ${op.name || op.url} → resourcepacks/`;
+        case "url_add_mod":
+          return `[url_add_mod] ${op.name || op.url} (side=${op.side || "both"}${op.optional ? ", optional=true" : ""})`;
+        case "set_optional":
+          return `[set_optional] ${op.path} → optional=${op.optional}, default=${op.default !== false}`;
+        case "move_rp":
+          return `[move_rp] ${op.from} → ${op.to_mode === "auto" ? "config/paxi/resourcepacks/" : "resourcepacks/"}`;
+        case "remove":
+          return `[remove] ${op.path || op.name}`;
+      }
+    }
+
+    const sideText = (s?: string) => (s === "client" ? t.sideClient : t.sideBoth);
     switch (op.op) {
       case "modrinth_add":
-        return `[Modrinth +] ${op.name || op.url} (${
-          op.meta_folder === "config/paxi/resourcepacks"
-            ? "Paxi Auto"
-            : op.meta_folder === "resourcepacks"
-              ? "Optional RP"
-              : `${op.side || "both"}${op.optional ? " · Optional" : ""}`
+        if (op.meta_folder === "config/paxi/resourcepacks") {
+          return `${lang === "zh" ? "新增資源包" : "Add Pack"}: ${op.name || op.url} (${t.rpAuto})`;
+        }
+        if (op.meta_folder === "resourcepacks") {
+          return `${lang === "zh" ? "新增資源包" : "Add Pack"}: ${op.name || op.url} (${t.rpOptional})`;
+        }
+        return `${lang === "zh" ? "新增模組" : "Add Mod"}: ${op.name || op.url} (${sideText(op.side)}${
+          op.optional ? ` · ${t.optionalModBadge}` : ""
         })`;
       case "modrinth_update":
-        return `[Update] ${op.name || op.path} ${op.newVersion ? `→ ${op.newVersion}` : ""}`;
+        return `${lang === "zh" ? "更新模組" : "Update Mod"}: ${op.name || op.path} ${
+          op.newVersion ? `→ ${op.newVersion}` : ""
+        }`;
       case "curseforge_add":
-        return `[CurseForge +] ${op.name || op.url} (${op.side || "both"}${op.optional ? " · Optional" : ""})`;
-      case "url_add_rp_auto":
-        return `[RP Auto/Paxi +] ${op.name || op.url}`;
-      case "url_add_rp_optional":
-        return `[RP Optional +] ${op.name || op.url}`;
       case "url_add_mod":
-        return `[URL Mod +] ${op.name || op.url} (${op.side || "both"}${op.optional ? " · Optional" : ""})`;
+        return `${lang === "zh" ? "新增模組" : "Add Mod"}: ${op.name || op.url} (${sideText(op.side)}${
+          op.optional ? ` · ${t.optionalModBadge}` : ""
+        })`;
+      case "url_add_rp_auto":
+        return `${lang === "zh" ? "新增資源包" : "Add Pack"}: ${op.name || op.url} (${t.rpAuto})`;
+      case "url_add_rp_optional":
+        return `${lang === "zh" ? "新增資源包" : "Add Pack"}: ${op.name || op.url} (${t.rpOptional})`;
       case "set_optional":
-        return `[Optional] ${op.name || op.path} → ${op.optional ? `ON (default=${op.default !== false})` : "OFF"}`;
+        return `${lang === "zh" ? "可選設定" : "Optional"}: ${op.name || op.path} → ${
+          op.optional ? (lang === "zh" ? "允許玩家自選" : "Player-selectable") : lang === "zh" ? "改為必裝" : "Required"
+        }`;
       case "move_rp":
-        return `[Move RP] ${op.name || op.from} → ${op.to_mode === "auto" ? "Paxi Auto" : "Optional"}`;
+        return `${lang === "zh" ? "切換資源包模式" : "Switch Pack Mode"}: ${op.name || op.from} → ${
+          op.to_mode === "auto" ? t.rpAuto : t.rpOptional
+        }`;
       case "remove":
-        return `[Remove] ${op.name || op.path}`;
+        return `${lang === "zh" ? "移除" : "Remove"}: ${op.name || op.path}`;
     }
   };
 
   return (
     <div className="admin-layout">
       <div className="admin-main stack-md">
+        {/* Owner-only cross-device Developer Mode toggle bar */}
+        {isOwner && (
+          <div className="card devmode-bar">
+            <label className="devmode-toggle-row">
+              <div className="min-w-0">
+                <div className="row-gap wrap-row">
+                  <strong>{t.devModeLabel}</strong>
+                  <span className={`badge ${isDevMode ? "badge-danger" : "badge-neutral"}`}>
+                    {isDevMode ? "ON" : "OFF"}
+                  </span>
+                </div>
+                <p className="muted-sm">{t.devModeHint}</p>
+              </div>
+              <input
+                type="checkbox"
+                className="switch-input"
+                checked={isDevMode}
+                onChange={(e) => onToggleDevMode(e.target.checked)}
+              />
+            </label>
+          </div>
+        )}
+
         {/* Admin Sub-tabs */}
         <div className="card tab-bar-card">
           <div className="tablist wrap-tabs" role="tablist" aria-label="Admin sections">
@@ -703,7 +840,13 @@ export function AdminDashboard({
                         <div className="row-gap wrap-row">
                           <strong>{u.displayName}</strong>
                           <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
-                            {u.status}
+                            {u.status === "disabled"
+                              ? lang === "zh"
+                                ? "已停用"
+                                : "Disabled"
+                              : lang === "zh"
+                                ? "已啟用"
+                                : "Active"}
                           </span>
                           {u.role === "admin" && (
                             <span className="badge badge-paxi">{t.roleAdminBadge}</span>
@@ -771,7 +914,7 @@ export function AdminDashboard({
                   className={`seg-btn ${mrType === "mod" ? "active" : ""}`}
                   onClick={() => {
                     setMrType("mod");
-                    setMrHits([]);
+                    clearMrResults();
                   }}
                 >
                   {lang === "zh" ? "搜尋模組 (1.19.4 Fabric)" : "Search Mods (1.19.4 Fabric)"}
@@ -781,7 +924,7 @@ export function AdminDashboard({
                   className={`seg-btn ${mrType === "resourcepack" ? "active" : ""}`}
                   onClick={() => {
                     setMrType("resourcepack");
-                    setMrHits([]);
+                    clearMrResults();
                   }}
                 >
                   {lang === "zh" ? "搜尋資源包" : "Search Resource Packs"}
@@ -789,26 +932,44 @@ export function AdminDashboard({
               </div>
               {Object.values(mrSelected).some(Boolean) && (
                 <button type="button" className="btn btn-sm btn-primary btn-nowrap" onClick={queueSelectedMr}>
-                  + {lang === "zh" ? "將已勾選加入隊列" : "Queue Selected"} (
+                  + {lang === "zh" ? "將已勾選加入清單" : "Queue Selected"} (
                   {Object.values(mrSelected).filter(Boolean).length})
                 </button>
               )}
             </div>
 
             <form className="search-row" onSubmit={handleMrSearch}>
-              <input
-                type="search"
-                className="input"
-                value={mrQuery}
-                onChange={(e) => setMrQuery(e.target.value)}
-                placeholder={mrType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder}
-              />
+              <div className="search-input-wrap">
+                <input
+                  type="text"
+                  className="input search-input-with-clear"
+                  value={mrQuery}
+                  onChange={(e) => handleMrQueryChange(e.target.value)}
+                  placeholder={mrType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder}
+                />
+                {mrQuery.length > 0 && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    aria-label={t.clearSearchAria}
+                    onClick={() => {
+                      setMrQuery("");
+                      clearMrResults();
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
               {mrType === "resourcepack" && (
                 <label className="toggle-pill">
                   <input
                     type="checkbox"
                     checked={mrOnly1194}
-                    onChange={(e) => setMrOnly1194(e.target.checked)}
+                    onChange={(e) => {
+                      setMrOnly1194(e.target.checked);
+                      clearMrResults();
+                    }}
                   />
                   <span>{mrOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                 </label>
@@ -819,95 +980,123 @@ export function AdminDashboard({
               </button>
             </form>
 
-            <div className="mr-results">
-              {mrHits.map((h) => (
-                <div key={h.projectId} className="mr-hit mr-hit-admin">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(mrSelected[h.projectId])}
-                    onChange={(e) => setMrSelected((prev) => ({ ...prev, [h.projectId]: e.target.checked }))}
-                    aria-label={h.title}
-                  />
-                  {h.iconUrl ? (
-                    <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
-                  ) : (
-                    <div className="mr-icon mr-icon-placeholder">
-                      <PackageIcon size={18} />
-                    </div>
-                  )}
-                  <div className="mr-hit-info">
-                    <div className="mr-hit-title">
-                      <a href={h.pageUrl} target="_blank" rel="noreferrer" className="text-link">
-                        <strong>{h.title}</strong>
-                      </a>
-                      {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
-                      {h.mtr4Risk && (
-                        <span className="badge badge-danger" title={h.mtr4WarningReason}>
-                          <AlertIcon size={12} />
-                          <span>{t.mtr4RiskBadge}</span>
-                        </span>
-                      )}
-                    </div>
-                    <p className="muted-sm line-clamp-2">{h.description}</p>
-                    {h.mtr4WarningReason && <p className="danger-note">{h.mtr4WarningReason}</p>}
-                  </div>
+            {mrError && (
+              <div className="alert alert-danger" role="alert">
+                {mrError}
+              </div>
+            )}
 
-                  <div className="mr-hit-controls">
-                    {h.projectType === "mod" ? (
-                      <>
+            {mrHits.length > 0 ? (
+              <div className="mr-results">
+                {mrHits.map((h) => (
+                  <div key={h.projectId} className="mr-hit mr-hit-admin">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(mrSelected[h.projectId])}
+                      onChange={(e) => setMrSelected((prev) => ({ ...prev, [h.projectId]: e.target.checked }))}
+                      aria-label={h.title}
+                    />
+                    {h.iconUrl ? (
+                      <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
+                    ) : (
+                      <div className="mr-icon mr-icon-placeholder">
+                        <PackageIcon size={18} />
+                      </div>
+                    )}
+                    <div className="mr-hit-info">
+                      <div className="mr-hit-title">
+                        <a href={h.pageUrl} target="_blank" rel="noreferrer" className="text-link">
+                          <strong>{h.title}</strong>
+                        </a>
+                        {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
+                        {h.mtr4Risk && (
+                          <span className="badge badge-danger" title={h.mtr4WarningReason}>
+                            <AlertIcon size={12} />
+                            <span>{t.mtr4RiskBadge}</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="muted-sm line-clamp-2">{h.description}</p>
+                      {h.mtr4WarningReason && <p className="danger-note">{h.mtr4WarningReason}</p>}
+                    </div>
+
+                    <div className="mr-hit-controls">
+                      {h.projectType === "mod" ? (
+                        <>
+                          <select
+                            className="input input-xs"
+                            value={mrSideMap[h.projectId] || "both"}
+                            onChange={(e) => {
+                              const nextSide = e.target.value as "both" | "client";
+                              setMrSideMap((prev) => ({ ...prev, [h.projectId]: nextSide }));
+                              if (nextSide !== "client") {
+                                setMrOptMap((prev) => ({ ...prev, [h.projectId]: false }));
+                              }
+                            }}
+                          >
+                            <option value="both">{t.sideBoth}</option>
+                            <option value="client">{t.sideClient}</option>
+                          </select>
+                          {(mrSideMap[h.projectId] || "both") === "client" && (
+                            <label className="toggle-pill toggle-pill-xs">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(mrOptMap[h.projectId])}
+                                onChange={(e) =>
+                                  setMrOptMap((prev) => ({ ...prev, [h.projectId]: e.target.checked }))
+                                }
+                              />
+                              <span>{t.optionalModBadge}</span>
+                            </label>
+                          )}
+                        </>
+                      ) : (
                         <select
                           className="input input-xs"
-                          value={mrSideMap[h.projectId] || "both"}
-                          onChange={(e) => {
-                            const nextSide = e.target.value as "both" | "client";
-                            setMrSideMap((prev) => ({ ...prev, [h.projectId]: nextSide }));
-                            if (nextSide !== "client") {
-                              setMrOptMap((prev) => ({ ...prev, [h.projectId]: false }));
-                            }
-                          }}
+                          value={mrRpModeMap[h.projectId] || "auto"}
+                          onChange={(e) =>
+                            setMrRpModeMap((prev) => ({ ...prev, [h.projectId]: e.target.value as "auto" | "optional" }))
+                          }
                         >
-                          <option value="both">{t.sideBoth}</option>
-                          <option value="client">{t.sideClient}</option>
+                          <option value="auto">{t.rpAuto}</option>
+                          <option value="optional">{t.rpOptional}</option>
                         </select>
-                        {(mrSideMap[h.projectId] || "both") === "client" && (
-                          <label className="toggle-pill toggle-pill-xs">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(mrOptMap[h.projectId])}
-                              onChange={(e) =>
-                                setMrOptMap((prev) => ({ ...prev, [h.projectId]: e.target.checked }))
-                              }
-                            />
-                            <span>{t.optionalModBadge}</span>
-                          </label>
-                        )}
-                      </>
-                    ) : (
-                      <select
-                        className="input input-xs"
-                        value={mrRpModeMap[h.projectId] || "auto"}
-                        onChange={(e) =>
-                          setMrRpModeMap((prev) => ({ ...prev, [h.projectId]: e.target.value as "auto" | "optional" }))
-                        }
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary btn-nowrap"
+                        onClick={() => {
+                          const op = buildMrOp(h);
+                          if (op) pushQueue([op]);
+                        }}
                       >
-                        <option value="auto">{t.rpAuto}</option>
-                        <option value="optional">{t.rpOptional}</option>
-                      </select>
-                    )}
+                        + {t.addToQueue}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="search-footer-bar">
+                  <span className="muted-sm">
+                    {lang === "zh"
+                      ? `已顯示 ${mrHits.length} / ${mrTotalHits} 筆`
+                      : `Showing ${mrHits.length} of ${mrTotalHits}`}
+                  </span>
+                  {mrHasMore && (
                     <button
                       type="button"
-                      className="btn btn-sm btn-primary btn-nowrap"
-                      onClick={() => {
-                        const op = buildMrOp(h);
-                        if (op) pushQueue([op]);
-                      }}
+                      className="btn btn-sm btn-ghost btn-nowrap"
+                      disabled={mrLoadingMore}
+                      onClick={handleMrLoadMore}
                     >
-                      + {t.addToQueue}
+                      {mrLoadingMore ? t.loadingMore : t.loadMoreBtn}
                     </button>
-                  </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              </div>
+            ) : mrSearched && !mrLoading && !mrError ? (
+              <p className="muted-sm">{t.noSearchResults}</p>
+            ) : null}
           </section>
         )}
 
@@ -958,8 +1147,8 @@ export function AdminDashboard({
                   <span>
                     {uploadingZip
                       ? lang === "zh"
-                        ? "正在上傳至 GitHub Releases..."
-                        : "Uploading to GitHub Releases..."
+                        ? "正在上傳資源包..."
+                        : "Uploading resource pack..."
                       : lang === "zh"
                         ? "點此選擇或拖拉 .zip 資源包檔案到此"
                         : "Click or drag & drop a .zip resource pack here"}
@@ -1078,12 +1267,17 @@ export function AdminDashboard({
                         <div className="row-gap wrap-row">
                           <strong>{u.name}</strong>
                           <span className={`badge ${u.side === "client" ? "badge-client" : "badge-both"}`}>
-                            {u.side}
+                            {u.side === "client" ? t.sideClient : t.sideBoth}
                           </span>
                         </div>
                         <div className="muted-sm mono break-word">
                           {u.currentVersionLabel} → {u.latestVersionNumber || "?"}
                         </div>
+                        {isDevMode && (
+                          <div className="dev-meta-line mono break-word">
+                            {u.path} · side=&quot;{u.side}&quot;
+                          </div>
+                        )}
                       </div>
                       <div className="row-gap wrap-row">
                         {u.latestIsMtr4Risk && (
@@ -1171,7 +1365,11 @@ export function AdminDashboard({
                               {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                             </span>
                           </div>
-                          <div className="muted-sm mono break-word">{rp.path}</div>
+                          {isDevMode && (
+                            <div className="dev-meta-line mono break-word">
+                              {rp.path} · {rp.filename}
+                            </div>
+                          )}
                         </div>
                       </label>
                       <div className="row-gap wrap-row">
@@ -1185,6 +1383,7 @@ export function AdminDashboard({
                               filename: rp.filename,
                               kind: "resourcepack",
                               modrinthProjectId: rp.modrinthProjectId,
+                              modrinthVersionId: rp.modrinthVersionId,
                               descriptionZh: rp.descriptionZh,
                               descriptionEn: rp.descriptionEn
                             })
@@ -1238,7 +1437,13 @@ export function AdminDashboard({
                             <span className="badge badge-optional-mod">{t.optionalModBadge}</span>
                           )}
                         </div>
-                        <div className="muted-sm mono break-word">{m.versionLabel}</div>
+                        <div className="muted-sm">{m.versionLabel}</div>
+                        {isDevMode && (
+                          <div className="dev-meta-line mono break-word">
+                            {m.path} · side=&quot;{m.side}&quot; · {m.filename}
+                            {m.optional ? ` · optional=true (default=${m.optionalDefault !== false})` : ""}
+                          </div>
+                        )}
                       </div>
                     </label>
                     <div className="row-gap wrap-row">
@@ -1252,6 +1457,7 @@ export function AdminDashboard({
                             filename: m.filename,
                             kind: "mod",
                             modrinthProjectId: m.modrinthProjectId,
+                            modrinthVersionId: m.modrinthVersionId,
                             descriptionZh: m.descriptionZh,
                             descriptionEn: m.descriptionEn
                           })
@@ -1300,7 +1506,9 @@ export function AdminDashboard({
                   <article key={s.issueNumber} className="board-item">
                     <div className="board-item-head">
                       <div className="board-item-title-row">
-                        <span className="badge badge-neutral">{s.type}</span>
+                        <span className="badge badge-neutral">
+                          {s.type === "mod" ? t.typeNewMod : s.type === "resourcepack" ? t.typeNewRp : t.typeModUpdate}
+                        </span>
                         <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
                           #{s.issueNumber} {s.targetName}
                         </a>
@@ -1434,7 +1642,19 @@ export function AdminDashboard({
                   {aternosResult.aternosTodos.map((item, i) => (
                     <div key={i} className="aternos-row">
                       <div className="min-w-0">
-                        <span className="badge badge-both">{item.action.toUpperCase()}</span>{" "}
+                        <span className="badge badge-both">
+                          {item.action === "add"
+                            ? lang === "zh"
+                              ? "新增"
+                              : "ADD"
+                            : item.action === "update"
+                              ? lang === "zh"
+                                ? "更新"
+                                : "UPDATE"
+                              : lang === "zh"
+                                ? "移除"
+                                : "REMOVE"}
+                        </span>{" "}
                         <strong>{item.name}</strong>
                         <div className="muted-sm mono break-word">{item.detail}</div>
                       </div>
@@ -1591,7 +1811,11 @@ export function AdminDashboard({
             <div className="section-toolbar">
               <div className="min-w-0">
                 <strong>{descTarget.name}</strong>
-                <div className="muted-sm mono break-word">{descTarget.path}</div>
+                {isDevMode && (
+                  <div className="dev-meta-line mono break-word">
+                    {descTarget.path} · {descTarget.filename}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -1615,7 +1839,7 @@ export function AdminDashboard({
                 maxLength={200}
                 value={descZh}
                 onChange={(e) => setDescZh(e.target.value)}
-                placeholder="留空則回退使用內建／Modrinth 簡介"
+                placeholder={lang === "zh" ? "留空則使用預設簡介" : "Leave empty for default summary"}
               />
             </div>
 
@@ -1628,7 +1852,7 @@ export function AdminDashboard({
                 maxLength={200}
                 value={descEn}
                 onChange={(e) => setDescEn(e.target.value)}
-                placeholder="Leave empty to fall back to built-in / Modrinth summary"
+                placeholder="Leave empty for default summary"
               />
             </div>
 
@@ -1655,7 +1879,11 @@ export function AdminDashboard({
           <form className="stack-md" onSubmit={handleQueueOptional}>
             <div>
               <strong>{optTarget.name}</strong>
-              <div className="muted-sm mono break-word">{optTarget.path}</div>
+              {isDevMode && (
+                <div className="dev-meta-line mono break-word">
+                  {optTarget.path} · Packwiz [option]: optional={String(optEnabled)}, default={String(optDefault)}, side=&quot;{optTarget.side}&quot;
+                </div>
+              )}
             </div>
             <label className="check-inline">
               <input

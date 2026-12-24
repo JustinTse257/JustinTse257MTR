@@ -243,6 +243,17 @@ export function App() {
     }
   };
 
+  const handleToggleDevMode = async (next: boolean) => {
+    if (!user || user.role !== "owner") return;
+    try {
+      const res = await api.updateProfile({ devMode: next });
+      setUser(res.user);
+      showToast(next ? t.devModeOnToast : t.devModeOffToast, "ok");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to toggle Developer Mode", "err");
+    }
+  };
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
@@ -444,6 +455,7 @@ export function App() {
               loadPack(true);
               loadSuggestions(true);
             }}
+            onToggleDevMode={handleToggleDevMode}
             onToast={showToast}
             onCopy={handleCopy}
             onPendingCountChange={setPendingMemberCount}
@@ -453,9 +465,12 @@ export function App() {
 
       <footer className="site-footer">
         <p className="footer-row">
-          <span>{t.siteName} · Packwiz + unsup ·</span>
+          <span>
+            {t.siteName}
+            {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""} ·
+          </span>
           <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
-            <span>GitHub Repository</span>
+            <span>GitHub</span>
             <ExternalLinkIcon size={12} />
           </a>
         </p>
@@ -681,6 +696,23 @@ export function App() {
               })}
             </div>
           </div>
+
+          {user?.role === "owner" && (
+            <div className="devmode-card">
+              <label className="devmode-toggle-row">
+                <div className="min-w-0">
+                  <strong>{t.devModeLabel}</strong>
+                  <p className="muted-sm">{t.devModeHint}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  className="switch-input"
+                  checked={Boolean(user.devMode)}
+                  onChange={(e) => handleToggleDevMode(e.target.checked)}
+                />
+              </label>
+            </div>
+          )}
 
           {profileError && (
             <div className="alert alert-danger" role="alert">

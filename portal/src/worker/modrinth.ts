@@ -1,7 +1,14 @@
-import type { ModrinthSearchHit, ModrinthVersionOption, ModUpdateCheckItem, PackModItem } from "../shared/types";
+import type {
+  ModrinthSearchHit,
+  ModrinthSearchPageResponse,
+  ModrinthVersionOption,
+  ModUpdateCheckItem,
+  PackModItem
+} from "../shared/types";
 
 const MODRINTH_API = "https://api.modrinth.com/v2";
 const USER_AGENT = "JustinTse257MTR-Portal/1.0 (https://github.com/JustinTse257/JustinTse257MTR)";
+const FABRIC_API_PROJECT_ID = "P7dR8mSH";
 
 export const MTR3_LOCKED_SLUGS = new Set([
   "minecraft-transit-railway",
@@ -62,6 +69,16 @@ interface RawModrinthSearchResponse {
     downloads: number;
     author: string;
   }>;
+  offset?: number;
+  limit?: number;
+  total_hits?: number;
+}
+
+interface RawModrinthDependency {
+  version_id?: string | null;
+  project_id?: string | null;
+  file_name?: string | null;
+  dependency_type?: string;
 }
 
 interface RawModrinthVersion {
@@ -74,6 +91,7 @@ interface RawModrinthVersion {
   loaders: string[];
   game_versions: string[];
   changelog?: string;
+  dependencies?: RawModrinthDependency[];
   files: Array<{
     filename: string;
     url: string;
@@ -86,7 +104,8 @@ export async function searchModrinth(params: {
   type: "mod" | "resourcepack";
   only1194?: boolean;
   limit?: number;
-}): Promise<ModrinthSearchHit[]> {
+  offset?: number;
+}): Promise<ModrinthSearchPageResponse> {
   const facets: string[][] = [];
   if (params.type === "mod") {
     facets.push(["project_type:mod"]);
@@ -99,8 +118,12 @@ export async function searchModrinth(params: {
     }
   }
 
-  const limit = Math.min(Math.max(params.limit ?? 12, 1), 20);
-  const url = `${MODRINTH_API}/search?query=${encodeURIComponent(params.query)}&limit=${limit}&facets=${encodeURIComponent(
+  const rawLimit = Number.isFinite(params.limit) ? Math.floor(params.limit!) : 15;
+  const limit = Math.min(Math.max(rawLimit, 1), 25);
+  const rawOffset = Number.isFinite(params.offset) ? Math.floor(params.offset!) : 0;
+  const offset = Math.max(0, rawOffset);
+
+  const url = `${MODRINTH_API}/search?query=${encodeURIComponent(params.query)}&limit=${limit}&offset=${offset}&facets=${encodeURIComponent(
     JSON.stringify(facets)
   )}`;
 
@@ -109,9 +132,11 @@ export async function searchModrinth(params: {
     throw new Error(`Modrinth search failed (${res.status})`);
   }
   const data = (await res.json()) as RawModrinthSearchResponse;
+  const rawHits = Array.isArray(data.hits) ? data.hits : [];
+  const totalHits = typeof data.total_hits === "number" ? data.total_hits : offset + rawHits.length;
 
   const hits = await Promise.all(
-    data.hits.map(async (h) => {
+    rawHits.map(async (h) => {
       const base: ModrinthSearchHit = {
         projectId: h.project_id,
         slug: h.slug,
@@ -125,9 +150,14 @@ export async function searchModrinth(params: {
         mtr4Risk: false
       };
 
-      // Enrich top results with matching 1.19.4 version info
+      // Enrich results with matching 1.19.4 version info
       try {
-        const versions = await fetchModrinthVersions(h.project_id, params.type, params.type === "mod" ? true : params.only1194 !== false);
+        const versions = await fetchModrinthVersions(
+          h.project_id,
+          params.type,
+          params.type === "mod" ? true : params.only1194 !== false,
+          h.slug
+        );
         const preferred = versions.find((v) => !v.mtr4Risk) || versions[0];
         if (preferred) {
           base.latestVersionNumber = preferred.versionNumber;
@@ -158,7 +188,13 @@ export async function searchModrinth(params: {
     })
   );
 
-  return hits;
+  return {
+    hits,
+    total_hits: totalHits,
+    offset,
+    limit,
+    hasMore: offset + hits.length < totalHits
+  };
 }
 
 export async function fetchModrinthVersions(
@@ -250,3 +286,86 @@ export async function checkModUpdates(mods: PackModItem[]): Promise<ModUpdateChe
   );
   return results;
 }
+
+/**
+ * Fetches human-readable names of required Modrinth dependencies for a 1.19.4 version
+ * (excluding Fabric API to avoid redundant noise in AI summaries).
+ */
+export async function fetchModrinthRequiredDependencies(
+  projectIdOrSlug: string,
+  versionId?: string,
+  kind: "mod" | "resourcepack" = "mod"
+): Promise<string[]> {
+  try {
+    let targetVersion: RawModrinthVersion | undefined;
+
+    if (versionId) {
+      const vRes = await fetch(`${MODRINTH_API}/version/${encodeURIComponent(versionId)}`, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" }
+      });
+      if (vRes.ok) {
+        targetVersion = (await vRes.json()) as RawModrinthVersion;
+      }
+    }
+
+    if (!targetVersion) {
+      const qs = new URLSearchParams();
+      if (kind === "mod") {
+        qs.set("loaders", JSON.stringify(["fabric"]));
+      }
+      qs.set("game_versions", JSON.stringify(["1.19.4"]));
+      const listRes = await fetch(
+        `${MODRINTH_API}/project/${encodeURIComponent(projectIdOrSlug)}/version?${qs.toString()}`,
+        { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }
+      );
+      if (listRes.ok) {
+        const versions = (await listRes.json()) as RawModrinthVersion[];
+        targetVersion =
+          versions.find(
+            (v) =>
+              !detectMtr4Risk({
+                slug: projectIdOrSlug,
+                versionNumber: v.version_number,
+                versionName: v.name
+              }).risk
+          ) || versions[0];
+      }
+    }
+
+    const deps = targetVersion?.dependencies || [];
+    const reqIds = Array.from(
+      new Set(
+        deps
+          .filter(
+            (d) =>
+              d.dependency_type === "required" &&
+              typeof d.project_id === "string" &&
+              d.project_id.trim().length > 0 &&
+              d.project_id !== FABRIC_API_PROJECT_ID
+          )
+          .map((d) => d.project_id!.trim())
+      )
+    );
+    if (reqIds.length === 0) return [];
+
+    const projRes = await fetch(
+      `${MODRINTH_API}/projects?ids=${encodeURIComponent(JSON.stringify(reqIds))}`,
+      { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }
+    );
+    if (!projRes.ok) return [];
+    const projects = (await projRes.json()) as Array<{ id?: string; slug?: string; title?: string }>;
+    const names: string[] = [];
+    for (const p of projects) {
+      const slug = (p.slug || "").toLowerCase();
+      if (slug === "fabric-api" || p.id === FABRIC_API_PROJECT_ID) continue;
+      const title = (p.title || p.slug || "").trim();
+      if (title && !names.includes(title)) {
+        names.push(title);
+      }
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+

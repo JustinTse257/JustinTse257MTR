@@ -417,16 +417,25 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         displayName?: string;
         avatarColor?: string;
         avatarDataUrl?: string | null;
+        devMode?: boolean;
       }>(request);
       if (!body) {
         return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+      }
+
+      if (body.devMode !== undefined && user.role !== "owner") {
+        return json(
+          { error: "權限不足：只有主管理員可切換開發者模式 / Forbidden: Developer Mode is restricted to the Owner." },
+          403
+        );
       }
 
       if (user.role === "owner") {
         const res = await updateAdminProfile(env.PORTAL_KV, {
           displayName: body.displayName,
           avatarColor: body.avatarColor,
-          avatarDataUrl: body.avatarDataUrl
+          avatarDataUrl: body.avatarDataUrl,
+          devMode: body.devMode
         });
         if (!res.ok) {
           return json({ error: res.error }, res.status);
@@ -478,17 +487,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       return json(inventory);
     }
 
-    // 4. Modrinth Search & Versions (public read-only helper)
+    // 4. Modrinth Search & Versions (public read-only helper with offset pagination)
     if (path === "/api/modrinth/search" && method === "GET") {
       const query = (url.searchParams.get("q") || "").trim();
       const type = url.searchParams.get("type") === "resourcepack" ? "resourcepack" : "mod";
       const only1194 = url.searchParams.get("only1194") !== "0";
-      const limit = Number(url.searchParams.get("limit") || "10");
+      const limit = Number(url.searchParams.get("limit") || "15");
+      const offset = Number(url.searchParams.get("offset") || "0");
       if (!query) {
-        return json({ hits: [] });
+        return json({ hits: [], total_hits: 0, offset: 0, limit: 15, hasMore: false });
       }
-      const hits = await searchModrinth({ query, type, only1194, limit });
-      return json({ hits });
+      const page = await searchModrinth({ query, type, only1194, limit, offset });
+      return json(page);
     }
 
     const modrinthVerMatch = path.match(/^\/api\/modrinth\/versions\/([^/]+)$/);
@@ -729,6 +739,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           kind?: "mod" | "resourcepack";
           rawDescription?: string;
           modrinthProjectId?: string;
+          modrinthVersionId?: string;
+          existingZh?: string;
+          existingEn?: string;
           save?: boolean;
         }>(request);
         if (!body || !String(body.name || "").trim()) {
@@ -740,7 +753,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           filename: body.filename ? String(body.filename).trim() : undefined,
           kind,
           rawDescription: body.rawDescription ? String(body.rawDescription).trim() : undefined,
-          modrinthProjectId: body.modrinthProjectId ? String(body.modrinthProjectId).trim() : undefined
+          modrinthProjectId: body.modrinthProjectId ? String(body.modrinthProjectId).trim() : undefined,
+          modrinthVersionId: body.modrinthVersionId ? String(body.modrinthVersionId).trim() : undefined,
+          existingZh: body.existingZh ? String(body.existingZh).trim() : undefined,
+          existingEn: body.existingEn ? String(body.existingEn).trim() : undefined
         });
 
         let saved = false;
@@ -760,6 +776,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           usedAi: generated.usedAi,
           zh: generated.zh,
           en: generated.en,
+          requiredDependencies: generated.requiredDependencies,
           fallbackReason: generated.fallbackReason,
           saved,
           skippedManual

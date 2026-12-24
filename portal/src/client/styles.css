@@ -1226,8 +1226,54 @@ details[open] > summary .details-chevron {
   align-items: center;
 }
 
-.search-row .input {
-  flex: 1 1 180px;
+.search-input-wrap {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.search-input-with-clear {
+  width: 100%;
+  padding-right: 2.15rem;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 0.42rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.search-clear-btn:hover {
+  background: #e6eef7;
+  color: var(--navy);
+}
+
+.search-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding-top: 0.5rem;
+  margin-top: 0.15rem;
+  border-top: 1px solid var(--border);
 }
 
 .toggle-pill {
@@ -1796,6 +1842,84 @@ dialog.portal-dialog::backdrop {
 .toggle-pill-xs {
   padding: 0.22rem 0.5rem;
   font-size: 0.74rem;
+}
+
+/* Owner-only Developer Mode toggle & technical metadata line */
+.devmode-bar {
+  padding: 0.75rem 0.95rem;
+  border-color: #d6e2ef;
+  background: linear-gradient(135deg, #f8fbff 0%, #f1f6fc 100%);
+}
+
+.devmode-card {
+  padding: 0.72rem 0.85rem;
+  border: 1px solid #d6e2ef;
+  border-radius: 11px;
+  background: #f5f9ff;
+}
+
+.devmode-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  cursor: pointer;
+}
+
+.devmode-toggle-row p {
+  margin: 0.22rem 0 0;
+}
+
+.switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  border: 1px solid #b6c4d5;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.switch-input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.switch-input:checked {
+  background: var(--rail-red);
+  border-color: var(--rail-red);
+}
+
+.switch-input:checked::before {
+  transform: translateX(20px);
+}
+
+.switch-input:focus-visible {
+  outline: 2px solid rgba(189, 1, 60, 0.35);
+  outline-offset: 2px;
+}
+
+.dev-meta-line {
+  margin-top: 0.24rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 6px;
+  background: #eef4fb;
+  border: 1px dashed #c2d4e8;
+  color: #35506b;
+  font-size: 0.73rem;
+  line-height: 1.4;
 }
 
 /* Utilities */

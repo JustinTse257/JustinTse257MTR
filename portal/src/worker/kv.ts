@@ -38,7 +38,8 @@ export function toPublicAdmin(rec: AdminProfileRecord, iatIso?: string): PublicU
     createdAt: iatIso || rec.updatedAt,
     avatarColor: rec.avatarColor,
     initials: getInitials(rec.displayName),
-    avatarDataUrl: rec.avatarDataUrl
+    avatarDataUrl: rec.avatarDataUrl,
+    devMode: Boolean(rec.devMode)
   };
 }
 
@@ -107,6 +108,7 @@ export async function getAdminProfile(kv: KVNamespace): Promise<AdminProfileReco
           displayName: parsed.displayName.trim(),
           avatarColor: parsed.avatarColor || "#BD013C",
           avatarDataUrl: parsed.avatarDataUrl || undefined,
+          devMode: Boolean(parsed.devMode),
           updatedAt: parsed.updatedAt || new Date().toISOString()
         };
       }
@@ -117,6 +119,7 @@ export async function getAdminProfile(kv: KVNamespace): Promise<AdminProfileReco
   return {
     displayName: "Admin",
     avatarColor: "#BD013C",
+    devMode: false,
     updatedAt: new Date().toISOString()
   };
 }
@@ -274,6 +277,7 @@ export async function updateAdminProfile(
     displayName?: string;
     avatarColor?: string;
     avatarDataUrl?: string | null;
+    devMode?: boolean;
   }
 ): Promise<{ ok: true; profile: AdminProfileRecord } | { ok: false; status: number; error: string }> {
   const existing = await getAdminProfile(kv);
@@ -306,10 +310,13 @@ export async function updateAdminProfile(
     nextAvatar = avCheck.value;
   }
 
+  const nextDevMode = patch.devMode !== undefined ? Boolean(patch.devMode) : Boolean(existing.devMode);
+
   const updated: AdminProfileRecord = {
     displayName: nextName,
     avatarColor: nextColor,
     avatarDataUrl: nextAvatar,
+    devMode: nextDevMode,
     updatedAt: new Date().toISOString()
   };
   await kv.put(ADMIN_PROFILE_KEY, JSON.stringify(updated));

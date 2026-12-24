@@ -1,5 +1,6 @@
 import type { BatchOperation } from "../shared/types";
 import { setCustomDescription } from "./kv";
+import { fetchModrinthRequiredDependencies } from "./modrinth";
 import type { Env } from "./types";
 
 const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
@@ -12,12 +13,17 @@ export interface GenerateDescInput {
   kind: "mod" | "resourcepack";
   rawDescription?: string;
   modrinthProjectId?: string;
+  modrinthVersionId?: string;
+  existingZh?: string;
+  existingEn?: string;
+  requiredDependencies?: string[];
 }
 
 export interface GenerateDescResult {
   usedAi: boolean;
   zh: string;
   en: string;
+  requiredDependencies: string[];
   fallbackReason?: string;
 }
 
@@ -30,26 +36,31 @@ function cleanSingleLine(text: string, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-function buildFallbackDescriptions(input: GenerateDescInput): { zh: string; en: string } {
+function buildFallbackDescriptions(input: GenerateDescInput, deps: string[]): { zh: string; en: string } {
+  const existingZh = (input.existingZh || "").trim();
+  const existingEn = (input.existingEn || "").trim();
   const raw = (input.rawDescription || "").trim();
   const cleanName = input.name.trim() || input.filename || "Item";
-  if (raw) {
-    const shortEn = cleanSingleLine(raw, 110);
-    return {
-      zh: cleanSingleLine(raw, 60),
-      en: shortEn
-    };
-  }
-  if (input.kind === "resourcepack") {
-    return {
-      zh: cleanSingleLine(`${cleanName} 伺服器自訂資源包`, 60),
-      en: cleanSingleLine(`${cleanName} server resource pack`, 110)
-    };
-  }
-  return {
-    zh: cleanSingleLine(`${cleanName} Minecraft 1.19.4 Fabric 模組`, 60),
-    en: cleanSingleLine(`${cleanName} mod for Minecraft 1.19.4 Fabric`, 110)
-  };
+  const depNoteZh = deps.length > 0 ? `（需搭配 ${deps.slice(0, 2).join("、")}）` : "";
+  const depNoteEn = deps.length > 0 ? ` (Requires ${deps.slice(0, 2).join(", ")})` : "";
+
+  const fallbackZh = existingZh
+    ? cleanSingleLine(existingZh, 60)
+    : raw
+      ? cleanSingleLine(`${raw}${depNoteZh}`, 60)
+      : input.kind === "resourcepack"
+        ? cleanSingleLine(`${cleanName} 伺服器自訂資源包`, 60)
+        : cleanSingleLine(`${cleanName} 鐵路伺服器擴充模組${depNoteZh}`, 60);
+
+  const fallbackEn = existingEn
+    ? cleanSingleLine(existingEn, 110)
+    : raw
+      ? cleanSingleLine(`${raw}${depNoteEn}`, 110)
+      : input.kind === "resourcepack"
+        ? cleanSingleLine(`${cleanName} server resource pack`, 110)
+        : cleanSingleLine(`${cleanName} mod for JustinTse257MTR${depNoteEn}`, 110);
+
+  return { zh: fallbackZh, en: fallbackEn };
 }
 
 function extractJsonPair(rawOutput: string): { zh?: string; en?: string } | null {
@@ -93,33 +104,61 @@ export async function generateBilingualDescription(
   input: GenerateDescInput
 ): Promise<GenerateDescResult> {
   let rawDescription = (input.rawDescription || "").trim();
+  let requiredDependencies = Array.isArray(input.requiredDependencies) ? [...input.requiredDependencies] : [];
+
+  const fetches: Promise<void>[] = [];
   if (!rawDescription && input.modrinthProjectId) {
-    rawDescription = (await fetchModrinthSummary(input.modrinthProjectId)) || "";
+    fetches.push(
+      fetchModrinthSummary(input.modrinthProjectId).then((desc) => {
+        if (desc) rawDescription = desc;
+      })
+    );
+  }
+  if (requiredDependencies.length === 0 && input.modrinthProjectId) {
+    fetches.push(
+      fetchModrinthRequiredDependencies(input.modrinthProjectId, input.modrinthVersionId, input.kind).then((deps) => {
+        requiredDependencies = deps;
+      })
+    );
+  }
+  if (fetches.length > 0) {
+    await Promise.all(fetches);
   }
 
-  const fallback = buildFallbackDescriptions({ ...input, rawDescription });
+  const fallback = buildFallbackDescriptions({ ...input, rawDescription }, requiredDependencies);
 
   if (!env.AI || typeof env.AI.run !== "function") {
     return {
       usedAi: false,
       zh: fallback.zh,
       en: fallback.en,
-      fallbackReason: "Workers AI 未綁定，已使用預設簡介降級 / Workers AI binding not configured; used fallback."
+      requiredDependencies,
+      fallbackReason: "AI 服務尚未啟用，已提供預設簡介供微調 / AI service not bound; fallback summary provided."
     };
   }
 
   const systemPrompt = [
-    "You summarize Minecraft 1.19.4 Fabric (MTR 3.2.2 transit server) mods and resource packs.",
-    "Return ONLY valid JSON with two keys: \"zh\" and \"en\". No markdown, no extra commentary.",
-    "- \"zh\": Concise Traditional Chinese (Hong Kong/Taiwan style, NEVER Simplified Chinese), 1 short sentence, <= 25 characters.",
-    "- \"en\": Concise English, 1 short phrase/sentence, <= 15 words."
+    "這是 JustinTse257MTR（Minecraft 1.19.4 Fabric + MTR 3.2.2 鐵路伺服器）。",
+    "請從玩家視角，以 1 句精簡繁體中文（約 25 字內、香港／台灣自然用語、嚴禁簡體字）與 1 句精簡 English（約 15 字內），說明該項目於本服中的實際用途。",
+    "- 若項目屬於前置函式庫／API，請明確標示其前置角色（例如「某某模組必裝前置函式庫」）。",
+    "- 若下方提供必要前置清單（例如 Minecraft Transit Railway、Architectury API、YUNG's API），請視需要簡短註明（無須提及 Fabric API）。",
+    "- 若管理員已先手填了繁體中文或英文草稿，請優先尊重並參考已填文字的語意，協助潤飾並補齊另一種語言。",
+    "- Avoid raw technical jargon like .pw.toml, packwiz, unsup, or file paths.",
+    "Return ONLY valid JSON with exactly two string keys: {\"zh\": \"...\", \"en\": \"...\"}. No markdown or extra text."
   ].join("\n");
 
+  const existingZh = (input.existingZh || "").trim();
+  const existingEn = (input.existingEn || "").trim();
+
   const userPrompt = [
+    `Server Context: JustinTse257MTR (Minecraft 1.19.4 Fabric + MTR 3.2.2 transit & railway server)`,
     `Type: ${input.kind === "resourcepack" ? "Minecraft Resource Pack" : "Minecraft Fabric Mod"}`,
     `Name: ${input.name}`,
     input.filename ? `Filename: ${input.filename}` : "",
-    rawDescription ? `Original description: ${rawDescription.slice(0, 400)}` : ""
+    requiredDependencies.length > 0 ? `Required Dependencies (excluding Fabric API): ${requiredDependencies.join(", ")}` : "",
+    rawDescription ? `Modrinth/Original Description: ${rawDescription.slice(0, 400)}` : "",
+    existingZh ? `Admin Draft (Traditional Chinese — prioritize & polish): ${existingZh.slice(0, 200)}` : "",
+    existingEn ? `Admin Draft (English — prioritize & polish): ${existingEn.slice(0, 200)}` : ""
   ]
     .filter(Boolean)
     .join("\n");
@@ -132,7 +171,7 @@ export async function generateBilingualDescription(
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt }
       ],
-      max_tokens: 160,
+      max_tokens: 180,
       temperature: 0.2
     })) as { response?: string; choices?: Array<{ message?: { content?: string } }> } | string;
 
@@ -152,7 +191,8 @@ export async function generateBilingualDescription(
       return {
         usedAi: true,
         zh: pair.zh || fallback.zh,
-        en: pair.en || fallback.en
+        en: pair.en || fallback.en,
+        requiredDependencies
       };
     }
 
@@ -160,7 +200,8 @@ export async function generateBilingualDescription(
       usedAi: false,
       zh: fallback.zh,
       en: fallback.en,
-      fallbackReason: "AI 回應格式未能解析，已安全降級 / AI output could not be parsed; used fallback."
+      requiredDependencies,
+      fallbackReason: "AI 回應格式未能解析，已套用預設簡介 / AI output could not be parsed; fallback used."
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Workers AI error";
@@ -168,7 +209,8 @@ export async function generateBilingualDescription(
       usedAi: false,
       zh: fallback.zh,
       en: fallback.en,
-      fallbackReason: `Workers AI 暫時不可用，已安全降級 (${msg.slice(0, 80)})`
+      requiredDependencies,
+      fallbackReason: `AI 服務暫時不可用，已改用預設簡介 (${msg.slice(0, 80)})`
     };
   }
 }
@@ -181,9 +223,13 @@ function slugifyName(raw: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function extractModrinthSlug(url: string): string | undefined {
-  const m = url.match(/modrinth\.com\/(?:mod|resourcepack|plugin|datapack|shader)\/([^/?#]+)/i);
-  return m ? decodeURIComponent(m[1]) : undefined;
+function extractModrinthRef(url: string): { slug?: string; versionId?: string } {
+  const m = url.match(/modrinth\.com\/(?:mod|resourcepack|plugin|datapack|shader)\/([^/?#]+)(?:\/version\/([^/?#]+))?/i);
+  if (!m) return {};
+  return {
+    slug: decodeURIComponent(m[1]),
+    versionId: m[2] ? decodeURIComponent(m[2]) : undefined
+  };
 }
 
 /**
@@ -199,11 +245,14 @@ export async function autoGenerateDescriptionsForBatch(env: Env, operations: Bat
     let kind: "mod" | "resourcepack" = "mod";
     let name = "";
     let modrinthSlug: string | undefined;
+    let modrinthVersionId: string | undefined;
 
     if (op.op === "modrinth_add") {
       const folder = op.meta_folder || "mods";
       kind = folder === "mods" ? "mod" : "resourcepack";
-      modrinthSlug = extractModrinthSlug(op.url);
+      const ref = extractModrinthRef(op.url);
+      modrinthSlug = ref.slug;
+      modrinthVersionId = ref.versionId;
       name = op.name || modrinthSlug || "Mod";
       const slug = modrinthSlug || slugifyName(name);
       if (slug) targetPath = `${folder}/${slug}.pw.toml`;
@@ -227,7 +276,8 @@ export async function autoGenerateDescriptionsForBatch(env: Env, operations: Bat
       const generated = await generateBilingualDescription(env, {
         name,
         kind,
-        modrinthProjectId: modrinthSlug
+        modrinthProjectId: modrinthSlug,
+        modrinthVersionId
       });
       if (generated.usedAi) {
         await setCustomDescription(env.PORTAL_KV, targetPath, generated.zh, generated.en, {

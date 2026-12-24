@@ -1,7 +1,7 @@
 import type {
   AternosTodoItem,
   BatchOperation,
-  ModrinthSearchHit,
+  ModrinthSearchPageResponse,
   ModrinthVersionOption,
   ModUpdateCheckItem,
   PackInventory,
@@ -50,7 +50,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  updateProfile: (payload: { displayName?: string; avatarColor?: string; avatarDataUrl?: string | null }) =>
+  updateProfile: (payload: {
+    displayName?: string;
+    avatarColor?: string;
+    avatarDataUrl?: string | null;
+    devMode?: boolean;
+  }) =>
     req<{ ok: boolean; user: PublicUser }>("/api/auth/profile", {
       method: "PATCH",
       body: JSON.stringify(payload)
@@ -59,14 +64,21 @@ export const api = {
 
   getPack: (refresh = false) => req<PackInventory>(`/api/pack${refresh ? "?refresh=1" : ""}`),
 
-  searchModrinth: (params: { q: string; type: "mod" | "resourcepack"; only1194?: boolean; limit?: number }) => {
+  searchModrinth: (params: {
+    q: string;
+    type: "mod" | "resourcepack";
+    only1194?: boolean;
+    limit?: number;
+    offset?: number;
+  }) => {
     const qs = new URLSearchParams({
       q: params.q,
       type: params.type,
       only1194: params.only1194 === false ? "0" : "1",
-      limit: String(params.limit ?? 10)
+      limit: String(params.limit ?? 15),
+      offset: String(params.offset ?? 0)
     });
-    return req<{ hits: ModrinthSearchHit[] }>(`/api/modrinth/search?${qs.toString()}`);
+    return req<ModrinthSearchPageResponse>(`/api/modrinth/search?${qs.toString()}`);
   },
 
   getModrinthVersions: (projectId: string, type: "mod" | "resourcepack", only1194 = true, slug?: string) => {
@@ -128,6 +140,9 @@ export const api = {
     kind: "mod" | "resourcepack";
     rawDescription?: string;
     modrinthProjectId?: string;
+    modrinthVersionId?: string;
+    existingZh?: string;
+    existingEn?: string;
     save?: boolean;
   }) =>
     req<{
@@ -135,6 +150,7 @@ export const api = {
       usedAi: boolean;
       zh: string;
       en: string;
+      requiredDependencies?: string[];
       fallbackReason?: string;
       saved: boolean;
       skippedManual: boolean;

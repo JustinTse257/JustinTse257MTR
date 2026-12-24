@@ -12,6 +12,7 @@ export interface PublicUser {
   avatarColor: string;
   initials: string;
   avatarDataUrl?: string;
+  devMode?: boolean;
 }
 
 export interface SessionResponse {
@@ -113,6 +114,14 @@ export interface ModrinthSearchHit {
   latestVersionUrl?: string;
   mtr4Risk: boolean;
   mtr4WarningReason?: string;
+}
+
+export interface ModrinthSearchPageResponse {
+  hits: ModrinthSearchHit[];
+  total_hits: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
 }
 
 export interface ModrinthVersionOption {

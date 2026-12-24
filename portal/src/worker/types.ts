@@ -36,6 +36,7 @@ export interface AdminProfileRecord {
   displayName: string;
   avatarColor: string;
   avatarDataUrl?: string;
+  devMode?: boolean;
   updatedAt: string;
 }
 

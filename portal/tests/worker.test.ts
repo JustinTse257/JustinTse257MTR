@@ -1100,6 +1100,324 @@ description = "Optional client loader"
       "手動自訂嘅 MTR 核心鐵路簡介"
     );
   });
+
+  it("supports Modrinth search pagination with offset, limit, total_hits and hasMore", async () => {
+    const requestedUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.startsWith("https://api.modrinth.com/v2/search")) {
+          requestedUrls.push(url);
+          const u = new URL(url);
+          const offset = Number(u.searchParams.get("offset") || "0");
+          const limit = Number(u.searchParams.get("limit") || "15");
+          const total = 22;
+          const count = Math.max(0, Math.min(limit, total - offset));
+          const hits = Array.from({ length: count }, (_, idx) => {
+            const n = offset + idx + 1;
+            return {
+              project_id: `proj_${n}`,
+              slug: `mtr-addon-${n}`,
+              title: `MTR Addon ${n}`,
+              description: `Addon #${n} for MTR`,
+              project_type: "mod",
+              versions: ["1.19.4"],
+              latest_version: `1.0.${n}`
+            };
+          });
+          return new Response(JSON.stringify({ hits, total_hits: total, offset, limit }), { status: 200 });
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/project/") && url.includes("/version")) {
+          const match = url.match(/\/project\/([^/]+)\/version/);
+          const pid = match ? match[1] : "p";
+          return new Response(
+            JSON.stringify([
+              {
+                id: `ver_${pid}`,
+                version_number: "1.0.0+1.19.4",
+                game_versions: ["1.19.4"],
+                loaders: ["fabric"],
+                date_published: "2026-01-01T00:00:00Z"
+              }
+            ]),
+            { status: 200 }
+          );
+        }
+        return baseFetch(input, init);
+      })
+    );
+
+    // Empty query returns immediately without hitting Modrinth API
+    const emptyRes = await handleApiRequest(
+      new Request("https://portal.example/api/modrinth/search?q=&type=mod"),
+      env
+    );
+    expect(emptyRes.status).toBe(200);
+    const emptyData = (await emptyRes.json()) as { hits: unknown[]; total_hits: number; hasMore: boolean };
+    expect(emptyData).toEqual({ hits: [], total_hits: 0, offset: 0, limit: 15, hasMore: false });
+    expect(requestedUrls.length).toBe(0);
+
+    // Page 1: offset=0, default limit=15 -> 15 hits, total_hits=22, hasMore=true
+    const page1Res = await handleApiRequest(
+      new Request("https://portal.example/api/modrinth/search?q=mtr&type=mod&offset=0"),
+      env
+    );
+    expect(page1Res.status).toBe(200);
+    const page1 = (await page1Res.json()) as {
+      hits: Array<{ projectId: string }>;
+      total_hits: number;
+      offset: number;
+      limit: number;
+      hasMore: boolean;
+    };
+    expect(page1.hits.length).toBe(15);
+    expect(page1.total_hits).toBe(22);
+    expect(page1.offset).toBe(0);
+    expect(page1.limit).toBe(15);
+    expect(page1.hasMore).toBe(true);
+    expect(requestedUrls[0]).toContain("offset=0");
+    expect(requestedUrls[0]).toContain("limit=15");
+
+    // Page 2: offset=15 -> remaining 7 hits, hasMore=false
+    const page2Res = await handleApiRequest(
+      new Request("https://portal.example/api/modrinth/search?q=mtr&type=mod&offset=15"),
+      env
+    );
+    expect(page2Res.status).toBe(200);
+    const page2 = (await page2Res.json()) as {
+      hits: Array<{ projectId: string }>;
+      total_hits: number;
+      offset: number;
+      hasMore: boolean;
+    };
+    expect(page2.hits.length).toBe(7);
+    expect(page2.hits[0].projectId).toBe("proj_16");
+    expect(page2.total_hits).toBe(22);
+    expect(page2.offset).toBe(15);
+    expect(page2.hasMore).toBe(false);
+    expect(requestedUrls[1]).toContain("offset=15");
+  });
+
+  it("injects JustinTse257MTR railway context, required Modrinth dependencies (excluding fabric-api), and admin draft into Workers AI prompt", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === "https://api.modrinth.com/v2/project/jcm") {
+          return new Response(
+            JSON.stringify({ id: "jcm-id", slug: "jcm", title: "Joban Client Mod", description: "Hong Kong MTR signage and PIDS screens." }),
+            { status: 200 }
+          );
+        }
+        if (url === "https://api.modrinth.com/v2/version/jcm-ver-1194") {
+          return new Response(
+            JSON.stringify({
+              id: "jcm-ver-1194",
+              version_number: "1.19.4-1.2.2",
+              game_versions: ["1.19.4"],
+              loaders: ["fabric"],
+              dependencies: [
+                { project_id: "XKPAmI6u", dependency_type: "required" },
+                { project_id: "P7dR8mSH", dependency_type: "required" },
+                { project_id: "AANobbMI", dependency_type: "optional" }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://api.modrinth.com/v2/projects?ids=")) {
+          return new Response(
+            JSON.stringify([
+              { id: "XKPAmI6u", slug: "minecraft-transit-railway", title: "Minecraft Transit Railway" },
+              { id: "P7dR8mSH", slug: "fabric-api", title: "Fabric API" }
+            ]),
+            { status: 200 }
+          );
+        }
+        return baseFetch(input, init);
+      })
+    );
+
+    let capturedAiInput: { messages?: Array<{ role: string; content: string }> } | null = null;
+    const mockAiRun = vi.fn(async (_model: string, input: { messages?: Array<{ role: string; content: string }> }) => {
+      capturedAiInput = input;
+      return {
+        response: JSON.stringify({
+          zh: "需搭配 MTR，提供港鐵車站顯示屏與標誌裝飾",
+          en: "Requires MTR; adds Hong Kong railway PIDS screens and station signage"
+        })
+      };
+    });
+
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "6.6.6.1" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerCookie = extractCookie(ownerLogin);
+
+    const res = await handleApiRequest(
+      new Request("https://portal.example/api/admin/generate-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          name: "Joban Client Mod",
+          kind: "mod",
+          modrinthProjectId: "jcm",
+          modrinthVersionId: "jcm-ver-1194",
+          existingZh: "提供港鐵車站顯示屏與標誌"
+        })
+      }),
+      { ...env, AI: { run: mockAiRun } as unknown as Ai }
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      usedAi: boolean;
+      zh: string;
+      en: string;
+      requiredDependencies: string[];
+    };
+    expect(data.usedAi).toBe(true);
+    expect(data.requiredDependencies).toEqual(["Minecraft Transit Railway"]);
+
+    expect(capturedAiInput).not.toBeNull();
+    const joinedPrompt = (capturedAiInput!.messages || []).map((m) => m.content).join("\n");
+    expect(joinedPrompt).toContain("JustinTse257MTR");
+    expect(joinedPrompt).toContain("Required Dependencies (excluding Fabric API): Minecraft Transit Railway\n");
+    expect(joinedPrompt).toContain("提供港鐵車站顯示屏與標誌");
+  });
+
+  it("persists owner-only cross-device devMode in KV and rejects non-owners (member & delegated admin) with 403", async () => {
+    // 1. Owner signs in -> devMode defaults to false
+    const ownerLogin1 = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "7.7.7.1" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(ownerLogin1.status).toBe(200);
+    const ownerLogin1Data = (await ownerLogin1.json()) as { user: { role: string; devMode?: boolean } };
+    expect(ownerLogin1Data.user.role).toBe("owner");
+    expect(ownerLogin1Data.user.devMode).toBe(false);
+    const ownerCookie1 = extractCookie(ownerLogin1);
+
+    // 2. Owner enables devMode -> persists in KV across /api/auth/me and fresh login on another device
+    const enableRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie1 },
+        body: JSON.stringify({ devMode: true })
+      }),
+      env
+    );
+    expect(enableRes.status).toBe(200);
+    const enableData = (await enableRes.json()) as { user: { devMode?: boolean } };
+    expect(enableData.user.devMode).toBe(true);
+
+    const meRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/me", { headers: { Cookie: ownerCookie1 } }),
+      env
+    );
+    const meData = (await meRes.json()) as { user: { devMode?: boolean } };
+    expect(meData.user.devMode).toBe(true);
+
+    // Fresh login on a second device receives devMode: true automatically
+    const ownerLogin2 = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "7.7.7.2" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    const ownerLogin2Data = (await ownerLogin2.json()) as { user: { devMode?: boolean } };
+    expect(ownerLogin2Data.user.devMode).toBe(true);
+
+    // 3. Regular approved member & delegated admin trying to enable devMode MUST receive 403
+    const regMember = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "7.7.7.3" },
+        body: JSON.stringify({ displayName: "NormalUser", password: "password123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const memberId = ((await regMember.json()) as { user: { id: string } }).user.id;
+    const memberCookie = extractCookie(regMember);
+
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${memberId}/approve`, {
+        method: "POST",
+        headers: { Cookie: ownerCookie1 }
+      }),
+      env
+    );
+
+    const memberDevAttempt = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({ devMode: true })
+      }),
+      env
+    );
+    expect(memberDevAttempt.status).toBe(403);
+
+    // Promote member to delegated admin -> still forbidden from toggling devMode (403)
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${memberId}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie1 },
+        body: JSON.stringify({ role: "admin" })
+      }),
+      env
+    );
+
+    const subAdminLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "7.7.7.4" },
+        body: JSON.stringify({ displayName: "NormalUser", password: "password123" })
+      }),
+      env
+    );
+    const subAdminData = (await subAdminLogin.json()) as { user: { role: string; devMode?: boolean } };
+    expect(subAdminData.user.role).toBe("admin");
+    expect(subAdminData.user.devMode).toBeUndefined();
+    const subAdminCookie = extractCookie(subAdminLogin);
+
+    const subAdminDevAttempt = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: subAdminCookie },
+        body: JSON.stringify({ devMode: true })
+      }),
+      env
+    );
+    expect(subAdminDevAttempt.status).toBe(403);
+
+    // 4. Owner can turn devMode back off
+    const disableRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie1 },
+        body: JSON.stringify({ devMode: false })
+      }),
+      env
+    );
+    expect(disableRes.status).toBe(200);
+    const disableData = (await disableRes.json()) as { user: { devMode?: boolean } };
+    expect(disableData.user.devMode).toBe(false);
+  });
 });
+
 
 

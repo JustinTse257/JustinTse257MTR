@@ -60,7 +60,13 @@ export function SuggestionsView({
   const [mrQuery, setMrQuery] = useState("");
   const [rpOnly1194, setRpOnly1194] = useState(true);
   const [mrHits, setMrHits] = useState<ModrinthSearchHit[]>([]);
+  const [mrTotalHits, setMrTotalHits] = useState(0);
+  const [mrHasMore, setMrHasMore] = useState(false);
+  const [mrSearched, setMrSearched] = useState(false);
+  const [mrActiveQuery, setMrActiveQuery] = useState("");
+  const [mrError, setMrError] = useState("");
   const [mrSearching, setMrSearching] = useState(false);
+  const [mrLoadingMore, setMrLoadingMore] = useState(false);
 
   const [targetName, setTargetName] = useState("");
   const [targetUrl, setTargetUrl] = useState("");
@@ -84,29 +90,84 @@ export function SuggestionsView({
     reqType === "mod-update" && selectedMod && MTR3_WARN_SLUGS.has(selectedMod.slug)
   );
 
+  const clearMrResults = () => {
+    setMrHits([]);
+    setMrTotalHits(0);
+    setMrHasMore(false);
+    setMrSearched(false);
+    setMrActiveQuery("");
+    setMrError("");
+  };
+
+  const handleMrQueryChange = (val: string) => {
+    setMrQuery(val);
+    if (!val.trim()) {
+      clearMrResults();
+    }
+  };
+
   const handleMrSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mrQuery.trim()) return;
+    const q = mrQuery.trim();
+    if (!q) {
+      clearMrResults();
+      return;
+    }
     setMrSearching(true);
+    setMrError("");
     try {
       const res = await api.searchModrinth({
-        q: mrQuery.trim(),
+        q,
         type: reqType === "resourcepack" ? "resourcepack" : "mod",
         only1194: reqType === "resourcepack" ? rpOnly1194 : true,
-        limit: 8
+        limit: 15,
+        offset: 0
       });
       setMrHits(res.hits);
+      setMrTotalHits(res.total_hits);
+      setMrHasMore(res.hasMore);
+      setMrSearched(true);
+      setMrActiveQuery(q);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Search failed", "err");
+      const msg = err instanceof Error ? err.message : "Search failed";
+      setMrError(msg);
+      onToast(msg, "err");
     } finally {
       setMrSearching(false);
+    }
+  };
+
+  const handleMrLoadMore = async () => {
+    if (!mrActiveQuery || mrLoadingMore || !mrHasMore) return;
+    setMrLoadingMore(true);
+    setMrError("");
+    try {
+      const res = await api.searchModrinth({
+        q: mrActiveQuery,
+        type: reqType === "resourcepack" ? "resourcepack" : "mod",
+        only1194: reqType === "resourcepack" ? rpOnly1194 : true,
+        limit: 15,
+        offset: mrHits.length
+      });
+      setMrHits((prev) => {
+        const seen = new Set(prev.map((x) => x.projectId));
+        return [...prev, ...res.hits.filter((x) => !seen.has(x.projectId))];
+      });
+      setMrTotalHits(res.total_hits);
+      setMrHasMore(res.hasMore);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Load more failed";
+      setMrError(msg);
+      onToast(msg, "err");
+    } finally {
+      setMrLoadingMore(false);
     }
   };
 
   const applyHit = (hit: ModrinthSearchHit) => {
     setTargetName(hit.title);
     setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
-    setMrHits([]);
+    clearMrResults();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -270,7 +331,7 @@ export function SuggestionsView({
                     className={`seg-btn ${reqType === tp ? "active" : ""}`}
                     onClick={() => {
                       setReqType(tp);
-                      setMrHits([]);
+                      clearMrResults();
                     }}
                   >
                     {typeLabel(tp)}
@@ -282,21 +343,39 @@ export function SuggestionsView({
               {reqType !== "mod-update" && (
                 <div className="search-box">
                   <form className="search-row" onSubmit={handleMrSearch}>
-                    <input
-                      type="search"
-                      className="input"
-                      value={mrQuery}
-                      onChange={(e) => setMrQuery(e.target.value)}
-                      placeholder={
-                        reqType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder
-                      }
-                    />
+                    <div className="search-input-wrap">
+                      <input
+                        type="text"
+                        className="input search-input-with-clear"
+                        value={mrQuery}
+                        onChange={(e) => handleMrQueryChange(e.target.value)}
+                        placeholder={
+                          reqType === "mod" ? t.modrinthSearchPlaceholder : t.modrinthRpSearchPlaceholder
+                        }
+                      />
+                      {mrQuery.length > 0 && (
+                        <button
+                          type="button"
+                          className="search-clear-btn"
+                          aria-label={t.clearSearchAria}
+                          onClick={() => {
+                            setMrQuery("");
+                            clearMrResults();
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
                     {reqType === "resourcepack" && (
                       <label className="toggle-pill">
                         <input
                           type="checkbox"
                           checked={rpOnly1194}
-                          onChange={(e) => setRpOnly1194(e.target.checked)}
+                          onChange={(e) => {
+                            setRpOnly1194(e.target.checked);
+                            clearMrResults();
+                          }}
                         />
                         <span>{rpOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                       </label>
@@ -307,7 +386,13 @@ export function SuggestionsView({
                     </button>
                   </form>
 
-                  {mrHits.length > 0 && (
+                  {mrError && (
+                    <div className="alert alert-danger" role="alert">
+                      {mrError}
+                    </div>
+                  )}
+
+                  {mrHits.length > 0 ? (
                     <div className="mr-results">
                       {mrHits.map((h) => (
                         <div key={h.projectId} className="mr-hit">
@@ -342,8 +427,28 @@ export function SuggestionsView({
                           </button>
                         </div>
                       ))}
+
+                      <div className="search-footer-bar">
+                        <span className="muted-sm">
+                          {lang === "zh"
+                            ? `已顯示 ${mrHits.length} / ${mrTotalHits} 筆`
+                            : `Showing ${mrHits.length} of ${mrTotalHits}`}
+                        </span>
+                        {mrHasMore && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost btn-nowrap"
+                            disabled={mrLoadingMore}
+                            onClick={handleMrLoadMore}
+                          >
+                            {mrLoadingMore ? t.loadingMore : t.loadMoreBtn}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
+                  ) : mrSearched && !mrSearching && !mrError ? (
+                    <p className="muted-sm">{t.noSearchResults}</p>
+                  ) : null}
                 </div>
               )}
 
