@@ -29,9 +29,12 @@ describe("Service Worker Read-Only Offline Policy", () => {
 
 import {
   clearCachedDisplayUser,
+  clearPendingDevMode,
+  getPendingDevMode,
   hasPendingLogout,
   loadCachedDisplayUser,
   saveCachedDisplayUser,
+  setPendingDevMode,
   setPendingLogout
 } from "../src/client/offlineAuth";
 
@@ -67,15 +70,33 @@ describe("Offline Display User Cache & Pending Logout Queue", () => {
     expect(cached?.avatarDataUrl).toBe("data:image/png;base64,abc");
     expect(cached?.role).toBe("owner");
     expect(cached?.status).toBe("approved");
+    expect(cached?.devMode).toBe(true);
     expect(hasPendingLogout()).toBe(false);
 
-    // Offline logout sets pending_logout and hides cached user
+    // Offline devMode toggle queues pending_dev_mode ("0" / "1") and reflects in cached user
+    expect(getPendingDevMode()).toBeNull();
+    setPendingDevMode(false);
+    expect(store.get("pending_dev_mode")).toBe("0");
+    expect(getPendingDevMode()).toBe(false);
+    expect(loadCachedDisplayUser()?.devMode).toBe(false);
+
+    setPendingDevMode(true);
+    expect(store.get("pending_dev_mode")).toBe("1");
+    expect(getPendingDevMode()).toBe(true);
+    expect(loadCachedDisplayUser()?.devMode).toBe(true);
+
+    clearPendingDevMode();
+    expect(getPendingDevMode()).toBeNull();
+
+    // Clearing cached display user on logout also clears pending_dev_mode
+    setPendingDevMode(false);
+    expect(getPendingDevMode()).toBe(false);
     setPendingLogout(true);
     expect(hasPendingLogout()).toBe(true);
     expect(loadCachedDisplayUser()).toBeNull();
 
-    // Clearing pending_logout & cache leaves clean state
     clearCachedDisplayUser();
+    expect(getPendingDevMode()).toBeNull();
     setPendingLogout(false);
     expect(hasPendingLogout()).toBe(false);
     expect(loadCachedDisplayUser()).toBeNull();

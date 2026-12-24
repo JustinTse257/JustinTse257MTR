@@ -19,9 +19,12 @@ import { SuggestionsView } from "./components/SuggestionsView";
 import { getDict, loadSavedLang, saveLang, SITE_NAMES } from "./i18n";
 import {
   clearCachedDisplayUser,
+  clearPendingDevMode,
+  getPendingDevMode,
   hasPendingLogout,
   loadCachedDisplayUser,
   saveCachedDisplayUser,
+  setPendingDevMode,
   setPendingLogout
 } from "./offlineAuth";
 import { clearOfflineCaches } from "./sw";
@@ -177,6 +180,23 @@ export function App() {
     }
 
     try {
+      const pendingDev = getPendingDevMode();
+      if (pendingDev !== null && (typeof navigator === "undefined" || navigator.onLine)) {
+        try {
+          await api.updateProfile({ devMode: pendingDev });
+          clearPendingDevMode();
+        } catch (syncErr) {
+          if (syncErr instanceof ApiError && syncErr.status === 401) {
+            clearCachedDisplayUser();
+            setUser(null);
+            setUsingCachedUser(false);
+            setPendingMemberCount(0);
+            return null;
+          }
+          // If network still unavailable, fall through to offline fallback below
+        }
+      }
+
       const me = await api.getMe();
       setUser(me.user);
       setUsingCachedUser(false);
@@ -313,13 +333,31 @@ export function App() {
   };
 
   const handleToggleDevMode = async (next: boolean) => {
-    if (!user || user.role !== "owner" || isOffline) return;
+    if (!user || user.role !== "owner") return;
+    const offlineNow = isOffline || (typeof navigator !== "undefined" && !navigator.onLine);
+    if (offlineNow) {
+      const updated: PublicUser = { ...user, devMode: next };
+      setUser(updated);
+      saveCachedDisplayUser(updated);
+      setPendingDevMode(next);
+      showToast(next ? t.devModeOnToast : t.devModeOffToast, "ok");
+      return;
+    }
     try {
       const res = await api.updateProfile({ devMode: next });
+      clearPendingDevMode();
       setUser(res.user);
       saveCachedDisplayUser(res.user);
       showToast(next ? t.devModeOnToast : t.devModeOffToast, "ok");
     } catch (err) {
+      if (!(err instanceof ApiError)) {
+        const updated: PublicUser = { ...user, devMode: next };
+        setUser(updated);
+        saveCachedDisplayUser(updated);
+        setPendingDevMode(next);
+        showToast(next ? t.devModeOnToast : t.devModeOffToast, "ok");
+        return;
+      }
       showToast(err instanceof Error ? err.message : "Failed to toggle Developer Mode", "err");
     }
   };
@@ -825,7 +863,6 @@ export function App() {
                   type="checkbox"
                   className="switch-input"
                   checked={Boolean(user.devMode)}
-                  disabled={isOffline}
                   onChange={(e) => handleToggleDevMode(e.target.checked)}
                 />
               </label>
