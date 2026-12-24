@@ -26,3 +26,58 @@ describe("Service Worker Read-Only Offline Policy", () => {
     expect(shouldCacheOfflineRequest("GET", "https://other.example.com/api/pack", ORIGIN)).toBe(false);
   });
 });
+
+import {
+  clearCachedDisplayUser,
+  hasPendingLogout,
+  loadCachedDisplayUser,
+  saveCachedDisplayUser,
+  setPendingLogout
+} from "../src/client/offlineAuth";
+
+describe("Offline Display User Cache & Pending Logout Queue", () => {
+  it("stores display-only user fields and suppresses cache when pending_logout is set", () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      }
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: mockStorage, configurable: true });
+
+    saveCachedDisplayUser({
+      id: "u1",
+      displayName: "Justin",
+      role: "owner",
+      status: "approved",
+      avatarColor: "#BD013C",
+      avatarDataUrl: "data:image/png;base64,abc",
+      initials: "JU",
+      devMode: true,
+      createdAt: "2026-01-01T00:00:00Z"
+    });
+
+    const cached = loadCachedDisplayUser();
+    expect(cached?.displayName).toBe("Justin");
+    expect(cached?.avatarColor).toBe("#BD013C");
+    expect(cached?.avatarDataUrl).toBe("data:image/png;base64,abc");
+    expect(cached?.role).toBe("owner");
+    expect(cached?.status).toBe("approved");
+    expect(hasPendingLogout()).toBe(false);
+
+    // Offline logout sets pending_logout and hides cached user
+    setPendingLogout(true);
+    expect(hasPendingLogout()).toBe(true);
+    expect(loadCachedDisplayUser()).toBeNull();
+
+    // Clearing pending_logout & cache leaves clean state
+    clearCachedDisplayUser();
+    setPendingLogout(false);
+    expect(hasPendingLogout()).toBe(false);
+    expect(loadCachedDisplayUser()).toBeNull();
+  });
+});

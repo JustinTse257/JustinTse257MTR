@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { Avatar, AVATAR_PALETTE } from "./components/Avatar";
@@ -9,14 +9,21 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   ImageIcon,
-  LockIcon,
   LogOutIcon,
-  RefreshIcon
+  RefreshIcon,
+  WifiOffIcon
 } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
 import { getDict, loadSavedLang, saveLang, SITE_NAMES } from "./i18n";
+import {
+  clearCachedDisplayUser,
+  hasPendingLogout,
+  loadCachedDisplayUser,
+  saveCachedDisplayUser,
+  setPendingLogout
+} from "./offlineAuth";
 import { clearOfflineCaches } from "./sw";
 
 const DEFAULT_CONFIG: PortalConfig = {
@@ -84,18 +91,8 @@ export function App() {
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
+  const [usingCachedUser, setUsingCachedUser] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
-
-  useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
 
   // Toast
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
@@ -135,7 +132,9 @@ export function App() {
         const inv = await api.getPack(force);
         setPack(inv);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "Failed to load pack", "err");
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          showToast(err instanceof Error ? err.message : "Failed to load pack", "err");
+        }
       } finally {
         setLoadingPack(false);
       }
@@ -150,7 +149,9 @@ export function App() {
         const res = await api.listSuggestions(force);
         setSuggestions(res.items);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "Failed to load suggestions", "err");
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          showToast(err instanceof Error ? err.message : "Failed to load suggestions", "err");
+        }
       } finally {
         setLoadingSuggestions(false);
       }
@@ -159,9 +160,27 @@ export function App() {
   );
 
   const loadSession = useCallback(async () => {
+    if (hasPendingLogout()) {
+      clearCachedDisplayUser();
+      setUser(null);
+      setUsingCachedUser(false);
+      setPendingMemberCount(0);
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        try {
+          await api.logout();
+          setPendingLogout(false);
+        } catch {
+          // Keep pending_logout flag until server logout succeeds
+        }
+      }
+      return null;
+    }
+
     try {
       const me = await api.getMe();
       setUser(me.user);
+      setUsingCachedUser(false);
+      saveCachedDisplayUser(me.user);
       if (isStaffUser(me.user)) {
         api
           .adminListUsers()
@@ -171,11 +190,41 @@ export function App() {
         setPendingMemberCount(0);
       }
       return me.user;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearCachedDisplayUser();
+        setUser(null);
+        setUsingCachedUser(false);
+        setPendingMemberCount(0);
+        return null;
+      }
+      const cached = loadCachedDisplayUser();
+      if (cached) {
+        setUser(cached);
+        setUsingCachedUser(true);
+        setPendingMemberCount(0);
+        return cached;
+      }
       setUser(null);
+      setUsingCachedUser(false);
       return null;
     }
   }, []);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOffline(false);
+      void loadSession();
+      void loadPack(false);
+    };
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [loadPack, loadSession]);
 
   useEffect(() => {
     api
@@ -251,6 +300,8 @@ export function App() {
         avatarDataUrl: profileAvatarUrl
       });
       setUser(res.user);
+      setUsingCachedUser(false);
+      saveCachedDisplayUser(res.user);
       setProfileModalOpen(false);
       showToast(t.profileSavedToast, "ok");
       loadSuggestions(false);
@@ -262,10 +313,11 @@ export function App() {
   };
 
   const handleToggleDevMode = async (next: boolean) => {
-    if (!user || user.role !== "owner") return;
+    if (!user || user.role !== "owner" || isOffline) return;
     try {
       const res = await api.updateProfile({ devMode: next });
       setUser(res.user);
+      saveCachedDisplayUser(res.user);
       showToast(next ? t.devModeOnToast : t.devModeOffToast, "ok");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to toggle Developer Mode", "err");
@@ -296,7 +348,10 @@ export function App() {
           password,
           inviteCode: inviteCode.trim() || undefined
         });
+        setPendingLogout(false);
         setUser(res.user);
+        setUsingCachedUser(false);
+        saveCachedDisplayUser(res.user);
         setRegisteredNotice({
           displayName: res.user.displayName,
           zh: res.notifyAdminTextZh,
@@ -307,7 +362,10 @@ export function App() {
         loadSuggestions(false);
       } else {
         const res = await api.login({ displayName: displayName.trim(), password });
+        setPendingLogout(false);
         setUser(res.user);
+        setUsingCachedUser(false);
+        saveCachedDisplayUser(res.user);
         setAuthModalOpen(false);
         setPassword("");
         loadSuggestions(false);
@@ -338,11 +396,25 @@ export function App() {
   };
 
   const handleLogout = async () => {
-    await api.logout().catch(() => {});
+    clearCachedDisplayUser();
     setUser(null);
+    setUsingCachedUser(false);
     setPendingMemberCount(0);
     setProfileModalOpen(false);
     if (page === "admin") setPage("home");
+
+    if (isOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      setPendingLogout(true);
+      showToast(lang === "zh" ? "已離線登出（恢復連線後將自動同步）" : "Signed out offline (will sync when online)", "ok");
+      return;
+    }
+
+    try {
+      await api.logout();
+      setPendingLogout(false);
+    } catch {
+      setPendingLogout(true);
+    }
     loadSuggestions(false);
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
@@ -383,7 +455,7 @@ export function App() {
               {user ? (
                 <button
                   type="button"
-                  className="user-pill user-pill-btn"
+                  className={`user-pill user-pill-btn ${isOffline || usingCachedUser ? "user-pill-offline" : ""}`}
                   onClick={openProfileModal}
                   title={t.profileOpenTitle}
                   aria-label={t.profileOpenTitle}
@@ -437,7 +509,6 @@ export function App() {
                 className={`nav-btn ${page === "admin" ? "active" : ""}`}
                 onClick={() => setPage("admin")}
               >
-                <LockIcon size={14} />
                 <span>{t.navAdmin}</span>
                 {pendingMemberCount > 0 && <span className="red-dot-badge">{pendingMemberCount}</span>}
               </button>
@@ -448,7 +519,8 @@ export function App() {
 
       {isOffline && (
         <div className="offline-banner" role="status" aria-live="polite">
-          {t.offlineBanner}
+          <WifiOffIcon size={15} className="offline-banner-icon" />
+          <span>{t.offlineBanner}</span>
         </div>
       )}
 
@@ -684,6 +756,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-sm btn-secondary btn-nowrap"
+                  disabled={isOffline}
                   onClick={() => avatarFileInputRef.current?.click()}
                 >
                   <ImageIcon size={14} />
@@ -693,6 +766,7 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost btn-nowrap"
+                    disabled={isOffline}
                     onClick={() => setProfileAvatarUrl(null)}
                   >
                     <RefreshIcon size={13} />
@@ -713,6 +787,7 @@ export function App() {
               maxLength={20}
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
+              disabled={isOffline}
               required
             />
           </div>
@@ -731,6 +806,7 @@ export function App() {
                     aria-label={hex}
                     className={`color-swatch ${selected ? "selected" : ""}`}
                     style={{ backgroundColor: hex }}
+                    disabled={isOffline}
                     onClick={() => setProfileColor(hex)}
                   />
                 );
@@ -749,6 +825,7 @@ export function App() {
                   type="checkbox"
                   className="switch-input"
                   checked={Boolean(user.devMode)}
+                  disabled={isOffline}
                   onChange={(e) => handleToggleDevMode(e.target.checked)}
                 />
               </label>
@@ -776,7 +853,7 @@ export function App() {
 
           <div className="profile-modal-actions">
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving}>
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving || isOffline}>
                 {profileSaving ? t.profileSaving : t.profileSaveBtn}
               </button>
               <button
