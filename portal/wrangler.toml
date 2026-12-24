@@ -16,5 +16,5 @@ RELEASE_TAG = "resourcepacks"
 
 [[kv_namespaces]]
 binding = "PORTAL_KV"
-id = "REPLACE_WITH_YOUR_PORTAL_KV_ID"
-preview_id = "REPLACE_WITH_YOUR_PORTAL_KV_PREVIEW_ID"
+id = "e8d8a239bdd543f9870ab512da385abb"
+preview_id = "e8d8a239bdd543f9870ab512da385abb"
