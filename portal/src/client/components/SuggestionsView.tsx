@@ -10,6 +10,17 @@ import type {
 import { api } from "../api";
 import { getDict, MTR3_LOCKED_WARNING, SAFE_RESOURCE_SITES } from "../i18n";
 import { Avatar } from "./Avatar";
+import {
+  AlertIcon,
+  ArrowUpIcon,
+  ClockIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  PackageIcon,
+  RefreshIcon,
+  SearchIcon,
+  ShieldIcon
+} from "./Icons";
 
 interface SuggestionsViewProps {
   lang: Lang;
@@ -45,7 +56,6 @@ export function SuggestionsView({
 }: SuggestionsViewProps) {
   const t = getDict(lang);
 
-  // Submission form state
   const [reqType, setReqType] = useState<SuggestionType>("mod");
   const [mrQuery, setMrQuery] = useState("");
   const [rpOnly1194, setRpOnly1194] = useState(true);
@@ -58,7 +68,6 @@ export function SuggestionsView({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  // Progress board filter
   const [boardFilter, setBoardFilter] = useState<"all" | "mine">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "updated" | "declined">("all");
 
@@ -174,16 +183,18 @@ export function SuggestionsView({
     : "";
 
   const statusBadge = (status: SuggestionItem["status"]) => {
-    switch (status) {
-      case "pending":
-        return <span className="status-badge status-pending">🟡 {t.statusPending}</span>;
-      case "approved":
-        return <span className="status-badge status-approved">🟢 {t.statusApproved}</span>;
-      case "updated":
-        return <span className="status-badge status-updated">🔵 {t.statusUpdated}</span>;
-      case "declined":
-        return <span className="status-badge status-declined">🔴 {t.statusDeclined}</span>;
-    }
+    const labelMap = {
+      pending: t.statusPending,
+      approved: t.statusApproved,
+      updated: t.statusUpdated,
+      declined: t.statusDeclined
+    };
+    return (
+      <span className={`status-badge status-${status}`}>
+        <span className={`status-dot dot-${status}`} aria-hidden="true" />
+        <span>{labelMap[status]}</span>
+      </span>
+    );
   };
 
   const typeLabel = (tp: SuggestionType) => {
@@ -202,23 +213,31 @@ export function SuggestionsView({
           {!user ? (
             <div className="auth-gate">
               <p>{t.suggestNeedLogin}</p>
-              <div className="row-gap">
-                <button type="button" className="btn btn-primary" onClick={() => onOpenAuth("login")}>
+              <div className="row-gap wrap-row">
+                <button type="button" className="btn btn-primary btn-nowrap" onClick={() => onOpenAuth("login")}>
                   {t.submitLogin}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => onOpenAuth("register")}>
+                <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => onOpenAuth("register")}>
                   {t.memberRegisterTitle}
                 </button>
               </div>
             </div>
           ) : isPendingMember ? (
             <div className="alert alert-warn">
-              <strong>⏳ {t.pendingBannerTitle}</strong>
+              <div className="alert-title-row">
+                <ClockIcon size={16} />
+                <strong>{t.pendingBannerTitle}</strong>
+              </div>
               <p>{t.pendingBannerDesc}</p>
               <div className="copy-box-inline">
                 <code className="copy-preview">{notifyAdminMsg}</code>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => onCopy(notifyAdminMsg)}>
-                  {t.copyNotifyAdmin}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary btn-nowrap"
+                  onClick={() => onCopy(notifyAdminMsg)}
+                >
+                  <CopyIcon size={13} />
+                  <span>{t.copyNotifyAdmin}</span>
                 </button>
               </div>
             </div>
@@ -233,7 +252,7 @@ export function SuggestionsView({
               </div>
 
               {/* 3 Request Types */}
-              <div className="seg-control" role="tablist" aria-label="Suggestion Type">
+              <div className="seg-control seg-3" role="tablist" aria-label="Suggestion Type">
                 {(["mod", "resourcepack", "mod-update"] as SuggestionType[]).map((tp) => (
                   <button
                     key={tp}
@@ -251,7 +270,7 @@ export function SuggestionsView({
                 ))}
               </div>
 
-              {/* Built-in Modrinth Search for New Mod / New RP */}
+              {/* Built-in Modrinth Search */}
               {reqType !== "mod-update" && (
                 <div className="search-box">
                   <form className="search-row" onSubmit={handleMrSearch}>
@@ -274,8 +293,9 @@ export function SuggestionsView({
                         <span>{rpOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                       </label>
                     )}
-                    <button type="submit" className="btn btn-secondary" disabled={mrSearching}>
-                      {mrSearching ? "..." : t.searchBtn}
+                    <button type="submit" className="btn btn-secondary btn-nowrap" disabled={mrSearching}>
+                      <SearchIcon size={14} />
+                      <span>{mrSearching ? "..." : t.searchBtn}</span>
                     </button>
                   </form>
 
@@ -286,7 +306,9 @@ export function SuggestionsView({
                           {h.iconUrl ? (
                             <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
                           ) : (
-                            <div className="mr-icon mr-icon-placeholder">📦</div>
+                            <div className="mr-icon mr-icon-placeholder">
+                              <PackageIcon size={18} />
+                            </div>
                           )}
                           <div className="mr-hit-info">
                             <div className="mr-hit-title">
@@ -294,13 +316,18 @@ export function SuggestionsView({
                               {h.latestVersionNumber && (
                                 <span className="version-tag">{h.latestVersionNumber}</span>
                               )}
-                              {h.mtr4Risk && <span className="badge badge-danger">⚠️ {t.mtr4RiskBadge}</span>}
+                              {h.mtr4Risk && (
+                                <span className="badge badge-danger">
+                                  <AlertIcon size={12} />
+                                  <span>{t.mtr4RiskBadge}</span>
+                                </span>
+                              )}
                             </div>
                             <p className="muted-sm line-clamp-2">{h.description}</p>
                           </div>
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-primary btn-nowrap"
                             onClick={() => applyHit(h)}
                           >
                             {t.selectFromSearch}
@@ -312,7 +339,7 @@ export function SuggestionsView({
                 </div>
               )}
 
-              {/* Actual Submission Form */}
+              {/* Submission Form */}
               <form className="stack-sm" onSubmit={handleSubmit}>
                 {reqType === "mod-update" ? (
                   <div className="field">
@@ -350,8 +377,9 @@ export function SuggestionsView({
                 )}
 
                 {showMtr3LockWarning && (
-                  <div className="alert alert-danger" role="alert">
-                    {MTR3_LOCKED_WARNING[lang]}
+                  <div className="alert alert-danger alert-inline" role="alert">
+                    <AlertIcon size={16} className="alert-icon" />
+                    <span>{MTR3_LOCKED_WARNING[lang]}</span>
                   </div>
                 )}
 
@@ -389,7 +417,10 @@ export function SuggestionsView({
 
         {/* Safe Resource Sites Sidebar */}
         <aside className="card safe-sites-card">
-          <h3 className="section-title-sm">🛡️ {t.safeSitesTitle}</h3>
+          <h3 className="section-title-sm icon-heading">
+            <ShieldIcon size={16} />
+            <span>{t.safeSitesTitle}</span>
+          </h3>
           <div className="safe-sites-list">
             {SAFE_RESOURCE_SITES.map((s) => (
               <a key={s.name} href={s.url} target="_blank" rel="noreferrer" className="safe-site-item">
@@ -397,11 +428,14 @@ export function SuggestionsView({
                   <strong>{s.name}</strong>
                   <span className="muted-sm">{lang === "zh" ? s.tagZh : s.tagEn}</span>
                 </div>
-                <span aria-hidden="true">↗</span>
+                <ExternalLinkIcon size={14} />
               </a>
             ))}
           </div>
-          <p className="compat-tip">⚠️ {t.safeSitesTip}</p>
+          <p className="compat-tip">
+            <AlertIcon size={14} className="compat-icon" />
+            <span>{t.safeSitesTip}</span>
+          </p>
         </aside>
       </div>
 
@@ -409,7 +443,7 @@ export function SuggestionsView({
       <section className="card">
         <div className="section-toolbar">
           <h2 className="section-title">{t.boardTitle}</h2>
-          <div className="toolbar-actions">
+          <div className="toolbar-actions board-toolbar-actions">
             {user && (
               <div className="seg-control seg-sm">
                 <button
@@ -435,13 +469,19 @@ export function SuggestionsView({
               aria-label="Filter status"
             >
               <option value="all">{t.filterAll}</option>
-              <option value="pending">🟡 {t.statusPending}</option>
-              <option value="approved">🟢 {t.statusApproved}</option>
-              <option value="updated">🔵 {t.statusUpdated}</option>
-              <option value="declined">🔴 {t.statusDeclined}</option>
+              <option value="pending">{t.statusPending}</option>
+              <option value="approved">{t.statusApproved}</option>
+              <option value="updated">{t.statusUpdated}</option>
+              <option value="declined">{t.statusDeclined}</option>
             </select>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onRefreshSuggestions} disabled={loading}>
-              ↻ {t.refresh}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost btn-nowrap"
+              onClick={onRefreshSuggestions}
+              disabled={loading}
+            >
+              <RefreshIcon size={13} />
+              <span>{t.refresh}</span>
             </button>
           </div>
         </div>
@@ -465,7 +505,8 @@ export function SuggestionsView({
                   <div className="board-item-right">
                     {s.upvotes > 0 && (
                       <span className="upvote-pill">
-                        🔥 +{s.upvotes} {t.upvotesLabel}
+                        <ArrowUpIcon size={12} />
+                        <span>+{s.upvotes} {t.upvotesLabel}</span>
                       </span>
                     )}
                     <div className="submitter-mini">
@@ -478,7 +519,8 @@ export function SuggestionsView({
                 {s.targetUrl && (
                   <p className="board-meta">
                     <a href={s.targetUrl} target="_blank" rel="noreferrer" className="text-link">
-                      {s.targetUrl} ↗
+                      <span>{s.targetUrl}</span>
+                      <ExternalLinkIcon size={12} />
                     </a>
                   </p>
                 )}

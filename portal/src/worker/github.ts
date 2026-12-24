@@ -8,6 +8,7 @@ import type {
   SuggestionStatus,
   SuggestionType
 } from "../shared/types";
+import { putKvWithTtl } from "./kv";
 import { MTR3_LOCKED_SLUGS } from "./modrinth";
 import type { Env } from "./types";
 
@@ -185,7 +186,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     resourcePacks
   };
 
-  await env.PORTAL_KV.put(PACK_CACHE_KEY, JSON.stringify(inventory), { expirationTtl: 60 });
+  await putKvWithTtl(env.PORTAL_KV, PACK_CACHE_KEY, JSON.stringify(inventory), 60);
   return inventory;
 }
 
@@ -340,7 +341,7 @@ export async function listSuggestions(env: Env, forceRefresh = false): Promise<S
     })
   );
 
-  await env.PORTAL_KV.put(SUGGESTIONS_CACHE_KEY, JSON.stringify(items), { expirationTtl: 30 });
+  await putKvWithTtl(env.PORTAL_KV, SUGGESTIONS_CACHE_KEY, JSON.stringify(items), 60);
   return items;
 }
 

@@ -3,15 +3,23 @@ import { SITE_NAMES } from "../src/client/i18n";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
 import { buildAternosTodos, parsePwToml } from "../src/worker/github";
 import { handleApiRequest } from "../src/worker/index";
+import { clampKvTtl, MIN_KV_TTL_SECONDS, putKvWithTtl } from "../src/worker/kv";
 import { detectMtr4Risk } from "../src/worker/modrinth";
 import type { Env } from "../src/worker/types";
 
 class MemoryKV {
   store = new Map<string, string>();
+  recordedTtls: Array<{ key: string; ttl: number }> = [];
   async get(key: string): Promise<string | null> {
     return this.store.has(key) ? this.store.get(key)! : null;
   }
-  async put(key: string, value: string): Promise<void> {
+  async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
+    if (options?.expirationTtl !== undefined) {
+      if (options.expirationTtl < 60) {
+        throw new Error(`KV PUT failed: 400 Invalid expiration_ttl of ${options.expirationTtl}. Expiration TTL must be at least 60.`);
+      }
+      this.recordedTtls.push({ key, ttl: options.expirationTtl });
+    }
     this.store.set(key, value);
   }
   async delete(key: string): Promise<void> {
@@ -419,5 +427,24 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     expect(reg.status).toBe(201);
     expect(webhookCalls.length).toBe(1);
     expect(webhookCalls[0].url).toBe("https://discord.example/public-hook");
+  });
+
+  it("enforces Cloudflare KV minimum expirationTtl >= 60 across helper and suggestions cache", async () => {
+    expect(MIN_KV_TTL_SECONDS).toBe(60);
+    expect(clampKvTtl(30)).toBe(60);
+    expect(clampKvTtl(0)).toBe(60);
+    expect(clampKvTtl(-10)).toBe(60);
+    expect(clampKvTtl(59.1)).toBe(60);
+    expect(clampKvTtl(120)).toBe(120);
+
+    await putKvWithTtl(kv as unknown as KVNamespace, "test:short-ttl", "v", 30);
+    expect(kv.recordedTtls.at(-1)).toEqual({ key: "test:short-ttl", ttl: 60 });
+
+    // GET /api/suggestions caches to KV and must never pass TTL < 60
+    const res = await handleApiRequest(new Request("https://portal.example/api/suggestions"), env);
+    expect(res.status).toBe(200);
+    const sugTtl = kv.recordedTtls.find((r) => r.key.includes("suggestions"));
+    expect(sugTtl).toBeDefined();
+    expect(sugTtl!.ttl).toBeGreaterThanOrEqual(60);
   });
 });

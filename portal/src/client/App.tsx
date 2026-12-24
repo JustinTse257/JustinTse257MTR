@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
 import { api } from "./api";
-import { Avatar } from "./components/Avatar";
 import { AdminDashboard } from "./components/AdminDashboard";
+import { Avatar } from "./components/Avatar";
+import { ClockIcon, CopyIcon, ExternalLinkIcon, LockIcon } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
@@ -37,6 +38,10 @@ export function App() {
   const [loadingPack, setLoadingPack] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [pendingMemberCount, setPendingMemberCount] = useState(0);
+
+  // Easter egg: 5 consecutive clicks on Header Logo within 3 seconds
+  const logoClicksRef = useRef<number[]>([]);
+  const [easterEggOpen, setEasterEggOpen] = useState(false);
 
   // Auth modals
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -152,6 +157,18 @@ export function App() {
     });
   }, [loadPack, loadSession, loadSuggestions]);
 
+  const handleBrandClick = () => {
+    setPage("home");
+    const now = Date.now();
+    const recent = logoClicksRef.current.filter((ts) => now - ts <= 3000);
+    recent.push(now);
+    logoClicksRef.current = recent;
+    if (recent.length >= 5) {
+      logoClicksRef.current = [];
+      setEasterEggOpen(true);
+    }
+  };
+
   const openAuthModal = (tab: "login" | "register" | "admin") => {
     setAuthTab(tab);
     setAuthError("");
@@ -217,16 +234,56 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* Top Navigation */}
+      {/* Clean 2-row Mobile / 1-row Desktop Top Navigation */}
       <header className="topbar">
         <div className="topbar-inner">
-          <div className="brand" onClick={() => setPage("home")} role="button" tabIndex={0}>
-            <span className="brand-emblem" aria-hidden="true">
-              <span className="emblem-bar" />
-            </span>
-            <div>
-              <h1 className="brand-title">{t.siteName}</h1>
-              <span className="brand-sub">MC 1.19.4 · Fabric · MTR 3.2.2</span>
+          <div className="topbar-row-primary">
+            <button
+              type="button"
+              className="brand"
+              onClick={handleBrandClick}
+              aria-label={t.siteName}
+            >
+              <img src="/ftr-badge.png" alt="FTR" className="brand-logo" width={40} height={33} />
+              <span className="brand-text">
+                <span className="brand-title">{t.siteName}</span>
+                <span className="brand-sub">MC 1.19.4 · Fabric · MTR 3.2.2</span>
+              </span>
+            </button>
+
+            <div className="topbar-right">
+              <button
+                type="button"
+                className="lang-toggle"
+                onClick={() => setLang((prev) => (prev === "zh" ? "en" : "zh"))}
+                aria-label="Toggle language"
+              >
+                {lang === "zh" ? "EN" : "繁"}
+              </button>
+
+              {user ? (
+                <div className="user-pill">
+                  <Avatar name={user.displayName} color={user.avatarColor} initials={user.initials} size={26} />
+                  <div className="user-pill-text">
+                    <strong className="user-pill-name">{user.displayName}</strong>
+                    {user.status === "pending" && (
+                      <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
+                    )}
+                  </div>
+                  <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={handleLogout}>
+                    {t.logoutBtn}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-header-login btn-nowrap"
+                  onClick={() => openAuthModal("login")}
+                >
+                  <span className="hide-mobile">{t.loginBtn}</span>
+                  <span className="show-mobile">{t.loginBtnShort}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -236,14 +293,14 @@ export function App() {
               className={`nav-btn ${page === "home" ? "active" : ""}`}
               onClick={() => setPage("home")}
             >
-              {t.navHome}
+              <span>{t.navHome}</span>
             </button>
             <button
               type="button"
               className={`nav-btn ${page === "suggestions" ? "active" : ""}`}
               onClick={() => setPage("suggestions")}
             >
-              {t.navSuggestions}
+              <span>{t.navSuggestions}</span>
             </button>
             {user?.role === "admin" ? (
               <button
@@ -251,45 +308,21 @@ export function App() {
                 className={`nav-btn ${page === "admin" ? "active" : ""}`}
                 onClick={() => setPage("admin")}
               >
-                {t.navAdmin}
+                <LockIcon size={14} />
+                <span>{t.navAdmin}</span>
                 {pendingMemberCount > 0 && <span className="red-dot-badge">{pendingMemberCount}</span>}
               </button>
             ) : (
-              <button type="button" className="nav-btn nav-btn-subtle" onClick={() => openAuthModal("admin")}>
-                🔒 {t.adminLoginBtn}
+              <button
+                type="button"
+                className="nav-btn nav-btn-subtle"
+                onClick={() => openAuthModal("admin")}
+              >
+                <LockIcon size={14} />
+                <span>{t.adminLoginBtn}</span>
               </button>
             )}
           </nav>
-
-          <div className="topbar-right">
-            <button
-              type="button"
-              className="lang-toggle"
-              onClick={() => setLang((prev) => (prev === "zh" ? "en" : "zh"))}
-              aria-label="Toggle language"
-            >
-              {lang === "zh" ? "EN" : "繁中"}
-            </button>
-
-            {user ? (
-              <div className="user-pill">
-                <Avatar name={user.displayName} color={user.avatarColor} initials={user.initials} size={28} />
-                <div className="user-pill-text">
-                  <strong>{user.displayName}</strong>
-                  {user.status === "pending" && (
-                    <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
-                  )}
-                </div>
-                <button type="button" className="btn btn-xs btn-ghost" onClick={handleLogout}>
-                  {t.logoutBtn}
-                </button>
-              </div>
-            ) : (
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => openAuthModal("login")}>
-                {t.loginBtn}
-              </button>
-            )}
-          </div>
         </div>
       </header>
 
@@ -339,10 +372,11 @@ export function App() {
       </main>
 
       <footer className="site-footer">
-        <p>
-          {t.siteName} · Packwiz + unsup ·{" "}
-          <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link">
-            GitHub Repository ↗
+        <p className="footer-row">
+          <span>{t.siteName} · Packwiz + unsup ·</span>
+          <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
+            <span>GitHub Repository</span>
+            <ExternalLinkIcon size={12} />
           </a>
         </p>
       </footer>
@@ -363,7 +397,10 @@ export function App() {
         {registeredNotice ? (
           <div className="stack-md">
             <div className="alert alert-warn">
-              <strong>⏳ {t.registerSuccessTitle}</strong>
+              <div className="alert-title-row">
+                <ClockIcon size={16} />
+                <strong>{t.registerSuccessTitle}</strong>
+              </div>
               <p>{t.registerSuccessNote}</p>
             </div>
             <div className="copy-box">
@@ -372,12 +409,13 @@ export function App() {
             <div className="row-gap wrap-row">
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-primary btn-nowrap"
                 onClick={() => handleCopy(lang === "zh" ? registeredNotice.zh : registeredNotice.en)}
               >
-                📋 {t.copyNotifyAdmin}
+                <CopyIcon size={14} />
+                <span>{t.copyNotifyAdmin}</span>
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setAuthModalOpen(false)}>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setAuthModalOpen(false)}>
                 {t.close}
               </button>
             </div>
@@ -474,6 +512,29 @@ export function App() {
             </form>
           </div>
         )}
+      </ModalDialog>
+
+      {/* Hidden Easter Egg Modal: Full FakeTR Logo */}
+      <ModalDialog
+        open={easterEggOpen}
+        title={t.easterEggTitle}
+        onClose={() => setEasterEggOpen(false)}
+        closeLabel={t.close}
+      >
+        <div className="easter-egg-body">
+          <img
+            src="/ftr-logo.png"
+            alt="心繫古怪每一程 · 千變萬化聯合假鐵路"
+            className="easter-egg-img"
+          />
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setEasterEggOpen(false)}
+          >
+            {t.close}
+          </button>
+        </div>
       </ModalDialog>
 
       {/* Toast */}

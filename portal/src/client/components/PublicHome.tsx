@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from "react";
 import type { Lang, PackInventory, PortalConfig } from "../../shared/types";
 import { getDict } from "../i18n";
+import {
+  AlertIcon,
+  AppleIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  InfoTipIcon,
+  RefreshIcon,
+  WindowsIcon
+} from "./Icons";
 
 interface PublicHomeProps {
   lang: Lang;
@@ -45,14 +54,15 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
       {/* Hero & One-Line Install */}
       <section className="card hero-card">
         <div className="hero-top">
-          <div>
+          <div className="hero-copy">
             <div className="lock-pill">
-              <span className="dot-red" aria-hidden="true" />
-              {t.lockBanner}
+              <AlertIcon size={16} className="lock-pill-icon" />
+              <span>{t.lockBanner}</span>
             </div>
             <h2 className="hero-title">{t.heroTitle}</h2>
             <p className="hero-subtitle">{t.heroSubtitle}</p>
           </div>
+
           <div className="version-specs">
             <div className="spec-box">
               <span className="spec-label">Minecraft</span>
@@ -72,13 +82,17 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
         <div className="install-grid">
           <div className="cmd-card">
             <div className="cmd-header">
-              <span className="cmd-title">🍎 {t.macInstallLabel}</span>
+              <span className="cmd-title">
+                <AppleIcon size={16} />
+                <span>{t.macInstallLabel}</span>
+              </span>
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-primary btn-nowrap"
                 onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
               >
-                {t.copy}
+                <CopyIcon size={13} />
+                <span>{t.copy}</span>
               </button>
             </div>
             <pre className="cmd-code">
@@ -88,13 +102,17 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
 
           <div className="cmd-card">
             <div className="cmd-header">
-              <span className="cmd-title">🪟 {t.winInstallLabel}</span>
+              <span className="cmd-title">
+                <WindowsIcon size={15} />
+                <span>{t.winInstallLabel}</span>
+              </span>
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-primary btn-nowrap"
                 onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
               >
-                {t.copy}
+                <CopyIcon size={13} />
+                <span>{t.copy}</span>
               </button>
             </div>
             <pre className="cmd-code">
@@ -104,17 +122,23 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
         </div>
 
         <div className="hero-footer">
-          <p className="muted-note">💡 {t.closeLauncherTip}</p>
+          <p className="tip-row muted-note">
+            <InfoTipIcon size={15} className="tip-icon" />
+            <span>{t.closeLauncherTip}</span>
+          </p>
           <div className="launcher-links">
             <span className="muted-note">{t.recommendedLaunchers}</span>
             <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
-              Prism Launcher ↗
+              <span>Prism Launcher</span>
+              <ExternalLinkIcon size={12} />
             </a>
             <a href="https://modrinth.com/app" target="_blank" rel="noreferrer" className="chip-link">
-              Modrinth App ↗
+              <span>Modrinth App</span>
+              <ExternalLinkIcon size={12} />
             </a>
             <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
-              Fabric Installer ↗
+              <span>Fabric Installer</span>
+              <ExternalLinkIcon size={12} />
             </a>
           </div>
         </div>
@@ -122,8 +146,8 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
 
       {/* Live Mods & Resource Packs Inventory */}
       <section className="card">
-        <div className="section-toolbar">
-          <div className="tablist" role="tablist" aria-label="Pack Inventory">
+        <div className="section-toolbar pack-toolbar">
+          <div className="tablist pack-tablist" role="tablist" aria-label="Pack Inventory">
             <button
               type="button"
               role="tab"
@@ -131,7 +155,7 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
               className={`tab-btn ${tab === "mods" ? "active" : ""}`}
               onClick={() => setTab("mods")}
             >
-              {t.tabMods}
+              <span>{t.tabMods}</span>
               <span className="count-pill">{pack?.mods.length ?? 0}</span>
             </button>
             <button
@@ -141,22 +165,28 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
               className={`tab-btn ${tab === "rps" ? "active" : ""}`}
               onClick={() => setTab("rps")}
             >
-              {t.tabRps}
+              <span>{t.tabRps}</span>
               <span className="count-pill">{pack?.resourcePacks.length ?? 0}</span>
             </button>
           </div>
 
-          <div className="toolbar-actions">
+          <div className="toolbar-actions pack-toolbar-actions">
             <input
               type="search"
-              className="input input-sm"
+              className="input input-sm pack-search-input"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder={t.searchFilterPlaceholder}
               aria-label={t.searchFilterPlaceholder}
             />
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onRefresh} disabled={loading}>
-              {loading ? t.loading : `↻ ${t.refresh}`}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost btn-nowrap"
+              onClick={onRefresh}
+              disabled={loading}
+            >
+              <RefreshIcon size={13} />
+              <span>{loading ? t.loading : t.refresh}</span>
             </button>
           </div>
         </div>
@@ -165,28 +195,37 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
           <div className="empty-state">{t.loading}</div>
         ) : tab === "mods" ? (
           <div className="inventory-grid">
-            {filteredMods.map((mod) => (
-              <article key={mod.path} className="item-card">
-                <div className="item-card-top">
-                  <h3 className="item-name">{mod.name}</h3>
-                  <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
-                    {mod.side === "client" ? t.sideClient : t.sideBoth}
-                  </span>
-                </div>
-                <p className="item-meta mono">{mod.filename}</p>
-                <div className="item-card-bottom">
-                  <span className="version-tag">{mod.versionLabel}</span>
-                  <div className="item-links">
-                    {mod.mtr3Locked && (
-                      <span className="badge badge-warn-subtle">MTR 3.2.2</span>
-                    )}
-                    <a href={mod.sourceUrl} target="_blank" rel="noreferrer" className="text-link">
-                      {t.sourceLink} ↗
-                    </a>
+            {filteredMods.map((mod) => {
+              const showSeparateFilename =
+                mod.filename.replace(/\.jar$/i, "").toLowerCase() !== mod.versionLabel.toLowerCase();
+              return (
+                <article key={mod.path} className="item-card">
+                  <div className="item-card-top">
+                    <h3 className="item-name">{mod.name}</h3>
+                    <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
+                      {mod.side === "client" ? t.sideClient : t.sideBoth}
+                    </span>
                   </div>
-                </div>
-              </article>
-            ))}
+                  {showSeparateFilename && (
+                    <p className="item-meta mono" title={mod.filename}>
+                      {mod.filename}
+                    </p>
+                  )}
+                  <div className="item-card-bottom">
+                    <span className="version-tag" title={mod.versionLabel}>
+                      {mod.versionLabel}
+                    </span>
+                    <div className="item-links">
+                      {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
+                      <a href={mod.sourceUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
+                        <span>{t.sourceLink}</span>
+                        <ExternalLinkIcon size={12} />
+                      </a>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         ) : filteredRps.length === 0 ? (
           <div className="empty-state">
@@ -202,12 +241,19 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
                     {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                   </span>
                 </div>
-                <p className="item-meta mono">{rp.filename}</p>
+                <p className="item-meta mono" title={rp.filename}>
+                  {rp.filename}
+                </p>
                 <div className="item-card-bottom">
-                  <span className="muted-sm mono">{rp.path}</span>
-                  <a href={rp.sourceUrl} target="_blank" rel="noreferrer" className="text-link">
-                    {t.sourceLink} ↗
-                  </a>
+                  <span className="version-tag" title={rp.path}>
+                    {rp.path}
+                  </span>
+                  <div className="item-links">
+                    <a href={rp.sourceUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
+                      <span>{t.sourceLink}</span>
+                      <ExternalLinkIcon size={12} />
+                    </a>
+                  </div>
                 </div>
               </article>
             ))}

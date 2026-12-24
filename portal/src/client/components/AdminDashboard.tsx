@@ -13,6 +13,24 @@ import type {
 import { api } from "../api";
 import { DECLINE_PRESETS, getDict } from "../i18n";
 import { Avatar } from "./Avatar";
+import {
+  AlertIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  InboxIcon,
+  KeyIcon,
+  ListIcon,
+  PackageIcon,
+  RefreshIcon,
+  RocketIcon,
+  SearchIcon,
+  TrashIcon,
+  UploadIcon,
+  UsersIcon,
+  WrenchIcon
+} from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 
 interface AdminDashboardProps {
@@ -41,16 +59,13 @@ export function AdminDashboard({
   const t = getDict(lang);
   const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(initialTab);
 
-  // Members state
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [usersLoading, setUsersLoading] = useState(false);
 
-  // Batch publish queue
   const [queue, setQueue] = useState<BatchOperation[]>([]);
   const [publishing, setPublishing] = useState(false);
 
-  // Modrinth search state
   const [mrType, setMrType] = useState<"mod" | "resourcepack">("mod");
   const [mrQuery, setMrQuery] = useState("");
   const [mrOnly1194, setMrOnly1194] = useState(true);
@@ -60,7 +75,6 @@ export function AdminDashboard({
   const [mrRpModeMap, setMrRpModeMap] = useState<Record<string, "auto" | "optional">>({});
   const [mrSelected, setMrSelected] = useState<Record<string, boolean>>({});
 
-  // External URL & ZIP upload state
   const [extKind, setExtKind] = useState<"rp_auto" | "rp_optional" | "mod_both" | "mod_client" | "curseforge">("rp_auto");
   const [extUrl, setExtUrl] = useState("");
   const [extName, setExtName] = useState("");
@@ -68,12 +82,10 @@ export function AdminDashboard({
   const [uploadingZip, setUploadingZip] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
-  // Inventory & update checker state
   const [selectedRemovePaths, setSelectedRemovePaths] = useState<Record<string, boolean>>({});
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateItems, setUpdateItems] = useState<ModUpdateCheckItem[]>([]);
 
-  // Modals: Aternos checklist, WhatsApp announcement, Decline reason, Reset password
   const [aternosResult, setAternosResult] = useState<{
     workflowUrl: string;
     aternosTodos: AternosTodoItem[];
@@ -114,7 +126,6 @@ export function AdminDashboard({
     );
   };
 
-  // Member actions
   const handleApproveUser = async (u: PublicUser) => {
     try {
       await api.adminApproveUser(u.id);
@@ -167,7 +178,6 @@ export function AdminDashboard({
     }
   };
 
-  // Modrinth search
   const handleMrSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mrQuery.trim()) return;
@@ -221,7 +231,6 @@ export function AdminDashboard({
     }
   };
 
-  // External URL add
   const handleAddExternal = (e: React.FormEvent) => {
     e.preventDefault();
     const url = extUrl.trim();
@@ -237,7 +246,6 @@ export function AdminDashboard({
     setExtName("");
   };
 
-  // Local .zip upload to GitHub Releases
   const handleZipFile = async (file: File | null | undefined) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".zip")) {
@@ -259,7 +267,6 @@ export function AdminDashboard({
     }
   };
 
-  // Check mod updates
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
     try {
@@ -278,7 +285,6 @@ export function AdminDashboard({
     }
   };
 
-  // Queue selected removals
   const queueBatchRemovals = () => {
     const ops: BatchOperation[] = [];
     for (const m of pack?.mods || []) {
@@ -297,7 +303,6 @@ export function AdminDashboard({
     }
   };
 
-  // Publish batch queue
   const handlePublishBatch = async () => {
     if (queue.length === 0) return;
     setPublishing(true);
@@ -313,7 +318,6 @@ export function AdminDashboard({
     }
   };
 
-  // Resolve player suggestion
   const handleApproveSuggestion = async (s: SuggestionItem, addToQueueAlso: boolean) => {
     const decision = s.type === "mod-update" ? "updated" : "approved";
     try {
@@ -407,7 +411,8 @@ export function AdminDashboard({
               className={`tab-btn ${subTab === "members" ? "active" : ""}`}
               onClick={() => setSubTab("members")}
             >
-              👥 {t.adminTabMembers}
+              <UsersIcon size={15} />
+              <span>{t.adminTabMembers}</span>
               {pendingCount > 0 && <span className="red-dot-badge">{pendingCount}</span>}
             </button>
             <button
@@ -417,7 +422,8 @@ export function AdminDashboard({
               className={`tab-btn ${subTab === "modrinth" ? "active" : ""}`}
               onClick={() => setSubTab("modrinth")}
             >
-              🔍 {t.adminTabModrinth}
+              <SearchIcon size={15} />
+              <span>{t.adminTabModrinth}</span>
             </button>
             <button
               type="button"
@@ -426,7 +432,8 @@ export function AdminDashboard({
               className={`tab-btn ${subTab === "external" ? "active" : ""}`}
               onClick={() => setSubTab("external")}
             >
-              📦 {t.adminTabExternal}
+              <PackageIcon size={15} />
+              <span>{t.adminTabExternal}</span>
             </button>
             <button
               type="button"
@@ -435,7 +442,8 @@ export function AdminDashboard({
               className={`tab-btn ${subTab === "manage" ? "active" : ""}`}
               onClick={() => setSubTab("manage")}
             >
-              🛠️ {t.adminTabManage}
+              <WrenchIcon size={15} />
+              <span>{t.adminTabManage}</span>
             </button>
             <button
               type="button"
@@ -444,7 +452,8 @@ export function AdminDashboard({
               className={`tab-btn ${subTab === "review" ? "active" : ""}`}
               onClick={() => setSubTab("review")}
             >
-              📬 {t.adminTabReview}
+              <InboxIcon size={15} />
+              <span>{t.adminTabReview}</span>
               {pendingSuggestions.length > 0 && <span className="count-pill">{pendingSuggestions.length}</span>}
             </button>
           </div>
@@ -457,8 +466,14 @@ export function AdminDashboard({
               <h2 className="section-title">
                 {t.pendingMembersTitle} ({pendingUsers.length})
               </h2>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={loadUsers} disabled={usersLoading}>
-                ↻ {t.refresh}
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost btn-nowrap"
+                onClick={loadUsers}
+                disabled={usersLoading}
+              >
+                <RefreshIcon size={13} />
+                <span>{t.refresh}</span>
               </button>
             </div>
             {pendingUsers.length === 0 ? (
@@ -474,12 +489,22 @@ export function AdminDashboard({
                         <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
                       </div>
                     </div>
-                    <div className="row-gap">
-                      <button type="button" className="btn btn-sm btn-success" onClick={() => handleApproveUser(u)}>
-                        ✓ {t.approveBtn}
+                    <div className="row-gap wrap-row">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-success btn-nowrap"
+                        onClick={() => handleApproveUser(u)}
+                      >
+                        <CheckIcon size={13} />
+                        <span>{t.approveBtn}</span>
                       </button>
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => handleDeleteUser(u)}>
-                        ✕ {t.rejectDeleteBtn}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger btn-nowrap"
+                        onClick={() => handleDeleteUser(u)}
+                      >
+                        <TrashIcon size={13} />
+                        <span>{t.rejectDeleteBtn}</span>
                       </button>
                     </div>
                   </div>
@@ -507,26 +532,32 @@ export function AdminDashboard({
                         <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
                       </div>
                     </div>
-                    <div className="row-gap">
+                    <div className="row-gap wrap-row">
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost btn-nowrap"
                         onClick={() => {
                           setResetTarget(u);
                           setResetPwd("");
                         }}
                       >
-                        🔑 {t.resetPwdBtn}
+                        <KeyIcon size={13} />
+                        <span>{t.resetPwdBtn}</span>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-secondary"
+                        className="btn btn-sm btn-secondary btn-nowrap"
                         onClick={() => handleToggleUserStatus(u)}
                       >
                         {u.status === "disabled" ? t.enableBtn : t.disableBtn}
                       </button>
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => handleDeleteUser(u)}>
-                        🗑️
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger btn-nowrap"
+                        onClick={() => handleDeleteUser(u)}
+                        aria-label={t.rejectDeleteBtn}
+                      >
+                        <TrashIcon size={13} />
                       </button>
                     </div>
                   </div>
@@ -563,7 +594,7 @@ export function AdminDashboard({
                 </button>
               </div>
               {Object.values(mrSelected).some(Boolean) && (
-                <button type="button" className="btn btn-sm btn-primary" onClick={queueSelectedMr}>
+                <button type="button" className="btn btn-sm btn-primary btn-nowrap" onClick={queueSelectedMr}>
                   + {lang === "zh" ? "將已勾選加入隊列" : "Queue Selected"} (
                   {Object.values(mrSelected).filter(Boolean).length})
                 </button>
@@ -588,8 +619,9 @@ export function AdminDashboard({
                   <span>{mrOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                 </label>
               )}
-              <button type="submit" className="btn btn-primary" disabled={mrLoading}>
-                {mrLoading ? "..." : t.searchBtn}
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={mrLoading}>
+                <SearchIcon size={14} />
+                <span>{mrLoading ? "..." : t.searchBtn}</span>
               </button>
             </form>
 
@@ -605,7 +637,9 @@ export function AdminDashboard({
                   {h.iconUrl ? (
                     <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
                   ) : (
-                    <div className="mr-icon mr-icon-placeholder">📦</div>
+                    <div className="mr-icon mr-icon-placeholder">
+                      <PackageIcon size={18} />
+                    </div>
                   )}
                   <div className="mr-hit-info">
                     <div className="mr-hit-title">
@@ -615,7 +649,8 @@ export function AdminDashboard({
                       {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
                       {h.mtr4Risk && (
                         <span className="badge badge-danger" title={h.mtr4WarningReason}>
-                          ⚠️ {t.mtr4RiskBadge}
+                          <AlertIcon size={12} />
+                          <span>{t.mtr4RiskBadge}</span>
                         </span>
                       )}
                     </div>
@@ -649,7 +684,7 @@ export function AdminDashboard({
                     )}
                     <button
                       type="button"
-                      className="btn btn-sm btn-primary"
+                      className="btn btn-sm btn-primary btn-nowrap"
                       onClick={() => {
                         const op = buildMrOp(h);
                         if (op) pushQueue([op]);
@@ -670,7 +705,7 @@ export function AdminDashboard({
             <section className="card stack-sm">
               <h2 className="section-title">{t.uploadZipTitle}</h2>
               <p className="muted-note">{t.uploadZipHint}</p>
-              <div className="row-gap">
+              <div className="row-gap wrap-row">
                 <label className="muted-sm">
                   {lang === "zh" ? "上傳後自動放入：" : "Queue destination:"}
                 </label>
@@ -706,14 +741,17 @@ export function AdminDashboard({
                     e.currentTarget.value = "";
                   }}
                 />
-                <span>
-                  {uploadingZip
-                    ? lang === "zh"
-                      ? "正在上傳至 GitHub Releases..."
-                      : "Uploading to GitHub Releases..."
-                    : lang === "zh"
-                      ? "⬆️ 點此選擇或拖拉 .zip 資源包檔案到此"
-                      : "⬆️ Click or drag & drop a .zip resource pack here"}
+                <span className="dropzone-inner">
+                  <UploadIcon size={18} />
+                  <span>
+                    {uploadingZip
+                      ? lang === "zh"
+                        ? "正在上傳至 GitHub Releases..."
+                        : "Uploading to GitHub Releases..."
+                      : lang === "zh"
+                        ? "點此選擇或拖拉 .zip 資源包檔案到此"
+                        : "Click or drag & drop a .zip resource pack here"}
+                  </span>
                 </span>
               </label>
             </section>
@@ -770,10 +808,13 @@ export function AdminDashboard({
           <div className="stack-md">
             <section className="card stack-sm">
               <div className="section-toolbar">
-                <h2 className="section-title">🔄 {t.checkUpdatesBtn}</h2>
+                <h2 className="section-title icon-heading">
+                  <RefreshIcon size={16} />
+                  <span>{t.checkUpdatesBtn}</span>
+                </h2>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-primary btn-sm btn-nowrap"
                   onClick={handleCheckUpdates}
                   disabled={checkingUpdates}
                 >
@@ -785,23 +826,28 @@ export function AdminDashboard({
                 <div className="update-list">
                   {updateItems.map((u) => (
                     <div key={u.path} className="update-row">
-                      <div>
-                        <strong>{u.name}</strong>{" "}
-                        <span className={`badge ${u.side === "client" ? "badge-client" : "badge-both"}`}>
-                          {u.side}
-                        </span>
-                        <div className="muted-sm mono">
+                      <div className="update-row-info">
+                        <div className="row-gap wrap-row">
+                          <strong>{u.name}</strong>
+                          <span className={`badge ${u.side === "client" ? "badge-client" : "badge-both"}`}>
+                            {u.side}
+                          </span>
+                        </div>
+                        <div className="muted-sm mono break-word">
                           {u.currentVersionLabel} → {u.latestVersionNumber || "?"}
                         </div>
                       </div>
-                      <div className="row-gap">
+                      <div className="row-gap wrap-row">
                         {u.latestIsMtr4Risk && (
-                          <span className="badge badge-danger">⚠️ {t.mtr4RiskBadge}</span>
+                          <span className="badge badge-danger">
+                            <AlertIcon size={12} />
+                            <span>{t.mtr4RiskBadge}</span>
+                          </span>
                         )}
                         {u.hasSafeUpdate && u.safeUpdateVersionUrl ? (
                           <button
                             type="button"
-                            className="btn btn-sm btn-success"
+                            className="btn btn-sm btn-success btn-nowrap"
                             onClick={() =>
                               pushQueue([
                                 {
@@ -816,12 +862,18 @@ export function AdminDashboard({
                               ])
                             }
                           >
-                            ⬆️ {t.safeUpdateAvailable} ({u.safeUpdateVersionNumber})
+                            <ArrowUpIcon size={13} />
+                            <span>
+                              {t.safeUpdateAvailable} ({u.safeUpdateVersionNumber})
+                            </span>
                           </button>
                         ) : u.hasAnyNewer && u.latestIsMtr4Risk ? (
                           <span className="badge badge-warn-subtle">{t.onlyMtr4Newer}</span>
                         ) : (
-                          <span className="badge badge-neutral">✓ {t.upToDate}</span>
+                          <span className="badge badge-neutral">
+                            <CheckIcon size={12} />
+                            <span>{t.upToDate}</span>
+                          </span>
                         )}
                       </div>
                     </div>
@@ -836,8 +888,15 @@ export function AdminDashboard({
                   {lang === "zh" ? "現有資源包與模組管理" : "Manage Existing Resource Packs & Mods"}
                 </h2>
                 {selectedRemoveCount > 0 && (
-                  <button type="button" className="btn btn-sm btn-danger" onClick={queueBatchRemovals}>
-                    🗑️ {t.deleteSelected} ({selectedRemoveCount})
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger btn-nowrap"
+                    onClick={queueBatchRemovals}
+                  >
+                    <TrashIcon size={13} />
+                    <span>
+                      {t.deleteSelected} ({selectedRemoveCount})
+                    </span>
                   </button>
                 )}
               </div>
@@ -849,7 +908,7 @@ export function AdminDashboard({
                 <div className="member-list">
                   {(pack?.resourcePacks || []).map((rp) => (
                     <div key={rp.path} className="member-row">
-                      <label className="row-gap">
+                      <label className="row-gap check-row-label">
                         <input
                           type="checkbox"
                           checked={Boolean(selectedRemovePaths[rp.path])}
@@ -857,17 +916,17 @@ export function AdminDashboard({
                             setSelectedRemovePaths((prev) => ({ ...prev, [rp.path]: e.target.checked }))
                           }
                         />
-                        <div>
+                        <div className="min-w-0">
                           <strong>{rp.name}</strong>{" "}
                           <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
                             {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                           </span>
-                          <div className="muted-sm mono">{rp.path}</div>
+                          <div className="muted-sm mono break-word">{rp.path}</div>
                         </div>
                       </label>
                       <button
                         type="button"
-                        className="btn btn-sm btn-secondary"
+                        className="btn btn-sm btn-secondary btn-nowrap"
                         onClick={() =>
                           pushQueue([
                             {
@@ -891,7 +950,7 @@ export function AdminDashboard({
               <div className="member-list">
                 {(pack?.mods || []).map((m) => (
                   <label key={m.path} className="member-row">
-                    <div className="row-gap">
+                    <div className="row-gap check-row-label">
                       <input
                         type="checkbox"
                         checked={Boolean(selectedRemovePaths[m.path])}
@@ -899,12 +958,14 @@ export function AdminDashboard({
                           setSelectedRemovePaths((prev) => ({ ...prev, [m.path]: e.target.checked }))
                         }
                       />
-                      <div>
-                        <strong>{m.name}</strong>{" "}
-                        <span className={`badge ${m.side === "client" ? "badge-client" : "badge-both"}`}>
-                          {m.side === "client" ? t.sideClient : t.sideBoth}
-                        </span>
-                        <div className="muted-sm mono">{m.filename}</div>
+                      <div className="min-w-0">
+                        <div className="row-gap wrap-row">
+                          <strong>{m.name}</strong>
+                          <span className={`badge ${m.side === "client" ? "badge-client" : "badge-both"}`}>
+                            {m.side === "client" ? t.sideClient : t.sideBoth}
+                          </span>
+                        </div>
+                        <div className="muted-sm mono break-word">{m.filename}</div>
                       </div>
                     </div>
                     <span className="version-tag">{m.versionLabel}</span>
@@ -918,8 +979,11 @@ export function AdminDashboard({
         {/* 5. Review Player Suggestions */}
         {subTab === "review" && (
           <section className="card stack-md">
-            <h2 className="section-title">
-              📬 {t.adminTabReview} ({pendingSuggestions.length})
+            <h2 className="section-title icon-heading">
+              <InboxIcon size={17} />
+              <span>
+                {t.adminTabReview} ({pendingSuggestions.length})
+              </span>
             </h2>
             {pendingSuggestions.length === 0 ? (
               <p className="muted-note">{lang === "zh" ? "目前沒有待審核嘅玩家建議。" : "No pending suggestions."}</p>
@@ -928,12 +992,17 @@ export function AdminDashboard({
                 {pendingSuggestions.map((s) => (
                   <article key={s.issueNumber} className="board-item">
                     <div className="board-item-head">
-                      <div>
-                        <span className="badge badge-neutral">{s.type}</span>{" "}
+                      <div className="board-item-title-row">
+                        <span className="badge badge-neutral">{s.type}</span>
                         <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
                           #{s.issueNumber} {s.targetName}
                         </a>
-                        {s.upvotes > 0 && <span className="upvote-pill">🔥 +{s.upvotes}</span>}
+                        {s.upvotes > 0 && (
+                          <span className="upvote-pill">
+                            <ArrowUpIcon size={12} />
+                            <span>+{s.upvotes}</span>
+                          </span>
+                        )}
                       </div>
                       <div className="submitter-mini">
                         <Avatar name={s.submitterName} size={22} />
@@ -943,7 +1012,8 @@ export function AdminDashboard({
                     {s.targetUrl && (
                       <p className="board-meta">
                         <a href={s.targetUrl} target="_blank" rel="noreferrer" className="text-link">
-                          {s.targetUrl} ↗
+                          <span>{s.targetUrl}</span>
+                          <ExternalLinkIcon size={12} />
                         </a>
                       </p>
                     )}
@@ -951,27 +1021,29 @@ export function AdminDashboard({
                     <div className="row-gap wrap-row">
                       <button
                         type="button"
-                        className="btn btn-sm btn-success"
+                        className="btn btn-sm btn-success btn-nowrap"
                         onClick={() => handleApproveSuggestion(s, true)}
                       >
-                        ✓ {lang === "zh" ? "批核並加入隊列" : "Approve & Queue"}
+                        <CheckIcon size={13} />
+                        <span>{lang === "zh" ? "批核並加入隊列" : "Approve & Queue"}</span>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-secondary"
+                        className="btn btn-sm btn-secondary btn-nowrap"
                         onClick={() => handleApproveSuggestion(s, false)}
                       >
-                        ✓ {lang === "zh" ? "僅標記通過／已更新" : "Mark Resolved Only"}
+                        <CheckIcon size={13} />
+                        <span>{lang === "zh" ? "僅標記通過／已更新" : "Mark Resolved Only"}</span>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-danger"
+                        className="btn btn-sm btn-danger btn-nowrap"
                         onClick={() => {
                           setDeclineTarget(s);
                           setDeclineReason(DECLINE_PRESETS[0].bilingual);
                         }}
                       >
-                        ✕ {lang === "zh" ? "拒絕" : "Decline"}
+                        {lang === "zh" ? "拒絕" : "Decline"}
                       </button>
                     </div>
                   </article>
@@ -985,11 +1057,14 @@ export function AdminDashboard({
       {/* Persistent Batch Publish Queue Sidebar */}
       <aside className="card queue-sidebar">
         <div className="section-toolbar">
-          <h3 className="section-title-sm">
-            📋 {t.queueTitle} ({queue.length})
+          <h3 className="section-title-sm icon-heading">
+            <ListIcon size={15} />
+            <span>
+              {t.queueTitle} ({queue.length})
+            </span>
           </h3>
           {queue.length > 0 && (
-            <button type="button" className="btn btn-xs btn-ghost" onClick={() => setQueue([])}>
+            <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={() => setQueue([])}>
               {t.clearQueue}
             </button>
           )}
@@ -1021,7 +1096,8 @@ export function AdminDashboard({
           disabled={queue.length === 0 || publishing}
           onClick={handlePublishBatch}
         >
-          {publishing ? t.publishing : `🚀 ${t.publishAllBtn}`}
+          <RocketIcon size={15} />
+          <span>{publishing ? t.publishing : t.publishAllBtn}</span>
         </button>
       </aside>
 
@@ -1035,24 +1111,28 @@ export function AdminDashboard({
         {aternosResult && (
           <div className="stack-md">
             {aternosResult.aternosTodos.length === 0 ? (
-              <div className="alert alert-ok">✅ {t.aternosNoChanges}</div>
+              <div className="alert alert-ok alert-inline">
+                <CheckIcon size={16} />
+                <span>{t.aternosNoChanges}</span>
+              </div>
             ) : (
               <>
                 <p>{t.aternosReminder}</p>
                 <div className="aternos-list">
                   {aternosResult.aternosTodos.map((item, i) => (
                     <div key={i} className="aternos-row">
-                      <div>
+                      <div className="min-w-0">
                         <span className="badge badge-both">{item.action.toUpperCase()}</span>{" "}
                         <strong>{item.name}</strong>
-                        <div className="muted-sm mono">{item.detail}</div>
+                        <div className="muted-sm mono break-word">{item.detail}</div>
                       </div>
                       <button
                         type="button"
-                        className="btn btn-xs btn-ghost"
+                        className="btn btn-xs btn-ghost btn-nowrap"
                         onClick={() => onCopy(item.name)}
                       >
-                        {t.copy}
+                        <CopyIcon size={12} />
+                        <span>{t.copy}</span>
                       </button>
                     </div>
                   ))}
@@ -1060,11 +1140,23 @@ export function AdminDashboard({
               </>
             )}
             <div className="row-gap wrap-row">
-              <a href={config.aternosModsUrl} target="_blank" rel="noreferrer" className="btn btn-primary btn-sm">
-                {t.openAternos} ↗
+              <a
+                href={config.aternosModsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary btn-sm btn-nowrap"
+              >
+                <span>{t.openAternos}</span>
+                <ExternalLinkIcon size={12} />
               </a>
-              <a href={aternosResult.workflowUrl} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
-                {t.openWorkflow} ↗
+              <a
+                href={aternosResult.workflowUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-secondary btn-sm btn-nowrap"
+              >
+                <span>{t.openWorkflow}</span>
+                <ExternalLinkIcon size={12} />
               </a>
             </div>
           </div>
@@ -1081,15 +1173,16 @@ export function AdminDashboard({
         {whatsappModal && (
           <div className="stack-md">
             <textarea className="input textarea mono" rows={8} readOnly value={whatsappModal} />
-            <div className="row-gap">
+            <div className="row-gap wrap-row">
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-primary btn-nowrap"
                 onClick={() => onCopy(whatsappModal, "WhatsApp")}
               >
-                📋 {t.copy}
+                <CopyIcon size={14} />
+                <span>{t.copy}</span>
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setWhatsappModal(null)}>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setWhatsappModal(null)}>
                 {t.close}
               </button>
             </div>
@@ -1128,11 +1221,11 @@ export function AdminDashboard({
               onChange={(e) => setDeclineReason(e.target.value)}
               required
             />
-            <div className="row-gap">
-              <button type="submit" className="btn btn-danger">
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-danger btn-nowrap">
                 {t.confirmDecline}
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setDeclineTarget(null)}>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setDeclineTarget(null)}>
                 {t.cancel}
               </button>
             </div>
@@ -1162,11 +1255,11 @@ export function AdminDashboard({
                 required
               />
             </div>
-            <div className="row-gap">
-              <button type="submit" className="btn btn-primary">
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-primary btn-nowrap">
                 {t.resetPwdBtn}
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setResetTarget(null)}>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setResetTarget(null)}>
                 {t.cancel}
               </button>
             </div>

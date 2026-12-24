@@ -175,6 +175,22 @@ export async function deleteMemberUser(kv: KVNamespace, id: string): Promise<boo
   return true;
 }
 
+export const MIN_KV_TTL_SECONDS = 60;
+
+export function clampKvTtl(ttlSeconds: number): number {
+  if (!Number.isFinite(ttlSeconds)) return MIN_KV_TTL_SECONDS;
+  return Math.max(MIN_KV_TTL_SECONDS, Math.ceil(ttlSeconds));
+}
+
+export async function putKvWithTtl(
+  kv: KVNamespace,
+  key: string,
+  value: string,
+  ttlSeconds: number
+): Promise<void> {
+  await kv.put(key, value, { expirationTtl: clampKvTtl(ttlSeconds) });
+}
+
 export async function checkRateLimit(
   kv: KVNamespace,
   bucket: string,
@@ -210,6 +226,6 @@ export async function checkRateLimit(
   }
 
   timestamps.push(nowSec);
-  await kv.put(key, JSON.stringify(timestamps), { expirationTtl: Math.max(60, windowSeconds) });
+  await putKvWithTtl(kv, key, JSON.stringify(timestamps), windowSeconds);
   return { allowed: true };
 }
