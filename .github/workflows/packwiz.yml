@@ -10,16 +10,23 @@ on:
         options:
           - modrinth_add
           - curseforge_add
+          - url_add_rp_auto
+          - url_add_rp_optional
           - remove
           - refresh_only
       target:
-        description: 'Modrinth/CurseForge 具體版本網址（或 remove 時填 mod 檔名）'
+        description: 'Modrinth/CurseForge 版本網址、資源包直鏈 URL（或 remove 時填 mod 檔名）'
+        required: false
+        type: string
+      name:
+        description: '資源包名稱（僅 url_add_rp_auto / url_add_rp_optional 使用，留空則自動從網址檔名產生）'
         required: false
         type: string
   push:
     branches:
       - main
     paths:
+      - 'config/paxi/resourcepacks/**'
       - 'resourcepacks/**'
       - 'config/**'
       - 'mods/**'
@@ -50,13 +57,28 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           ACTION: ${{ github.event.inputs.action }}
           TARGET: ${{ github.event.inputs.target }}
+          RP_INPUT_NAME: ${{ github.event.inputs.name }}
         run: |
+          set -euo pipefail
           export PATH="$(go env GOPATH)/bin:$PATH"
+
+          derive_rp_name() {
+            python3 -c 'import os,sys,urllib.parse; u=urllib.parse.urlparse(sys.argv[1]); b=urllib.parse.unquote(os.path.basename(u.path.rstrip("/"))); print(os.path.splitext(b)[0] or "resourcepack")' "$1"
+          }
+
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             if [ "$ACTION" = "modrinth_add" ]; then
               packwiz modrinth add -y "$TARGET"
             elif [ "$ACTION" = "curseforge_add" ]; then
               packwiz curseforge add -y "$TARGET"
+            elif [ "$ACTION" = "url_add_rp_auto" ]; then
+              RP_NAME="${RP_INPUT_NAME:-$(derive_rp_name "$TARGET")}"
+              mkdir -p config/paxi/resourcepacks
+              packwiz url add -y --meta-folder config/paxi/resourcepacks "$RP_NAME" "$TARGET"
+            elif [ "$ACTION" = "url_add_rp_optional" ]; then
+              RP_NAME="${RP_INPUT_NAME:-$(derive_rp_name "$TARGET")}"
+              mkdir -p resourcepacks
+              packwiz url add -y --meta-folder resourcepacks "$RP_NAME" "$TARGET"
             elif [ "$ACTION" = "remove" ]; then
               packwiz remove "$TARGET"
             fi

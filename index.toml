@@ -31,6 +31,11 @@ hash = "661f24f73410252591a403c3807e31a8e4df5404fa90a24855fd783a7ba33e0d"
 metafile = true
 
 [[files]]
+file = "mods/paxi.pw.toml"
+hash = "ccb16bea7eba3edae1a2b88a315f87b3745ce2c4c98d4a54a48f2c0fc5842ce3"
+metafile = true
+
+[[files]]
 file = "mods/reality-city-construction.pw.toml"
 hash = "30d9a166680c973730242c0017ac8c21c57198ea97a2ba0f93023068b04ba4db"
 metafile = true
@@ -53,4 +58,9 @@ metafile = true
 [[files]]
 file = "mods/the-tube.pw.toml"
 hash = "6de503eb242f7d25a0eb7c69d97e687c20f27a2337658e6c198c48316910bd56"
+metafile = true
+
+[[files]]
+file = "mods/yungs-api.pw.toml"
+hash = "1bb6dc57d6d5a77e9b07ff1234589ee79aba102597c50c6339605e1047d0486a"
 metafile = true

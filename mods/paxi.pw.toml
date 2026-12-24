@@ -1,0 +1,13 @@
+name = "Paxi"
+filename = "Paxi-1.19.4-Fabric-3.2.0.jar"
+side = "client"
+
+[download]
+url = "https://cdn.modrinth.com/data/CU0PAyzb/versions/t0EvcKWk/Paxi-1.19.4-Fabric-3.2.0.jar"
+hash-format = "sha512"
+hash = "cfcbd9dfc82a7514f7d1a6713b26d200236241744145fe4869562c7ca719e03478b568f09e94f4169250084247f02a97471d650f96e6daf31df84674a0510f8f"
+
+[update]
+[update.modrinth]
+mod-id = "CU0PAyzb"
+version = "t0EvcKWk"

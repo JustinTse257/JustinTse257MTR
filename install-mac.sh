@@ -3,6 +3,7 @@ set -euo pipefail
 
 MC_DIR="$HOME/Library/Application Support/minecraft"
 INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+STATE_FILE="$INST_DIR/last_target.txt"
 PACK_URL="https://justintse257.github.io/JustinTse257MTR/pack.toml"
 MIN_FABRIC_VER="0.18.4"
 DEFAULT_FABRIC_ID="fabric-loader-${MIN_FABRIC_VER}-1.19.4"
@@ -15,13 +16,17 @@ echo ""
 
 mkdir -p "$INST_DIR"
 
-# 繼承原本按鍵設定與伺服器列表（僅當獨立資料夾尚未存在對應檔案時複製，絕不覆蓋玩家之後嘅修改）
-for cfg_file in "options.txt" "servers.dat"; do
-  if [ -f "$MC_DIR/$cfg_file" ] && [ ! -e "$INST_DIR/$cfg_file" ]; then
-    cp -p "$MC_DIR/$cfg_file" "$INST_DIR/$cfg_file"
-    echo "✅ 已從原 Minecraft 目錄繼承 $cfg_file（按鍵設定／伺服器列表）"
-  fi
-done
+# 繼承原本按鍵設定與伺服器列表（僅當目標資料夾尚未存在對應檔案時複製，絕不覆蓋玩家之後嘅修改）
+inherit_user_configs() {
+  local target_dir="$1"
+  local cfg_file
+  for cfg_file in "options.txt" "servers.dat"; do
+    if [ -f "$MC_DIR/$cfg_file" ] && [ ! -e "$target_dir/$cfg_file" ]; then
+      cp -p "$MC_DIR/$cfg_file" "$target_dir/$cfg_file"
+      echo "✅ 已從原 Minecraft 目錄繼承 $cfg_file（按鍵設定／伺服器列表）"
+    fi
+  done
+}
 
 # 偵測真正可用嘅 python3（避免觸發 macOS Xcode Command Line Tools 彈窗）
 HAS_PYTHON3=0
@@ -97,8 +102,7 @@ source=$PACK_URL
 preset=minecraft
 behavior=auto
 EOF
-echo "✅ 已寫入 unsup.jar 與 unsup.ini 到獨立資料夾："
-echo "   $INST_DIR"
+echo "✅ 已準備最新 unsup.jar 與 unsup.ini 到：$INST_DIR"
 
 # 純 Bash 語意版本比較（不依賴 sort -V，兼容所有 macOS 版本）
 ver_cmp() {
@@ -149,8 +153,139 @@ else
   FABRIC_WARN="未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 >= ${MIN_FABRIC_VER}）。"
 fi
 
-# 檢查官方啟動器 launcher_profiles.json（只增改 JustinTse257MTR 項目，絕不動用玩家其他設定檔）
+# 從 /dev/tty 安全讀取互動輸入（支援 curl ... | bash；無 /dev/tty 時回傳失敗自動用預設 0；相容 macOS Bash 3.2）
+TTY_CHOICE=""
+read_tty_choice() {
+  local prompt="$1"
+  local ans=""
+  if ! ( : </dev/tty && : >/dev/tty ) 2>/dev/null; then
+    return 1
+  fi
+  printf '%s' "$prompt" >/dev/tty
+  if ! IFS= read -r ans </dev/tty; then
+    ans=""
+  fi
+  # 去除頭尾空白與 CR
+  ans="${ans//$'\r'/}"
+  ans="${ans#"${ans%%[![:space:]]*}"}"
+  ans="${ans%"${ans##*[![:space:]]}"}"
+  TTY_CHOICE="$ans"
+  return 0
+}
+
+# 檢查官方啟動器 launcher_profiles.json（提供互動選單，預設 0 建立全新獨立安裝檔）
+SELECTED_MODE="standalone"
+SELECTED_PROFILE_NAME="JustinTse257MTR"
+SELECTED_TARGET_DIR="$INST_DIR"
+
 if [ -f "$PROFILES" ]; then
+  # 列出所有現有 profiles：格式為 key\tname\tlastVersionId\tgameDir
+  PROF_LIST=""
+  if [ "$HAS_PYTHON3" -eq 1 ]; then
+    PROF_LIST="$(python3 - "$PROFILES" << 'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8-sig") as f:
+    data = json.load(f)
+profiles = data.get("profiles") if isinstance(data, dict) else {}
+if not isinstance(profiles, dict):
+    profiles = {}
+def clean(s):
+    return str(s or "").replace("\t", " ").replace("\n", " ").replace("\r", " ")
+items = []
+for k, v in profiles.items():
+    if not isinstance(v, dict):
+        continue
+    name = clean(v.get("name") or k)
+    ver = clean(v.get("lastVersionId") or "未設定")
+    gdir = clean(v.get("gameDir") or "")
+    items.append((name.lower(), clean(k), name, ver, gdir))
+items.sort(key=lambda x: (x[0], x[1]))
+for _, k, name, ver, gdir in items:
+    print(f"{k}\t{name}\t{ver}\t{gdir}")
+PY
+)"
+  else
+    PROF_LIST="$(osascript -l JavaScript - "$PROFILES" << 'JXA'
+ObjC.import("Foundation");
+function clean(s) { return String(s || "").replace(/[\t\r\n]+/g, " "); }
+function run(argv) {
+  var raw = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null);
+  var data = JSON.parse(raw.js.replace(/^\uFEFF/, ""));
+  var profiles = (data && typeof data.profiles === "object" && data.profiles) ? data.profiles : {};
+  var keys = Object.keys(profiles).filter(function(k) { return profiles[k] && typeof profiles[k] === "object"; });
+  keys.sort(function(a, b) {
+    var na = clean(profiles[a].name || a).toLowerCase();
+    var nb = clean(profiles[b].name || b).toLowerCase();
+    return na < nb ? -1 : (na > nb ? 1 : (a < b ? -1 : 1));
+  });
+  return keys.map(function(k) {
+    var v = profiles[k];
+    return [clean(k), clean(v.name || k), clean(v.lastVersionId || "未設定"), clean(v.gameDir || "")].join("\t");
+  }).join("\n");
+}
+JXA
+)"
+  fi
+
+  declare -a PROF_KEYS=()
+  declare -a PROF_NAMES=()
+  declare -a PROF_VERS=()
+  declare -a PROF_DIRS=()
+
+  if [ -n "$PROF_LIST" ]; then
+    while IFS=$'\t' read -r pk pn pv pd; do
+      [ -z "$pk" ] && continue
+      PROF_KEYS+=("$pk")
+      PROF_NAMES+=("$pn")
+      PROF_VERS+=("$pv")
+      PROF_DIRS+=("$pd")
+    done <<< "$PROF_LIST"
+  fi
+
+  echo ""
+  echo "偵測到官方 Minecraft 啟動器安裝檔（profiles），請揀選要配置嘅目標："
+  echo "  [0] 建立全新獨立安裝檔 JustinTse257MTR（推薦，直接按 Enter 預設）"
+  idx=1
+  for ((i = 0; i < ${#PROF_KEYS[@]}; i++)); do
+    dir_label="${PROF_DIRS[$i]}"
+    if [ -z "$dir_label" ]; then
+      dir_label="預設根目錄 (.minecraft)"
+    fi
+    echo "  [$idx] ${PROF_NAMES[$i]} (版本: ${PROF_VERS[$i]} | 目錄: $dir_label)"
+    idx=$((idx + 1))
+  done
+  echo ""
+
+  CHOSEN_IDX=0
+  if [ "${#PROF_KEYS[@]}" -gt 0 ]; then
+    MAX_IDX="${#PROF_KEYS[@]}"
+    ATTEMPT=0
+    while [ "$ATTEMPT" -lt 3 ]; do
+      if read_tty_choice "請輸入編號 [0-$MAX_IDX，直接按 Enter 預設 0]: "; then
+        RAW_CHOICE="$TTY_CHOICE"
+        if [ -z "$RAW_CHOICE" ] || [ "$RAW_CHOICE" = "0" ]; then
+          CHOSEN_IDX=0
+          break
+        elif [[ "$RAW_CHOICE" =~ ^[0-9]+$ ]] && [ "$RAW_CHOICE" -ge 1 ] && [ "$RAW_CHOICE" -le "$MAX_IDX" ]; then
+          CHOSEN_IDX="$RAW_CHOICE"
+          break
+        else
+          echo "⚠️  輸入無效「$RAW_CHOICE」，請輸入 0 至 $MAX_IDX 之間嘅數字。"
+          ATTEMPT=$((ATTEMPT + 1))
+        fi
+      else
+        echo "ℹ️  偵測到非互動終端（無 /dev/tty），自動採用預設選項 [0]。"
+        CHOSEN_IDX=0
+        break
+      fi
+    done
+    if [ "$ATTEMPT" -ge 3 ]; then
+      echo "ℹ️  多次輸入無效，自動採用安全預設選項 [0]。"
+      CHOSEN_IDX=0
+    fi
+  fi
+
+  # 保留 launcher_profiles.json.bak 備份（首次保留原始 .bak，之後加時間戳避免覆蓋原備份）
   if [ ! -f "$PROFILES.bak" ]; then
     cp -p "$PROFILES" "$PROFILES.bak"
   else
@@ -158,8 +293,15 @@ if [ -f "$PROFILES" ]; then
   fi
 
   TMP_PROF="$PROFILES.tmp.$$"
-  if [ "$HAS_PYTHON3" -eq 1 ]; then
-    python3 - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'PY'
+
+  if [ "$CHOSEN_IDX" -eq 0 ]; then
+    SELECTED_MODE="standalone"
+    SELECTED_PROFILE_NAME="JustinTse257MTR"
+    SELECTED_TARGET_DIR="$INST_DIR"
+    inherit_user_configs "$INST_DIR"
+
+    if [ "$HAS_PYTHON3" -eq 1 ]; then
+      python3 - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'PY'
 import datetime, json, sys
 inst_dir, prof_path, tmp_path, fabric_ver = sys.argv[1:5]
 with open(prof_path, "r", encoding="utf-8-sig") as f:
@@ -188,14 +330,13 @@ with open(tmp_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
-  else
-    osascript -l JavaScript - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'JXA'
+    else
+      osascript -l JavaScript - "$INST_DIR" "$PROFILES" "$TMP_PROF" "$FABRIC_VER" << 'JXA'
 ObjC.import("Foundation");
 function run(argv) {
   var instDir = argv[0], profPath = argv[1], tmpPath = argv[2], fabricVer = argv[3];
   var raw = $.NSString.stringWithContentsOfFileEncodingError(profPath, $.NSUTF8StringEncoding, null);
-  var str = raw.js.replace(/^\uFEFF/, "");
-  var data = JSON.parse(str);
+  var data = JSON.parse(raw.js.replace(/^\uFEFF/, ""));
   if (!data || typeof data !== "object") data = {};
   if (!data.profiles || typeof data.profiles !== "object") data.profiles = {};
   var now = new Date().toISOString();
@@ -215,11 +356,98 @@ function run(argv) {
   $.NSString.stringWithString(out).writeToFileAtomicallyEncodingError(tmpPath, true, $.NSUTF8StringEncoding, null);
 }
 JXA
+    fi
+    mv -f "$TMP_PROF" "$PROFILES"
+    echo "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FABRIC_VER)"
+  else
+    ARR_IDX=$((CHOSEN_IDX - 1))
+    SEL_KEY="${PROF_KEYS[$ARR_IDX]}"
+    SEL_NAME="${PROF_NAMES[$ARR_IDX]}"
+    SEL_VER="${PROF_VERS[$ARR_IDX]}"
+    SEL_GDIR="${PROF_DIRS[$ARR_IDX]}"
+    SELECTED_MODE="existing"
+    SELECTED_PROFILE_NAME="$SEL_NAME"
+
+    IS_ROOT_MC=0
+    if [ -z "$SEL_GDIR" ]; then
+      SELECTED_TARGET_DIR="$MC_DIR"
+      IS_ROOT_MC=1
+    else
+      SELECTED_TARGET_DIR="$SEL_GDIR"
+    fi
+
+    mkdir -p "$SELECTED_TARGET_DIR"
+    SRC_REAL="$(cd "$INST_DIR" && pwd -P)"
+    DST_REAL="$(cd "$SELECTED_TARGET_DIR" && pwd -P)"
+    if [ "$SRC_REAL" != "$DST_REAL" ]; then
+      cp -f "$SRC_REAL/unsup.jar" "$DST_REAL/unsup.jar"
+      cp -f "$SRC_REAL/unsup.ini" "$DST_REAL/unsup.ini"
+    fi
+
+    # 僅在所選 profile 的 javaArgs 安全補上 -javaagent:unsup.jar（避免重複，保留原有參數，不動其他 profiles）
+    if [ "$HAS_PYTHON3" -eq 1 ]; then
+      python3 - "$PROFILES" "$TMP_PROF" "$SEL_KEY" << 'PY'
+import json, re, sys
+prof_path, tmp_path, sel_key = sys.argv[1:4]
+with open(prof_path, "r", encoding="utf-8-sig") as f:
+    data = json.load(f)
+profile = data.get("profiles", {}).get(sel_key)
+if not isinstance(profile, dict):
+    sys.exit("Selected profile not found")
+cur_args = str(profile.get("javaArgs") or "").strip()
+if not cur_args:
+    new_args = "-javaagent:unsup.jar -Xmx4G"
+elif re.search(r'(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)', cur_args):
+    new_args = cur_args
+else:
+    new_args = "-javaagent:unsup.jar " + cur_args
+profile["javaArgs"] = new_args
+with open(tmp_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+    else
+      osascript -l JavaScript - "$PROFILES" "$TMP_PROF" "$SEL_KEY" << 'JXA'
+ObjC.import("Foundation");
+function run(argv) {
+  var profPath = argv[0], tmpPath = argv[1], selKey = argv[2];
+  var raw = $.NSString.stringWithContentsOfFileEncodingError(profPath, $.NSUTF8StringEncoding, null);
+  var data = JSON.parse(raw.js.replace(/^\uFEFF/, ""));
+  var profile = data.profiles[selKey];
+  var curArgs = String(profile.javaArgs || "").trim();
+  var hasAgent = /(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)/.test(curArgs);
+  if (!curArgs) {
+    profile.javaArgs = "-javaagent:unsup.jar -Xmx4G";
+  } else if (!hasAgent) {
+    profile.javaArgs = "-javaagent:unsup.jar " + curArgs;
+  }
+  var out = JSON.stringify(data, null, 2) + "\n";
+  $.NSString.stringWithString(out).writeToFileAtomicallyEncodingError(tmpPath, true, $.NSUTF8StringEncoding, null);
+}
+JXA
+    fi
+    mv -f "$TMP_PROF" "$PROFILES"
+
+    echo "✅ 已為現有安裝檔「$SEL_NAME」設定自動更新（已安全補上 -javaagent:unsup.jar）"
+    echo "   目標目錄：$DST_REAL"
+    if [ "$IS_ROOT_MC" -eq 1 ]; then
+      echo ""
+      echo "⚠️  注意：此安裝檔未設定獨立 gameDir，已使用預設根目錄 ($DST_REAL)。"
+      echo "   👉 若你嘅 mods/ 內之前裝過舊版 NTE（MTR-NTE-*.jar），請先手動清走舊版 NTE，"
+      echo "      以免與本伺服器使用嘅 ANTE 撞 Mod ID（mtrsteamloco）導致啟動失敗！"
+    elif [ -d "$DST_REAL/mods" ] && ls "$DST_REAL/mods"/*NTE* >/dev/null 2>&1; then
+      echo ""
+      echo "⚠️  提醒：偵測到目標目錄 mods/ 內可能有舊版 NTE，請先清走舊版 NTE 免與 ANTE 撞 Mod ID（mtrsteamloco）！"
+    fi
+    if [[ "$SEL_VER" != fabric-loader-*-1.19.4 ]]; then
+      echo "⚠️  提醒：此安裝檔目前綁定版本為「$SEL_VER」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader >= $MIN_FABRIC_VER。"
+    fi
   fi
 
-  mv -f "$TMP_PROF" "$PROFILES"
-  echo "✅ 官方啟動器已新增獨立安裝檔 JustinTse257MTR ($FABRIC_VER)"
+  # 記錄本次所選目錄作為桌面更新器預設記憶路徑
+  printf '%s\n' "$(cd "$SELECTED_TARGET_DIR" && pwd -P)" > "$STATE_FILE"
 else
+  inherit_user_configs "$INST_DIR"
   echo "ℹ️  未偵測到官方啟動器設定檔 ($PROFILES)。"
   echo "   若你使用 Prism Launcher / HMCL / TLauncher 等第三方啟動器，此屬正常現象，請使用桌面更新器同步獨立資料夾。"
 fi
@@ -231,7 +459,7 @@ if [ -n "$FABRIC_WARN" ]; then
   echo "   👉 https://fabricmc.net/use/installer/"
 fi
 
-# 建立桌面一鍵更新腳本（內置自動尋找 Java Runtime、空白路徑保護、防覆蓋原有 Mod 確認）
+# 建立桌面一鍵更新腳本（記憶上次同步路徑、自動尋找 Java Runtime、空白路徑保護、防覆蓋原有 Mod 確認）
 DESKTOP_DIR="$HOME/Desktop"
 mkdir -p "$DESKTOP_DIR"
 SHORTCUT="$DESKTOP_DIR/更新JustinTse257MTR.command"
@@ -242,6 +470,7 @@ set -u
 
 MC_DIR="$HOME/Library/Application Support/minecraft"
 DEFAULT_INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+STATE_FILE="$DEFAULT_INST_DIR/last_target.txt"
 
 find_java() {
   # 1. 檢查 JAVA_HOME
@@ -310,7 +539,8 @@ find_java() {
 
 clean_dragged_path() {
   local p="$1"
-  # 移除頭尾空白
+  # 移除頭尾空白與 CR
+  p="${p//$'\r'/}"
   p="${p#"${p%%[![:space:]]*}"}"
   p="${p%"${p##*[![:space:]]}"}"
   # 移除成對單引號或雙引號
@@ -326,20 +556,34 @@ clean_dragged_path() {
   printf '%s' "$p"
 }
 
+# 讀取上次同步記錄嘅路徑
+LAST_TARGET=""
+if [ -f "$STATE_FILE" ]; then
+  IFS= read -r LAST_TARGET < "$STATE_FILE" || LAST_TARGET=""
+  LAST_TARGET="${LAST_TARGET//$'\r'/}"
+fi
+
+FALLBACK_DIR="$DEFAULT_INST_DIR"
 echo "=== JustinTse257MTR 通用 Mod 與資源包更新器 (macOS) ==="
-echo "預設獨立資料夾：$DEFAULT_INST_DIR"
-echo "（絕不會影響或覆蓋你原本嘅 Minecraft 存檔同其他實例 Mod）"
+if [ -n "$LAST_TARGET" ]; then
+  FALLBACK_DIR="$LAST_TARGET"
+  echo "上次同步資料夾：$LAST_TARGET"
+  echo "（直接按 Enter 沿用上次資料夾，或拖入新嘅遊戲資料夾覆蓋）"
+else
+  echo "預設獨立資料夾：$DEFAULT_INST_DIR"
+  echo "（絕不會影響或覆蓋你原本嘅 Minecraft 存檔同其他實例 Mod）"
+fi
 echo ""
-IFS= read -r -p "直接按 Enter 同步至預設獨立資料夾，或拖入第三方啟動器嘅獨立遊戲資料夾: " RAW_TARGET
+IFS= read -r -p "請按 Enter 繼續，或拖入目標遊戲資料夾: " RAW_TARGET
 
 if [ -z "$RAW_TARGET" ]; then
-  TARGET="$DEFAULT_INST_DIR"
+  TARGET="$FALLBACK_DIR"
 else
   TARGET="$(clean_dragged_path "$RAW_TARGET")"
 fi
 
 if [ -z "$TARGET" ]; then
-  TARGET="$DEFAULT_INST_DIR"
+  TARGET="$FALLBACK_DIR"
 fi
 
 mkdir -p "$TARGET"
@@ -384,8 +628,10 @@ echo "正在同步 Mod 與資源包到：$DST_REAL"
 echo ""
 
 if (cd "$DST_REAL" && "$JAVA_BIN" -jar "unsup.jar"); then
+  mkdir -p "$DEFAULT_INST_DIR"
+  printf '%s\n' "$DST_REAL" > "$STATE_FILE"
   echo ""
-  echo "✅ 同步完成！現在可以關閉此視窗並開啟遊戲。"
+  echo "✅ 同步完成！已記憶此次資料夾路徑，下次直接按 Enter 即可快速更新。"
 else
   echo ""
   echo "❌ 同步過程發生錯誤，請檢查上方訊息及網路連線。"
@@ -397,5 +643,9 @@ chmod +x "$SHORTCUT"
 
 echo ""
 echo "✅ 全部設定完成！"
-echo "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，不覆蓋原有存檔／Mod）。"
-echo "   - 其他啟動器：雙擊桌面「更新JustinTse257MTR.command」即可一鍵同步。"
+if [ "$SELECTED_MODE" = "existing" ]; then
+  echo "   - 官方啟動器：重開啟動器後直接啟動「$SELECTED_PROFILE_NAME」即可自動同步。"
+else
+  echo "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，不覆蓋原有存檔／Mod）。"
+fi
+echo "   - 其他啟動器：雙擊桌面「更新JustinTse257MTR.command」即可一鍵同步（自動記憶上次路徑）。"

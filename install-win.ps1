@@ -37,8 +37,24 @@ function Compare-SemVer {
     return 0
 }
 
+function Copy-InheritedConfigs {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceMcDir,
+        [Parameter(Mandatory = $true)][string]$TargetDir
+    )
+    foreach ($CfgFile in @("options.txt", "servers.dat")) {
+        $SrcCfg = Join-Path $SourceMcDir $CfgFile
+        $DstCfg = Join-Path $TargetDir $CfgFile
+        if ((Test-Path -LiteralPath $SrcCfg -PathType Leaf) -and (-not (Test-Path -LiteralPath $DstCfg))) {
+            Copy-Item -LiteralPath $SrcCfg -Destination $DstCfg
+            Write-Host "✅ 已從原 .minecraft 目錄繼承 $CfgFile（按鍵設定／伺服器列表）" -ForegroundColor Green
+        }
+    }
+}
+
 $McDir = Join-Path $env:APPDATA ".minecraft"
 $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
+$StateFile = Join-Path $InstDir "last_target.txt"
 $PackUrl = "https://justintse257.github.io/JustinTse257MTR/pack.toml"
 $MinFabricVer = "0.18.4"
 $DefaultFabricId = "fabric-loader-$MinFabricVer-1.19.4"
@@ -49,16 +65,6 @@ Write-Host "    (Tip: Please close your Minecraft Launcher completely before con
 Write-Host ""
 
 New-Item -ItemType Directory -Force -Path $InstDir | Out-Null
-
-# 繼承原本按鍵設定與伺服器列表（僅當獨立資料夾尚未存在對應檔案時複製，絕不覆蓋玩家之後嘅修改）
-foreach ($CfgFile in @("options.txt", "servers.dat")) {
-    $SrcCfg = Join-Path $McDir $CfgFile
-    $DstCfg = Join-Path $InstDir $CfgFile
-    if ((Test-Path -LiteralPath $SrcCfg -PathType Leaf) -and (-not (Test-Path -LiteralPath $DstCfg))) {
-        Copy-Item -LiteralPath $SrcCfg -Destination $DstCfg
-        Write-Host "✅ 已從原 .minecraft 目錄繼承 $CfgFile（按鍵設定／伺服器列表）" -ForegroundColor Green
-    }
-}
 
 Write-Host "正在查詢並下載最新 unsup 自動更新器..."
 $Headers = @{ "User-Agent" = "JustinTse257MTR-Installer/1.0" }
@@ -100,7 +106,7 @@ $UnsupIniContent = @(
 $UnsupIniContent += "`n"
 Write-Utf8NoBom -Path (Join-Path $InstDir "unsup.ini") -Content $UnsupIniContent
 
-Write-Host "✅ 已寫入 unsup.jar 與 unsup.ini（UTF-8 無 BOM）到獨立資料夾：" -ForegroundColor Green
+Write-Host "✅ 已準備最新 unsup.jar 與 unsup.ini（UTF-8 無 BOM）到：" -ForegroundColor Green
 Write-Host "   $InstDir"
 
 # 尋找已安裝且版本最高嘅 Fabric Loader (Minecraft 1.19.4)
@@ -136,16 +142,13 @@ if (Test-Path -LiteralPath $VersionsDir) {
     $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 >= $MinFabricVer）。"
 }
 
-# 更新官方啟動器 launcher_profiles.json（純 TLauncher / Prism 用戶若無此檔則友善略過）
+# 更新官方啟動器 launcher_profiles.json（提供互動選單，預設 0 建立全新獨立安裝檔）
+$SelectedMode = "standalone"
+$SelectedProfileName = "JustinTse257MTR"
+$SelectedTargetDir = $InstDir
 $ProfPath = Join-Path $McDir "launcher_profiles.json"
-if (Test-Path -LiteralPath $ProfPath) {
-    $BakPath = "$ProfPath.bak"
-    if (Test-Path -LiteralPath $BakPath) {
-        $Stamp = Get-Date -Format "yyyyMMddHHmmss"
-        $BakPath = "$ProfPath.bak.$Stamp"
-    }
-    Copy-Item -LiteralPath $ProfPath -Destination $BakPath -Force
 
+if (Test-Path -LiteralPath $ProfPath) {
     # 以明確 UTF-8 讀取，避免中文系統預設編碼破壞玩家現有安裝檔名稱
     $RawJson = [System.IO.File]::ReadAllText($ProfPath, [System.Text.Encoding]::UTF8)
     $Data = $RawJson | ConvertFrom-Json
@@ -156,28 +159,166 @@ if (Test-Path -LiteralPath $ProfPath) {
         $Data | Add-Member -NotePropertyName "profiles" -NotePropertyValue ([PSCustomObject]@{}) -Force
     }
 
-    $Now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z")
-    $Created = $Now
-    if (($Data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $Data.profiles.JustinTse257MTR.created) {
-        $Created = $Data.profiles.JustinTse257MTR.created
+    $ProfileEntries = @()
+    foreach ($prop in $Data.profiles.PSObject.Properties) {
+        if ($prop.Value -and ($prop.Value -is [PSCustomObject])) {
+            $pName = if ($prop.Value.name) { [string]$prop.Value.name } else { [string]$prop.Name }
+            $pVer = if ($prop.Value.lastVersionId) { [string]$prop.Value.lastVersionId } else { "未設定" }
+            $pDir = if ($prop.Value.gameDir) { [string]$prop.Value.gameDir } else { "" }
+            $ProfileEntries += [PSCustomObject]@{
+                Key           = [string]$prop.Name
+                Name          = $pName
+                LastVersionId = $pVer
+                GameDir       = $pDir
+                SortKey       = $pName.ToLowerInvariant()
+            }
+        }
+    }
+    $ProfileEntries = @($ProfileEntries | Sort-Object SortKey, Key)
+
+    Write-Host ""
+    Write-Host "偵測到官方 Minecraft 啟動器安裝檔（profiles），請揀選要配置嘅目標：" -ForegroundColor Cyan
+    Write-Host "  [0] 建立全新獨立安裝檔 JustinTse257MTR（推薦，直接按 Enter 預設）" -ForegroundColor Green
+    for ($i = 0; $i -lt $ProfileEntries.Count; $i++) {
+        $entry = $ProfileEntries[$i]
+        $dirLabel = if ($entry.GameDir) { $entry.GameDir } else { "預設根目錄 (.minecraft)" }
+        Write-Host ("  [{0}] {1} (版本: {2} | 目錄: {3})" -f ($i + 1), $entry.Name, $entry.LastVersionId, $dirLabel)
+    }
+    Write-Host ""
+
+    $ChosenIdx = 0
+    if ($ProfileEntries.Count -gt 0) {
+        $IsInteractive = $true
+        try {
+            if ([Console]::IsInputRedirected) { $IsInteractive = $false }
+        } catch {
+            $IsInteractive = $false
+        }
+
+        if (-not $IsInteractive) {
+            Write-Host "ℹ️  偵測到非互動環境，自動採用預設選項 [0]。" -ForegroundColor Yellow
+        } else {
+            $MaxIdx = $ProfileEntries.Count
+            $Attempt = 0
+            while ($Attempt -lt 3) {
+                $RawChoice = Read-Host "請輸入編號 [0-$MaxIdx，直接按 Enter 預設 0]"
+                if ($null -eq $RawChoice) {
+                    $ChosenIdx = 0
+                    break
+                }
+                $Trimmed = $RawChoice.Trim()
+                if ($Trimmed -eq "" -or $Trimmed -eq "0") {
+                    $ChosenIdx = 0
+                    break
+                } elseif ($Trimmed -match '^\d+$') {
+                    $Num = [int]$Trimmed
+                    if ($Num -ge 1 -and $Num -le $MaxIdx) {
+                        $ChosenIdx = $Num
+                        break
+                    }
+                }
+                Write-Host "⚠️  輸入無效「$Trimmed」，請輸入 0 至 $MaxIdx 之間嘅數字。" -ForegroundColor Yellow
+                $Attempt++
+            }
+            if ($Attempt -ge 3) {
+                Write-Host "ℹ️  多次輸入無效，自動採用安全預設選項 [0]。" -ForegroundColor Yellow
+                $ChosenIdx = 0
+            }
+        }
     }
 
-    $NewProfile = [PSCustomObject]@{
-        name          = "JustinTse257MTR"
-        type          = "custom"
-        created       = $Created
-        lastUsed      = $Now
-        icon          = "Rail"
-        lastVersionId = $FabricVer
-        gameDir       = $InstDir
-        javaArgs      = "-javaagent:unsup.jar -Xmx4G"
+    # 保留 launcher_profiles.json.bak 備份（不覆蓋初次 .bak）
+    $BakPath = "$ProfPath.bak"
+    if (Test-Path -LiteralPath $BakPath) {
+        $Stamp = Get-Date -Format "yyyyMMddHHmmss"
+        $BakPath = "$ProfPath.bak.$Stamp"
     }
-    $Data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $NewProfile -Force
+    Copy-Item -LiteralPath $ProfPath -Destination $BakPath -Force
 
-    $OutJson = ($Data | ConvertTo-Json -Depth 20) + "`n"
-    Write-Utf8NoBom -Path $ProfPath -Content $OutJson
-    Write-Host "✅ 官方啟動器已新增獨立安裝檔 JustinTse257MTR ($FabricVer)" -ForegroundColor Green
+    if ($ChosenIdx -eq 0) {
+        $SelectedMode = "standalone"
+        $SelectedProfileName = "JustinTse257MTR"
+        $SelectedTargetDir = $InstDir
+        Copy-InheritedConfigs -SourceMcDir $McDir -TargetDir $InstDir
+
+        $Now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z")
+        $Created = $Now
+        if (($Data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $Data.profiles.JustinTse257MTR.created) {
+            $Created = $Data.profiles.JustinTse257MTR.created
+        }
+
+        $NewProfile = [PSCustomObject]@{
+            name          = "JustinTse257MTR"
+            type          = "custom"
+            created       = $Created
+            lastUsed      = $Now
+            icon          = "Rail"
+            lastVersionId = $FabricVer
+            gameDir       = $InstDir
+            javaArgs      = "-javaagent:unsup.jar -Xmx4G"
+        }
+        $Data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $NewProfile -Force
+
+        $OutJson = ($Data | ConvertTo-Json -Depth 20) + "`n"
+        Write-Utf8NoBom -Path $ProfPath -Content $OutJson
+        Write-Host "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FabricVer)" -ForegroundColor Green
+    } else {
+        $SelEntry = $ProfileEntries[$ChosenIdx - 1]
+        $SelectedMode = "existing"
+        $SelectedProfileName = $SelEntry.Name
+        $IsRootMc = [string]::IsNullOrWhiteSpace($SelEntry.GameDir)
+        $SelectedTargetDir = if ($IsRootMc) { $McDir } else { $SelEntry.GameDir }
+
+        New-Item -ItemType Directory -Force -Path $SelectedTargetDir | Out-Null
+        $SrcFull = [System.IO.Path]::GetFullPath($InstDir).TrimEnd('\')
+        $DstFull = [System.IO.Path]::GetFullPath($SelectedTargetDir).TrimEnd('\')
+        if (-not $SrcFull.Equals($DstFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Copy-Item -LiteralPath (Join-Path $InstDir "unsup.jar") -Destination (Join-Path $SelectedTargetDir "unsup.jar") -Force
+            Copy-Item -LiteralPath (Join-Path $InstDir "unsup.ini") -Destination (Join-Path $SelectedTargetDir "unsup.ini") -Force
+        }
+
+        # 僅為所選 profile 安全補上 -javaagent:unsup.jar（避免重複，保留所有原有參數與其他 profiles）
+        $TargetProfile = $Data.profiles.PSObject.Properties[$SelEntry.Key].Value
+        $CurArgs = ""
+        if (($TargetProfile.PSObject.Properties.Name -contains "javaArgs") -and $TargetProfile.javaArgs) {
+            $CurArgs = ([string]$TargetProfile.javaArgs).Trim()
+        }
+        if (-not $CurArgs) {
+            $NewArgs = "-javaagent:unsup.jar -Xmx4G"
+        } elseif ($CurArgs -match '(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?:\s|$)') {
+            $NewArgs = $CurArgs
+        } else {
+            $NewArgs = "-javaagent:unsup.jar $CurArgs"
+        }
+        $TargetProfile | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $NewArgs -Force
+
+        $OutJson = ($Data | ConvertTo-Json -Depth 20) + "`n"
+        Write-Utf8NoBom -Path $ProfPath -Content $OutJson
+        Write-Host "✅ 已為現有安裝檔「$SelectedProfileName」設定自動更新（已安全補上 -javaagent:unsup.jar）" -ForegroundColor Green
+        Write-Host "   目標目錄：$DstFull"
+
+        if ($IsRootMc) {
+            Write-Host ""
+            Write-Host "⚠️  注意：此安裝檔未設定獨立 gameDir，已使用預設根目錄 ($DstFull)。" -ForegroundColor Yellow
+            Write-Host "   👉 若你嘅 mods\ 內之前裝過舊版 NTE（MTR-NTE-*.jar），請先手動清走舊版 NTE，" -ForegroundColor Yellow
+            Write-Host "      以免與本伺服器使用嘅 ANTE 撞 Mod ID（mtrsteamloco）導致啟動失敗！" -ForegroundColor Yellow
+        } elseif (Test-Path -LiteralPath (Join-Path $DstFull "mods")) {
+            $OldNte = Get-ChildItem -LiteralPath (Join-Path $DstFull "mods") -Filter "*NTE*" -ErrorAction SilentlyContinue
+            if ($OldNte) {
+                Write-Host ""
+                Write-Host "⚠️  提醒：偵測到目標目錄 mods\ 內可能有舊版 NTE，請先清走舊版 NTE 免與 ANTE 撞 Mod ID（mtrsteamloco）！" -ForegroundColor Yellow
+            }
+        }
+        if ($SelEntry.LastVersionId -notlike "fabric-loader-*-1.19.4") {
+            Write-Host "⚠️  提醒：此安裝檔目前綁定版本為「$($SelEntry.LastVersionId)」，請確認已切換為 Minecraft 1.19.4 + Fabric Loader >= $MinFabricVer。" -ForegroundColor Yellow
+        }
+    }
+
+    # 記錄本次選擇目錄作為桌面更新器記憶路徑（UTF-8 無 BOM）
+    $SavedFull = [System.IO.Path]::GetFullPath($SelectedTargetDir).TrimEnd('\')
+    Write-Utf8NoBom -Path $StateFile -Content ($SavedFull + "`r`n")
 } else {
+    Copy-InheritedConfigs -SourceMcDir $McDir -TargetDir $InstDir
     Write-Host "ℹ️  未偵測到官方啟動器設定檔 ($ProfPath)。" -ForegroundColor Yellow
     Write-Host "   若你使用 TLauncher / Prism Launcher / HMCL / PCL2 等第三方啟動器，此屬正常現象，請使用桌面批次檔同步獨立資料夾。"
 }
@@ -199,26 +340,40 @@ if (-not (Test-Path -LiteralPath $DesktopDir)) {
 }
 $DesktopBat = Join-Path $DesktopDir "更新JustinTse257MTR.bat"
 
-# 以單引號 Here-String 建構批次檔模板，再安全替換預設獨立資料夾路徑，避免任何空白／符號轉義問題
+# 以單引號 Here-String 建構批次檔模板（記憶上次同步路徑、安全替換預設獨立資料夾路徑、UTF-8 無 BOM）
 $BatTemplate = @'
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 
 set "DEFAULT_INST_DIR=__DEFAULT_INST_DIR__"
+set "STATE_FILE=!DEFAULT_INST_DIR!\last_target.txt"
+set "LAST_TARGET="
 
+if exist "!STATE_FILE!" (
+    for /f "usebackq delims=" %%L in ("!STATE_FILE!") do (
+        if not defined LAST_TARGET set "LAST_TARGET=%%L"
+    )
+)
+
+set "FALLBACK_DIR=!DEFAULT_INST_DIR!"
 echo === JustinTse257MTR 通用 Mod 與資源包更新器 (Windows) ===
-echo 預設獨立資料夾：!DEFAULT_INST_DIR!
-echo （使用獨立資料夾，絕不會覆蓋你原本嘅存檔同其他實例 Mod）
+if defined LAST_TARGET (
+    set "FALLBACK_DIR=!LAST_TARGET!"
+    echo 上次同步資料夾：!LAST_TARGET!
+    echo （直接按 Enter 沿用上次資料夾，或拖入新嘅遊戲資料夾覆蓋）
+) else (
+    echo 預設獨立資料夾：!DEFAULT_INST_DIR!
+    echo （使用獨立資料夾，絕不會覆蓋你原本嘅存檔同其他實例 Mod）
+    echo 若使用 TLauncher / Prism / HMCL / PCL2，建議喺啟動器將遊戲目錄設為上方獨立資料夾，
+    echo 或拖入該啟動器嘅獨立實例資料夾後按 Enter：
+)
 echo.
-echo 直接按 Enter 同步到預設獨立資料夾；
-echo 若使用 TLauncher / Prism / HMCL / PCL2，建議喺啟動器將遊戲目錄設為上方獨立資料夾，
-echo 或拖入該啟動器嘅獨立實例資料夾後按 Enter：
 set "RAW_TARGET="
-set /p "RAW_TARGET=資料夾路徑: "
+set /p "RAW_TARGET=資料夾路徑（直接按 Enter 沿用預設／上次路徑）: "
 
 if "!RAW_TARGET!"=="" (
-    set "TARGET=!DEFAULT_INST_DIR!"
+    set "TARGET=!FALLBACK_DIR!"
 ) else (
     set "TARGET=!RAW_TARGET!"
 )
@@ -231,7 +386,7 @@ if "!TARGET:~-1!"==" " (
     set "TARGET=!TARGET:~0,-1!"
     goto trim_right
 )
-if "!TARGET!"=="" set "TARGET=!DEFAULT_INST_DIR!"
+if "!TARGET!"=="" set "TARGET=!FALLBACK_DIR!"
 
 if not exist "!TARGET!" mkdir "!TARGET!"
 for %%I in ("!DEFAULT_INST_DIR!") do set "SRC_REAL=%%~fI"
@@ -322,7 +477,9 @@ popd
 
 echo.
 if "!SYNC_RC!"=="0" (
-    echo ✅ 同步完成！依家可以照常開啟動器玩喇。
+    if not exist "!DEFAULT_INST_DIR!" mkdir "!DEFAULT_INST_DIR!"
+    (echo(!DST_REAL!) > "!STATE_FILE!"
+    echo ✅ 同步完成！已記憶此次資料夾路徑，下次直接按 Enter 即可快速更新。
 ) else (
     echo ❌ 同步過程發生錯誤（錯誤碼 !SYNC_RC!），請檢查上方訊息及網路連線。
 )
@@ -372,5 +529,9 @@ Write-Utf8NoBom -Path $DesktopBat -Content $BatContent
 
 Write-Host ""
 Write-Host "✅ 全部設定完成！" -ForegroundColor Green
-Write-Host "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，絕不覆蓋原有存檔／Mod）。"
-Write-Host "   - TLauncher / Prism / HMCL / PCL2：雙擊桌面「更新JustinTse257MTR.bat」即可一鍵同步到獨立資料夾。"
+if ($SelectedMode -eq "existing") {
+    Write-Host "   - 官方啟動器：重開啟動器後直接啟動「$SelectedProfileName」即可自動同步。"
+} else {
+    Write-Host "   - 官方啟動器：重開啟動器後直接揀選「JustinTse257MTR」（使用獨立資料夾，絕不覆蓋原有存檔／Mod）。"
+}
+Write-Host "   - TLauncher / Prism / HMCL / PCL2：雙擊桌面「更新JustinTse257MTR.bat」即可一鍵同步（自動記憶上次路徑）。"
