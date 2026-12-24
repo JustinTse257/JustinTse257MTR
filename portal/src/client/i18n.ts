@@ -130,6 +130,10 @@ const dict = {
     devModeHint: "顯示底層設定檔路徑、同步屬性與原始檔名（手機與電腦自動同步）",
     devModeOnToast: "已開啟開發者模式",
     devModeOffToast: "已關閉開發者模式",
+    offlineBanner: "目前為離線模式，正顯示上次快取的公開清單",
+    clearOfflineCacheBtn: "清除離線快取",
+    clearOfflineCacheDoneToast: "已清除離線快取",
+    clearOfflineCacheFailToast: "清除離線快取失敗",
     // Search & Pagination
     clearSearchAria: "清除搜尋內容與結果",
     loadMoreBtn: "載入更多結果",
@@ -326,6 +330,10 @@ const dict = {
     devModeHint: "Show internal file paths, sync metadata & raw filenames (synced across devices)",
     devModeOnToast: "Developer Mode enabled",
     devModeOffToast: "Developer Mode disabled",
+    offlineBanner: "Offline mode: showing last cached public list",
+    clearOfflineCacheBtn: "Clear Offline Cache",
+    clearOfflineCacheDoneToast: "Offline cache cleared",
+    clearOfflineCacheFailToast: "Failed to clear offline cache",
     // Search & Pagination
     clearSearchAria: "Clear search text and results",
     loadMoreBtn: "Load more",

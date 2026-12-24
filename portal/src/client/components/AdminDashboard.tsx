@@ -58,6 +58,7 @@ interface AdminDashboardProps {
   pack: PackInventory | null;
   suggestions: SuggestionItem[];
   initialTab?: "members" | "modrinth" | "external" | "manage" | "review";
+  isOffline?: boolean;
   onRefreshAll: () => void;
   onToggleDevMode: (next: boolean) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
@@ -72,6 +73,7 @@ export function AdminDashboard({
   pack,
   suggestions,
   initialTab = "members",
+  isOffline = false,
   onRefreshAll,
   onToggleDevMode,
   onToast,
@@ -1524,7 +1526,7 @@ export function AdminDashboard({
                     <span>{mrOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                   </label>
                 )}
-                <button type="submit" className="btn btn-primary btn-nowrap" disabled={mrLoading}>
+                <button type="submit" className="btn btn-primary btn-nowrap" disabled={mrLoading || isOffline}>
                   <SearchIcon size={14} />
                   <span>{mrLoading ? "..." : t.searchBtn}</span>
                 </button>
@@ -2718,7 +2720,7 @@ export function AdminDashboard({
         <button
           type="button"
           className="btn btn-primary btn-full"
-          disabled={queue.length === 0 || publishing}
+          disabled={queue.length === 0 || publishing || isOffline}
           onClick={handlePublishBatch}
         >
           <RocketIcon size={15} />

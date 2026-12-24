@@ -2268,3 +2268,23 @@ dialog.portal-dialog::backdrop {
   }
 }
 
+
+/* Offline Read-Only Banner */
+.offline-banner {
+  background: #fef3c7;
+  color: #92400e;
+  border-bottom: 1px solid #f59e0b;
+  padding: 0.45rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.devmode-actions {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed rgba(148, 163, 184, 0.4);
+  display: flex;
+  justify-content: flex-start;
+}

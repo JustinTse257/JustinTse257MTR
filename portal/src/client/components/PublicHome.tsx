@@ -21,6 +21,7 @@ interface PublicHomeProps {
   config: PortalConfig;
   pack: PackInventory | null;
   loading: boolean;
+  isOffline?: boolean;
   onRefresh: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
   onCopy: (text: string, label?: string) => void;
@@ -32,6 +33,7 @@ export function PublicHome({
   config,
   pack,
   loading,
+  isOffline = false,
   onRefresh,
   onOpenAuth,
   onCopy
@@ -144,6 +146,7 @@ export function PublicHome({
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-nowrap"
+                disabled={isOffline}
                 onClick={() => onOpenAuth("login")}
               >
                 {t.authTabLogin}
@@ -151,6 +154,7 @@ export function PublicHome({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm btn-nowrap"
+                disabled={isOffline}
                 onClick={() => onOpenAuth("register")}
               >
                 {t.authTabRegister}

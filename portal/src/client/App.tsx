@@ -17,6 +17,7 @@ import { ModalDialog } from "./components/ModalDialog";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
 import { getDict, loadSavedLang, saveLang, SITE_NAMES } from "./i18n";
+import { clearOfflineCaches } from "./sw";
 
 const DEFAULT_CONFIG: PortalConfig = {
   siteNameZh: SITE_NAMES.zh,
@@ -78,6 +79,23 @@ export function App() {
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState("");
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Offline status (read-only cached mode)
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
+  const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   // Toast
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
@@ -254,6 +272,19 @@ export function App() {
     }
   };
 
+  const handleClearOfflineCache = async () => {
+    if (!user || user.role !== "owner" || !user.devMode || clearingCache) return;
+    setClearingCache(true);
+    try {
+      await clearOfflineCaches();
+      showToast(t.clearOfflineCacheDoneToast, "ok");
+    } catch {
+      showToast(t.clearOfflineCacheFailToast, "err");
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
@@ -375,6 +406,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-sm btn-header-login btn-nowrap"
+                  disabled={isOffline}
                   onClick={() => openAuthModal("login")}
                 >
                   <span className="hide-mobile">{t.loginBtn}</span>
@@ -414,6 +446,12 @@ export function App() {
         </div>
       </header>
 
+      {isOffline && (
+        <div className="offline-banner" role="status" aria-live="polite">
+          {t.offlineBanner}
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="container">
         {page === "home" && (
@@ -423,6 +461,7 @@ export function App() {
             config={config}
             pack={pack}
             loading={loadingPack}
+            isOffline={isOffline}
             onRefresh={() => loadPack(isStaff)}
             onOpenAuth={openAuthModal}
             onCopy={handleCopy}
@@ -436,6 +475,7 @@ export function App() {
             pack={pack}
             suggestions={suggestions}
             loading={loadingSuggestions}
+            isOffline={isOffline}
             onRefreshSuggestions={() => loadSuggestions(isStaff)}
             onOpenAuth={openAuthModal}
             onToast={showToast}
@@ -451,6 +491,7 @@ export function App() {
             pack={pack}
             suggestions={suggestions}
             initialTab={adminInitialTab}
+            isOffline={isOffline}
             onRefreshAll={() => {
               loadPack(true);
               loadSuggestions(true);
@@ -594,7 +635,7 @@ export function App() {
                 </div>
               )}
 
-              <button type="submit" className="btn btn-primary btn-full" disabled={authSubmitting}>
+              <button type="submit" className="btn btn-primary btn-full" disabled={authSubmitting || isOffline}>
                 {authSubmitting
                   ? "..."
                   : authTab === "register"
@@ -711,6 +752,19 @@ export function App() {
                   onChange={(e) => handleToggleDevMode(e.target.checked)}
                 />
               </label>
+              {user.devMode && (
+                <div className="devmode-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    disabled={clearingCache}
+                    onClick={handleClearOfflineCache}
+                  >
+                    <RefreshIcon size={13} />
+                    <span>{t.clearOfflineCacheBtn}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

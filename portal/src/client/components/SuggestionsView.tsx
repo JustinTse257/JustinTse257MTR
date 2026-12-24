@@ -30,6 +30,7 @@ interface SuggestionsViewProps {
   pack: PackInventory | null;
   suggestions: SuggestionItem[];
   loading: boolean;
+  isOffline?: boolean;
   onRefreshSuggestions: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
@@ -51,6 +52,7 @@ export function SuggestionsView({
   pack,
   suggestions,
   loading,
+  isOffline = false,
   onRefreshSuggestions,
   onOpenAuth,
   onToast,
@@ -446,10 +448,20 @@ export function SuggestionsView({
             <div className="auth-gate">
               <p>{t.suggestNeedLogin}</p>
               <div className="row-gap wrap-row">
-                <button type="button" className="btn btn-primary btn-nowrap" onClick={() => onOpenAuth("login")}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-nowrap"
+                  disabled={isOffline}
+                  onClick={() => onOpenAuth("login")}
+                >
                   {t.submitLogin}
                 </button>
-                <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => onOpenAuth("register")}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-nowrap"
+                  disabled={isOffline}
+                  onClick={() => onOpenAuth("register")}
+                >
                   {t.memberRegisterTitle}
                 </button>
               </div>
@@ -552,7 +564,7 @@ export function SuggestionsView({
                         <span>{rpOnly1194 ? t.only1194Toggle : t.allVersionsToggle}</span>
                       </label>
                     )}
-                    <button type="submit" className="btn btn-secondary btn-nowrap" disabled={mrSearching}>
+                    <button type="submit" className="btn btn-secondary btn-nowrap" disabled={mrSearching || isOffline}>
                       <SearchIcon size={14} />
                       <span>{mrSearching ? "..." : t.searchBtn}</span>
                     </button>
@@ -772,7 +784,7 @@ export function SuggestionsView({
                   />
                 </div>
 
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                <button type="submit" className="btn btn-primary" disabled={submitting || isOffline}>
                   {submitting ? t.submitting : t.submitSuggestionBtn}
                 </button>
               </form>
