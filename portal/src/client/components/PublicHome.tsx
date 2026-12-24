@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { getBuiltinModDescription } from "../../shared/modDescriptions";
 import type { Lang, PackInventory, PortalConfig } from "../../shared/types";
 import { getDict } from "../i18n";
 import {
@@ -30,12 +31,18 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
     const q = filter.trim().toLowerCase();
     const list = pack?.mods || [];
     if (!q) return list;
-    return list.filter(
-      (m) =>
+    return list.filter((m) => {
+      const builtin = getBuiltinModDescription(m.slug);
+      const zh = (m.summaryZh || builtin?.zh || "").toLowerCase();
+      const en = (m.summaryEn || builtin?.en || "").toLowerCase();
+      return (
         m.name.toLowerCase().includes(q) ||
         m.filename.toLowerCase().includes(q) ||
-        m.slug.toLowerCase().includes(q)
-    );
+        m.slug.toLowerCase().includes(q) ||
+        zh.includes(q) ||
+        en.includes(q)
+      );
+    });
   }, [pack, filter]);
 
   const filteredRps = useMemo(() => {
@@ -246,6 +253,11 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
             {filteredMods.map((mod) => {
               const showSeparateFilename =
                 mod.filename.replace(/\.jar$/i, "").toLowerCase() !== mod.versionLabel.toLowerCase();
+              const builtin = getBuiltinModDescription(mod.slug);
+              const summary =
+                lang === "zh"
+                  ? mod.summaryZh || builtin?.zh || mod.summaryEn || builtin?.en
+                  : mod.summaryEn || builtin?.en || mod.summaryZh || builtin?.zh;
               return (
                 <article key={mod.path} className="item-card">
                   <div className="item-card-top">
@@ -254,22 +266,27 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
                       {mod.side === "client" ? t.sideClient : t.sideBoth}
                     </span>
                   </div>
+                  {summary && (
+                    <p className="item-desc" title={summary}>
+                      {summary}
+                    </p>
+                  )}
                   {showSeparateFilename && (
                     <p className="item-meta mono" title={mod.filename}>
                       {mod.filename}
                     </p>
                   )}
                   <div className="item-card-bottom">
-                    <span className="version-tag" title={mod.versionLabel}>
-                      {mod.versionLabel}
-                    </span>
-                    <div className="item-links">
+                    <div className="item-card-tags">
+                      <span className="version-tag" title={mod.versionLabel}>
+                        {mod.versionLabel}
+                      </span>
                       {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
-                      <a href={mod.sourceUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
-                        <span>{t.sourceLink}</span>
-                        <ExternalLinkIcon size={12} />
-                      </a>
                     </div>
+                    <a href={mod.sourceUrl} target="_blank" rel="noreferrer" className="text-link item-source-link">
+                      <span>{t.sourceLink}</span>
+                      <ExternalLinkIcon size={12} />
+                    </a>
                   </div>
                 </article>
               );
@@ -293,15 +310,15 @@ export function PublicHome({ lang, config, pack, loading, onRefresh, onCopy }: P
                   {rp.filename}
                 </p>
                 <div className="item-card-bottom">
-                  <span className="version-tag" title={rp.path}>
-                    {rp.path}
-                  </span>
-                  <div className="item-links">
-                    <a href={rp.sourceUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
-                      <span>{t.sourceLink}</span>
-                      <ExternalLinkIcon size={12} />
-                    </a>
+                  <div className="item-card-tags">
+                    <span className="version-tag" title={rp.path}>
+                      {rp.path}
+                    </span>
                   </div>
+                  <a href={rp.sourceUrl} target="_blank" rel="noreferrer" className="text-link item-source-link">
+                    <span>{t.sourceLink}</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
                 </div>
               </article>
             ))}

@@ -1,3 +1,4 @@
+import { getBuiltinModDescription } from "../shared/modDescriptions";
 import type {
   AternosTodoItem,
   BatchOperation,
@@ -9,12 +10,14 @@ import type {
   SuggestionType
 } from "../shared/types";
 import { putKvWithTtl } from "./kv";
-import { MTR3_LOCKED_SLUGS } from "./modrinth";
+import { fetchModrinthProjectDescriptions, MTR3_LOCKED_SLUGS } from "./modrinth";
 import type { Env } from "./types";
 
 const GH_API = "https://api.github.com";
 const USER_AGENT = "JustinTse257MTR-Portal/1.0";
-const PACK_CACHE_KEY = "cache:pack_inventory:v1";
+const PACK_CACHE_KEY = "cache:pack_inventory:v2";
+const MODRINTH_DESC_CACHE_PREFIX = "cache:modrinth_desc:v1:";
+const MODRINTH_DESC_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const SUGGESTIONS_CACHE_KEY = "cache:suggestions:v1";
 
 function ghHeaders(env: Env, extra?: Record<string, string>): Record<string, string> {
@@ -123,6 +126,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
           ? `https://modrinth.com/mod/${parsed.modrinthProjectId}/version/${parsed.modrinthVersionId}`
           : `https://modrinth.com/mod/${parsed.modrinthProjectId}`
         : parsed.downloadUrl || `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/blob/${branch}/${p}`;
+      const builtin = getBuiltinModDescription(slug);
       return {
         path: p,
         slug,
@@ -134,10 +138,53 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         modrinthProjectId: parsed.modrinthProjectId,
         modrinthVersionId: parsed.modrinthVersionId,
         versionLabel: extractVersionFromFilename(filename, slug),
-        mtr3Locked: MTR3_LOCKED_SLUGS.has(slug)
+        mtr3Locked: MTR3_LOCKED_SLUGS.has(slug),
+        summaryZh: builtin?.zh,
+        summaryEn: builtin?.en
       };
     })
   );
+
+  // Fallback for newly added Modrinth mods not in BUILTIN_MOD_DESCRIPTIONS: read KV cache or fetch from Modrinth API
+  const modsNeedingDesc = mods.filter((m) => !m.summaryEn && !m.summaryZh && m.modrinthProjectId);
+  if (modsNeedingDesc.length > 0) {
+    const missingProjectIds: string[] = [];
+    await Promise.all(
+      modsNeedingDesc.map(async (m) => {
+        const cachedDesc = await env.PORTAL_KV.get(`${MODRINTH_DESC_CACHE_PREFIX}${m.modrinthProjectId}`);
+        if (cachedDesc) {
+          m.summaryEn = cachedDesc;
+          m.summaryZh = cachedDesc;
+        } else if (m.modrinthProjectId) {
+          missingProjectIds.push(m.modrinthProjectId);
+        }
+      })
+    );
+    if (missingProjectIds.length > 0) {
+      const fetched = await fetchModrinthProjectDescriptions(missingProjectIds);
+      const cacheOps: Promise<unknown>[] = [];
+      for (const m of modsNeedingDesc) {
+        if (!m.summaryEn && m.modrinthProjectId) {
+          const desc = fetched.get(m.modrinthProjectId);
+          if (desc) {
+            m.summaryEn = desc;
+            m.summaryZh = desc;
+            cacheOps.push(
+              putKvWithTtl(
+                env.PORTAL_KV,
+                `${MODRINTH_DESC_CACHE_PREFIX}${m.modrinthProjectId}`,
+                desc,
+                MODRINTH_DESC_TTL_SECONDS
+              )
+            );
+          }
+        }
+      }
+      if (cacheOps.length > 0) {
+        await Promise.all(cacheOps);
+      }
+    }
+  }
 
   const buildRpItem = async (p: string, mode: "auto" | "optional"): Promise<PackResourcePackItem> => {
     const baseName = p.split("/").pop() || p;

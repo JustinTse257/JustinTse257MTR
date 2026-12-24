@@ -773,6 +773,16 @@ details[open] > summary .details-chevron {
   word-break: break-word;
 }
 
+.item-desc {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--muted);
+  line-height: 1.42;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .item-meta {
   margin: 0;
   color: var(--muted);
@@ -783,12 +793,21 @@ details[open] > summary .details-chevron {
 
 .item-card-bottom {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-top: auto;
-  padding-top: 0.2rem;
+  padding-top: 0.25rem;
+}
+
+.item-card-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
 }
 
 .version-tag {
@@ -811,6 +830,12 @@ details[open] > summary .details-chevron {
   gap: 0.45rem;
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.item-source-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
 }
 
 .text-link {
@@ -853,6 +878,28 @@ details[open] > summary .details-chevron {
 .badge-client {
   background: var(--green-soft);
   color: var(--green);
+}
+
+.badge-owner {
+  background: var(--rail-red-soft);
+  color: #9f0a34;
+}
+
+.badge-admin {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.member-name-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.member-row-owner {
+  border-color: #f3c4cf;
+  background: #fff9fa;
 }
 
 .badge-paxi {
@@ -1932,5 +1979,63 @@ dialog.portal-dialog::backdrop {
   .board-toolbar-actions .input-sm {
     flex: 1;
     min-width: 0;
+  }
+}
+
+.profile-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.seg-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.seg-2 .seg-btn {
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .topbar-inner {
+    padding: 0.5rem 0.65rem 0.48rem;
+  }
+
+  .brand {
+    gap: 0.42rem;
+    flex: 1 1 auto;
+  }
+
+  .brand-logo {
+    height: 26px;
+  }
+
+  .brand-title {
+    font-size: 0.9rem;
+  }
+
+  .topbar-right {
+    gap: 0.35rem;
+  }
+
+  .user-pill {
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.16);
+    gap: 0;
+  }
+
+  .user-profile-trigger {
+    padding: 0;
+    gap: 0;
+  }
+
+  .user-pill-text {
+    display: none;
   }
 }

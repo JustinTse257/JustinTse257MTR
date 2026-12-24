@@ -35,6 +35,7 @@ import { ModalDialog } from "./ModalDialog";
 
 interface AdminDashboardProps {
   lang: Lang;
+  currentUser: PublicUser;
   config: PortalConfig;
   pack: PackInventory | null;
   suggestions: SuggestionItem[];
@@ -47,6 +48,7 @@ interface AdminDashboardProps {
 
 export function AdminDashboard({
   lang,
+  currentUser,
   config,
   pack,
   suggestions,
@@ -57,8 +59,10 @@ export function AdminDashboard({
   onPendingCountChange
 }: AdminDashboardProps) {
   const t = getDict(lang);
+  const isOwner = currentUser.role === "owner";
   const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(initialTab);
 
+  const [ownerUser, setOwnerUser] = useState<PublicUser | null>(null);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -104,6 +108,7 @@ export function AdminDashboard({
     setUsersLoading(true);
     try {
       const res = await api.adminListUsers();
+      setOwnerUser(res.owner || null);
       setUsers(res.users);
       setPendingCount(res.pendingCount);
       onPendingCountChange(res.pendingCount);
@@ -149,6 +154,27 @@ export function AdminDashboard({
       loadUsers();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Status update failed", "err");
+    }
+  };
+
+  const handleToggleAdminRole = async (u: PublicUser) => {
+    if (!isOwner) return;
+    const nextRole = u.role === "admin" ? "member" : "admin";
+    try {
+      await api.adminSetUserRole(u.id, nextRole);
+      onToast(
+        lang === "zh"
+          ? nextRole === "admin"
+            ? `已將「${u.displayName}」設為管理員`
+            : `已取消「${u.displayName}」的管理員權限`
+          : nextRole === "admin"
+            ? `Promoted ${u.displayName} to Admin`
+            : `Revoked Admin role from ${u.displayName}`,
+        "ok"
+      );
+      loadUsers();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Role update failed", "err");
     }
   };
 
@@ -514,54 +540,92 @@ export function AdminDashboard({
 
             <hr className="divider" />
             <h3 className="section-title-sm">
-              {t.activeMembersTitle} ({otherUsers.length})
+              {t.activeMembersTitle} ({otherUsers.length + (ownerUser ? 1 : 0)})
             </h3>
-            {otherUsers.length === 0 ? (
+            {!ownerUser && otherUsers.length === 0 ? (
               <p className="muted-note">{lang === "zh" ? "暫無已開通會員。" : "No active members yet."}</p>
             ) : (
               <div className="member-list">
-                {otherUsers.map((u) => (
-                  <div key={u.id} className="member-row">
+                {ownerUser && (
+                  <div key={ownerUser.id} className="member-row member-row-owner">
                     <div className="member-id">
-                      <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
+                      <Avatar
+                        name={ownerUser.displayName}
+                        color={ownerUser.avatarColor}
+                        initials={ownerUser.initials}
+                        src={ownerUser.avatarDataUrl}
+                      />
                       <div>
-                        <strong>{u.displayName}</strong>{" "}
-                        <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
-                          {u.status}
-                        </span>
-                        <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
+                        <div className="member-name-row">
+                          <strong>{ownerUser.displayName}</strong>
+                          <span className="badge badge-owner">{t.roleOwner}</span>
+                        </div>
+                        <div className="muted-sm">{lang === "zh" ? "系統主管理員" : "Primary Server Owner"}</div>
                       </div>
                     </div>
-                    <div className="row-gap wrap-row">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost btn-nowrap"
-                        onClick={() => {
-                          setResetTarget(u);
-                          setResetPwd("");
-                        }}
-                      >
-                        <KeyIcon size={13} />
-                        <span>{t.resetPwdBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary btn-nowrap"
-                        onClick={() => handleToggleUserStatus(u)}
-                      >
-                        {u.status === "disabled" ? t.enableBtn : t.disableBtn}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger btn-nowrap"
-                        onClick={() => handleDeleteUser(u)}
-                        aria-label={t.rejectDeleteBtn}
-                      >
-                        <TrashIcon size={13} />
-                      </button>
-                    </div>
                   </div>
-                ))}
+                )}
+                {otherUsers.map((u) => {
+                  const canManageAccount = isOwner || u.role !== "admin";
+                  return (
+                    <div key={u.id} className="member-row">
+                      <div className="member-id">
+                        <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
+                        <div>
+                          <div className="member-name-row">
+                            <strong>{u.displayName}</strong>
+                            {u.role === "admin" && <span className="badge badge-admin">{t.roleAdmin}</span>}
+                            <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
+                              {u.status}
+                            </span>
+                          </div>
+                          <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
+                        </div>
+                      </div>
+                      <div className="row-gap wrap-row">
+                        {isOwner && u.status === "approved" && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${u.role === "admin" ? "btn-ghost" : "btn-secondary"} btn-nowrap`}
+                            onClick={() => handleToggleAdminRole(u)}
+                          >
+                            {u.role === "admin" ? t.revokeAdminBtn : t.promoteAdminBtn}
+                          </button>
+                        )}
+                        {canManageAccount && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost btn-nowrap"
+                              onClick={() => {
+                                setResetTarget(u);
+                                setResetPwd("");
+                              }}
+                            >
+                              <KeyIcon size={13} />
+                              <span>{t.resetPwdBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary btn-nowrap"
+                              onClick={() => handleToggleUserStatus(u)}
+                            >
+                              {u.status === "disabled" ? t.enableBtn : t.disableBtn}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger btn-nowrap"
+                              onClick={() => handleDeleteUser(u)}
+                              aria-label={t.rejectDeleteBtn}
+                            >
+                              <TrashIcon size={13} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>

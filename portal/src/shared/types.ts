@@ -1,7 +1,12 @@
 export type Lang = "zh" | "en";
 
-export type UserRole = "member" | "admin";
+export type UserRole = "owner" | "admin" | "member";
+export type MemberRole = "member" | "admin";
 export type UserStatus = "pending" | "approved" | "disabled";
+
+export function isAdminRole(role?: UserRole | null): boolean {
+  return role === "owner" || role === "admin";
+}
 
 export interface PublicUser {
   id: string;
@@ -44,6 +49,8 @@ export interface PackModItem {
   modrinthVersionId?: string;
   versionLabel: string;
   mtr3Locked: boolean;
+  summaryZh?: string;
+  summaryEn?: string;
 }
 
 export interface PackResourcePackItem {
@@ -75,6 +82,7 @@ export interface SuggestionItem {
   type: SuggestionType;
   status: SuggestionStatus;
   submitterName: string;
+  submitterAnonymous?: boolean;
   submitterId?: string;
   submitterAvatarUrl?: string;
   submitterAvatarColor?: string;

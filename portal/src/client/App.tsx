@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
+import { isAdminRole, type Lang, type PackInventory, type PortalConfig, type PublicUser, type SuggestionItem } from "../shared/types";
 import { api } from "./api";
 import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
@@ -51,9 +51,9 @@ export function App() {
   const logoClicksRef = useRef<number[]>([]);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
-  // Unified Auth Modal (Member Login / Register / Admin Login)
+  // Unified 2-Tab Auth Modal (Sign In / Register)
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<"login" | "register" | "admin">("login");
+  const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
@@ -65,7 +65,7 @@ export function App() {
     en: string;
   } | null>(null);
 
-  // Profile Settings Modal (both members and admin)
+  // Profile Settings Modal (both members and admins)
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
   const [profileColor, setProfileColor] = useState(AVATAR_PALETTE[0]);
@@ -139,7 +139,7 @@ export function App() {
     try {
       const me = await api.getMe();
       setUser(me.user);
-      if (me.user?.role === "admin") {
+      if (isAdminRole(me.user?.role)) {
         api
           .adminListUsers()
           .then((res) => setPendingMemberCount(res.pendingCount))
@@ -164,10 +164,10 @@ export function App() {
     loadSession().then((u) => {
       if (window.location.hash === "#admin-members") {
         setAdminInitialTab("members");
-        if (u?.role === "admin") {
+        if (isAdminRole(u?.role)) {
           setPage("admin");
         } else {
-          setAuthTab("admin");
+          setAuthTab("login");
           setAuthModalOpen(true);
         }
       }
@@ -186,7 +186,7 @@ export function App() {
     }
   };
 
-  const openAuthModal = (tab: "login" | "register" | "admin") => {
+  const openAuthModal = (tab: "login" | "register") => {
     setAuthTab(tab);
     setAuthError("");
     setRegisteredNotice(null);
@@ -257,22 +257,23 @@ export function App() {
         });
         setPassword("");
         setInviteCode("");
-      } else if (authTab === "admin") {
-        const res = await api.login({ mode: "admin", password });
-        setUser(res.user);
-        setAuthModalOpen(false);
-        setPassword("");
-        setPage("admin");
-        showToast(lang === "zh" ? "管理員已登入" : "Signed in as Admin", "ok");
-        api
-          .adminListUsers()
-          .then((u) => setPendingMemberCount(u.pendingCount))
-          .catch(() => {});
       } else {
-        const res = await api.login({ mode: "member", displayName: displayName.trim(), password });
+        const res = await api.login({ displayName: displayName.trim(), password });
         setUser(res.user);
         setAuthModalOpen(false);
         setPassword("");
+        if (isAdminRole(res.user.role)) {
+          if (window.location.hash === "#admin-members") {
+            setPage("admin");
+          }
+          api
+            .adminListUsers()
+            .then((u) => setPendingMemberCount(u.pendingCount))
+            .catch(() => {});
+        } else {
+          setPendingMemberCount(0);
+        }
+        loadSuggestions(false);
         showToast(
           lang === "zh" ? `歡迎回來，${res.user.displayName}！` : `Welcome back, ${res.user.displayName}!`,
           "ok"
@@ -291,10 +292,11 @@ export function App() {
     setPendingMemberCount(0);
     setProfileModalOpen(false);
     if (page === "admin") setPage("home");
+    loadSuggestions(false);
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
 
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isAdminRole(user?.role);
 
   return (
     <div className="app-shell">
@@ -341,7 +343,7 @@ export function App() {
                       color={user.avatarColor}
                       initials={user.initials}
                       src={user.avatarDataUrl}
-                      size={26}
+                      size={28}
                     />
                     <span className="user-pill-text">
                       <strong className="user-pill-name">{user.displayName}</strong>
@@ -349,9 +351,6 @@ export function App() {
                         <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
                       )}
                     </span>
-                  </button>
-                  <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={handleLogout}>
-                    {t.logoutBtn}
                   </button>
                 </div>
               ) : (
@@ -424,9 +423,10 @@ export function App() {
           />
         )}
 
-        {page === "admin" && isAdmin && (
+        {page === "admin" && isAdmin && user && (
           <AdminDashboard
             lang={lang}
+            currentUser={user}
             config={config}
             pack={pack}
             suggestions={suggestions}
@@ -452,7 +452,7 @@ export function App() {
         </p>
       </footer>
 
-      {/* Unified Auth Modal: Member Login / Register / Admin */}
+      {/* Unified 2-Tab Auth Modal: Sign In / Register */}
       <ModalDialog
         open={authModalOpen}
         title={t.authModalTitle}
@@ -487,7 +487,7 @@ export function App() {
           </div>
         ) : (
           <div className="stack-md">
-            <div className="seg-control seg-3" role="tablist" aria-label="Authentication Mode">
+            <div className="seg-control seg-2" role="tablist" aria-label="Authentication Mode">
               <button
                 type="button"
                 role="tab"
@@ -512,54 +512,40 @@ export function App() {
               >
                 {t.authTabRegister}
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authTab === "admin"}
-                className={`seg-btn ${authTab === "admin" ? "active" : ""}`}
-                onClick={() => {
-                  setAuthTab("admin");
-                  setAuthError("");
-                }}
-              >
-                <LockIcon size={13} />
-                <span>{t.authTabAdmin}</span>
-              </button>
             </div>
 
             <form className="stack-sm" onSubmit={handleAuthSubmit}>
-              {authTab !== "admin" && (
-                <div className="field">
-                  <label htmlFor="auth-display-name">{t.displayNameLabel}</label>
-                  <input
-                    id="auth-display-name"
-                    type="text"
-                    className="input"
-                    autoComplete="username"
-                    minLength={2}
-                    maxLength={20}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    required
-                    autoFocus
-                  />
-                </div>
-              )}
+              <div className="field">
+                <label htmlFor="auth-display-name">
+                  {authTab === "register" ? t.displayNameLabel : t.loginDisplayNameLabel}
+                </label>
+                <input
+                  id="auth-display-name"
+                  type="text"
+                  className="input"
+                  autoComplete="username"
+                  minLength={2}
+                  maxLength={20}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
 
               <div className="field">
                 <label htmlFor="auth-password">
-                  {authTab === "admin" ? t.adminPasswordLabel : t.passwordLabel}
+                  {authTab === "register" ? t.passwordLabel : t.loginPasswordLabel}
                 </label>
                 <input
                   id="auth-password"
                   type="password"
                   className="input"
                   autoComplete={authTab === "register" ? "new-password" : "current-password"}
-                  minLength={authTab === "admin" ? 1 : 6}
+                  minLength={authTab === "register" ? 6 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  autoFocus={authTab === "admin"}
                 />
               </div>
 
@@ -596,7 +582,7 @@ export function App() {
         )}
       </ModalDialog>
 
-      {/* Profile Settings Modal (Display Name + Custom Avatar + Color) */}
+      {/* Profile Settings Modal (Display Name + Custom Avatar + Color + Logout) */}
       <ModalDialog
         open={profileModalOpen}
         title={t.profileTitle}
@@ -686,16 +672,25 @@ export function App() {
             </div>
           )}
 
-          <div className="row-gap wrap-row">
-            <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving}>
-              {profileSaving ? t.profileSaving : t.profileSaveBtn}
-            </button>
+          <div className="profile-modal-actions">
+            <div className="row-gap wrap-row">
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving}>
+                {profileSaving ? t.profileSaving : t.profileSaveBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-nowrap"
+                onClick={() => setProfileModalOpen(false)}
+              >
+                {t.cancel}
+              </button>
+            </div>
             <button
               type="button"
-              className="btn btn-ghost btn-nowrap"
-              onClick={() => setProfileModalOpen(false)}
+              className="btn btn-danger btn-nowrap"
+              onClick={handleLogout}
             >
-              {t.cancel}
+              {t.logoutBtn}
             </button>
           </div>
         </form>

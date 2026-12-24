@@ -45,7 +45,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  login: (payload: { mode: "member" | "admin"; displayName?: string; password: string }) =>
+  login: (payload: { displayName: string; password: string }) =>
     req<{ ok: boolean; user: PublicUser }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -94,13 +94,18 @@ export const api = {
     }),
 
   // Admin
-  adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
+  adminListUsers: () => req<{ owner?: PublicUser; users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
   adminApproveUser: (id: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   adminSetUserStatus: (id: string, status: "approved" | "disabled") =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/status`, {
       method: "POST",
       body: JSON.stringify({ status })
+    }),
+  adminSetUserRole: (id: string, role: "member" | "admin") =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/role`, {
+      method: "POST",
+      body: JSON.stringify({ role })
     }),
   adminResetPassword: (id: string, newPassword: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {

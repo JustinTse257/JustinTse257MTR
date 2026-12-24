@@ -296,16 +296,18 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(memberAdminTry.status).toBe(403);
 
-    // 6. Admin logs in, sees pendingCount = 1, approves 小明
+    // 6. Owner logs in via unified login (default displayName "Admin" + ADMIN_PASSWORD), sees pendingCount = 1, approves 小明
     const adminLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ displayName: "admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
     expect(adminLogin.status).toBe(200);
+    const adminLoginData = (await adminLogin.json()) as { user: { role: string } };
+    expect(adminLoginData.user.role).toBe("owner");
     const adminCookie = extractCookie(adminLogin);
 
     const listRes = await handleApiRequest(
@@ -555,7 +557,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.3" },
-        body: JSON.stringify({ mode: "member", displayName: "Alice", password: "password123" })
+        body: JSON.stringify({ displayName: "Alice", password: "password123" })
       }),
       env
     );
@@ -565,18 +567,18 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.4" },
-        body: JSON.stringify({ mode: "member", displayName: "AliceHK", password: "password123" })
+        body: JSON.stringify({ displayName: "AliceHK", password: "password123" })
       }),
       env
     );
     expect(newLogin.status).toBe(200);
 
-    // 7. Admin login via unified endpoint, approves AliceHK, customizes own Admin profile & persists across re-login
+    // 7. Owner logs in via unified endpoint (default displayName "Admin" + ADMIN_PASSWORD), approves AliceHK
     const adminLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.5" },
-        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
@@ -591,7 +593,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
       env
     );
 
-    // AliceHK submits a suggestion -> GET /api/suggestions hydrates AliceHK's custom avatar
+    // AliceHK submits a suggestion
     const sugPost = await handleApiRequest(
       new Request("https://portal.example/api/suggestions", {
         method: "POST",
@@ -602,12 +604,40 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(sugPost.status).toBe(201);
 
-    const boardRes = await handleApiRequest(new Request("https://portal.example/api/suggestions"), env);
-    expect(boardRes.status).toBe(200);
-    const boardData = (await boardRes.json()) as {
-      items: Array<{ submitterName: string; submitterAvatarUrl?: string; submitterAvatarColor?: string }>;
+    // Unauthenticated GET /api/suggestions MUST anonymize submitter identity & hide custom avatar
+    const guestBoardRes = await handleApiRequest(new Request("https://portal.example/api/suggestions"), env);
+    expect(guestBoardRes.status).toBe(200);
+    const guestBoardData = (await guestBoardRes.json()) as {
+      items: Array<{
+        submitterName: string;
+        submitterAnonymous?: boolean;
+        submitterId?: string;
+        submitterAvatarUrl?: string;
+        upvoters: string[];
+      }>;
+    };
+    expect(guestBoardData.items[0].submitterName).toBe("已驗證會員");
+    expect(guestBoardData.items[0].submitterAnonymous).toBe(true);
+    expect(guestBoardData.items[0].submitterId).toBeUndefined();
+    expect(guestBoardData.items[0].submitterAvatarUrl).toBeUndefined();
+    expect(guestBoardData.items[0].upvoters).toEqual([]);
+
+    // Authenticated approved member GET /api/suggestions hydrates real displayName & custom avatar
+    const memberBoardRes = await handleApiRequest(
+      new Request("https://portal.example/api/suggestions", { headers: { Cookie: cookieA } }),
+      env
+    );
+    expect(memberBoardRes.status).toBe(200);
+    const boardData = (await memberBoardRes.json()) as {
+      items: Array<{
+        submitterName: string;
+        submitterAnonymous?: boolean;
+        submitterAvatarUrl?: string;
+        submitterAvatarColor?: string;
+      }>;
     };
     expect(boardData.items[0].submitterName).toBe("AliceHK");
+    expect(boardData.items[0].submitterAnonymous).toBe(false);
     expect(boardData.items[0].submitterAvatarUrl).toBe(validAvatar);
     expect(boardData.items[0].submitterAvatarColor).toBe("#0F766E");
 
@@ -624,7 +654,7 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     const resetData = (await resetAvatarRes.json()) as { user: { avatarDataUrl?: string } };
     expect(resetData.user.avatarDataUrl).toBeUndefined();
 
-    // Admin cannot take an existing member's display name -> 409
+    // Owner cannot take an existing member's display name -> 409
     const adminDup = await handleApiRequest(
       new Request("https://portal.example/api/auth/profile", {
         method: "PATCH",
@@ -635,13 +665,13 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     );
     expect(adminDup.status).toBe(409);
 
-    // Admin updates own display name & avatar -> reflected in /api/auth/me and subsequent logins
+    // Owner updates own display name to JT257 & custom avatar -> reflected in /api/auth/me and unified login
     const adminEdit = await handleApiRequest(
       new Request("https://portal.example/api/auth/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
-          displayName: "站長 Justin",
+          displayName: "JT257",
           avatarColor: "#BD013C",
           avatarDataUrl: validAvatar
         })
@@ -658,22 +688,178 @@ describe("Worker API: Registration, Approval, Role Isolation, Notifications & De
     const adminMeData = (await adminMe.json()) as {
       user: { displayName: string; role: string; avatarDataUrl?: string };
     };
-    expect(adminMeData.user.role).toBe("admin");
-    expect(adminMeData.user.displayName).toBe("站長 Justin");
+    expect(adminMeData.user.role).toBe("owner");
+    expect(adminMeData.user.displayName).toBe("JT257");
     expect(adminMeData.user.avatarDataUrl).toBe(validAvatar);
 
-    // Re-login as admin still returns customized profile from KV
-    const adminRelogin = await handleApiRequest(
+    // Old default name "Admin" no longer logs in after owner renamed to "JT257"
+    const oldOwnerNameLogin = await handleApiRequest(
       new Request("https://portal.example/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.6" },
-        body: JSON.stringify({ mode: "admin", password: env.ADMIN_PASSWORD })
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
       }),
       env
     );
-    const adminReloginData = (await adminRelogin.json()) as { user: { displayName: string; avatarDataUrl?: string } };
-    expect(adminReloginData.user.displayName).toBe("站長 Justin");
+    expect(oldOwnerNameLogin.status).toBe(401);
+
+    // Re-login as owner via new displayName (case-insensitive "jt257") + ADMIN_PASSWORD returns owner role & custom profile
+    const adminRelogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "3.3.3.7" },
+        body: JSON.stringify({ displayName: "jt257", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(adminRelogin.status).toBe(200);
+    const adminReloginData = (await adminRelogin.json()) as {
+      user: { displayName: string; role: string; avatarDataUrl?: string };
+    };
+    expect(adminReloginData.user.role).toBe("owner");
+    expect(adminReloginData.user.displayName).toBe("JT257");
     expect(adminReloginData.user.avatarDataUrl).toBe(validAvatar);
   });
+
+  it("supports multi-tier Owner -> Delegated Admin -> Member permissions and blocks privilege escalation with 403", async () => {
+    // 1. Register two members: ModHelper (will be promoted to admin) and RegularUser
+    const regHelper = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.1" },
+        body: JSON.stringify({ displayName: "ModHelper", password: "helperPass123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    const regRegular = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.2" },
+        body: JSON.stringify({ displayName: "RegularUser", password: "regularPass123", inviteCode: "MTR322" })
+      }),
+      env
+    );
+    expect(regHelper.status).toBe(201);
+    expect(regRegular.status).toBe(201);
+    const helperUser = ((await regHelper.json()) as { user: { id: string } }).user;
+    const regularUser = ((await regRegular.json()) as { user: { id: string } }).user;
+
+    // 2. Owner logs in with default displayName "Admin" + ADMIN_PASSWORD
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.3" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(ownerLogin.status).toBe(200);
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // Cannot promote pending member to admin before approval -> 400
+    const promotePending = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ role: "admin" })
+      }),
+      env
+    );
+    expect(promotePending.status).toBe(400);
+
+    // Approve ModHelper and promote to delegated admin
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperUser.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+    const promoteOk = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ role: "admin" })
+      }),
+      env
+    );
+    expect(promoteOk.status).toBe(200);
+    const promotedData = (await promoteOk.json()) as { user: { role: string } };
+    expect(promotedData.user.role).toBe("admin");
+
+    // 3. Delegated admin logs in via the SAME unified login form using their own member credentials
+    const helperLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "4.4.4.4" },
+        body: JSON.stringify({ displayName: "ModHelper", password: "helperPass123" })
+      }),
+      env
+    );
+    expect(helperLogin.status).toBe(200);
+    const helperLoginData = (await helperLogin.json()) as { user: { role: string; displayName: string } };
+    expect(helperLoginData.user.role).toBe("admin");
+    expect(helperLoginData.user.displayName).toBe("ModHelper");
+    const helperCookie = extractCookie(helperLogin);
+
+    // 4. Delegated admin can access /api/admin/users and approve normal pending accounts
+    const helperList = await handleApiRequest(
+      new Request("https://portal.example/api/admin/users", { headers: { Cookie: helperCookie } }),
+      env
+    );
+    expect(helperList.status).toBe(200);
+    const helperListData = (await helperList.json()) as { owner: { role: string }; pendingCount: number };
+    expect(helperListData.owner.role).toBe("owner");
+    expect(helperListData.pendingCount).toBe(1);
+
+    const helperApproveRegular = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${regularUser.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: helperCookie }
+      }),
+      env
+    );
+    expect(helperApproveRegular.status).toBe(200);
+
+    // 5. Delegated admin attempting to change ANY role -> 403
+    const escalRole = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${regularUser.id}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: helperCookie },
+        body: JSON.stringify({ role: "admin" })
+      }),
+      env
+    );
+    expect(escalRole.status).toBe(403);
+
+    // Delegated admin attempting to disable/delete another admin account -> 403
+    const escalDisableSelf = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperUser.id}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: helperCookie },
+        body: JSON.stringify({ status: "disabled" })
+      }),
+      env
+    );
+    expect(escalDisableSelf.status).toBe(403);
+
+    // 6. Owner revokes delegated admin back to member -> existing session immediately loses /api/admin/* access (403)
+    const revokeRes = await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${helperUser.id}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ role: "member" })
+      }),
+      env
+    );
+    expect(revokeRes.status).toBe(200);
+
+    const revokedAdminCheck = await handleApiRequest(
+      new Request("https://portal.example/api/admin/users", { headers: { Cookie: helperCookie } }),
+      env
+    );
+    expect(revokedAdminCheck.status).toBe(403);
+  });
 });
+
 

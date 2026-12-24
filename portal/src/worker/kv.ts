@@ -1,4 +1,4 @@
-import type { PublicUser, UserStatus } from "../shared/types";
+import type { MemberRole, PublicUser, UserStatus } from "../shared/types";
 import { getInitials, hashPassword, pickAvatarColor } from "./crypto";
 import type { AdminProfileRecord, StoredUserRecord } from "./types";
 
@@ -19,7 +19,7 @@ export function toPublicUser(rec: StoredUserRecord): PublicUser {
   return {
     id: rec.id,
     displayName: rec.displayName,
-    role: rec.role,
+    role: rec.role === "admin" ? "admin" : "member",
     status: rec.status,
     createdAt: rec.createdAt,
     avatarColor: rec.avatarColor,
@@ -32,7 +32,7 @@ export function toPublicAdmin(rec: AdminProfileRecord, iatIso?: string): PublicU
   return {
     id: "admin",
     displayName: rec.displayName,
-    role: "admin",
+    role: "owner",
     status: "approved",
     createdAt: iatIso || rec.updatedAt,
     avatarColor: rec.avatarColor,
@@ -353,6 +353,22 @@ export async function updateMemberStatus(
   const updated: StoredUserRecord = {
     ...existing,
     status,
+    updatedAt: new Date().toISOString()
+  };
+  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  return updated;
+}
+
+export async function updateMemberRole(
+  kv: KVNamespace,
+  id: string,
+  role: MemberRole
+): Promise<StoredUserRecord | null> {
+  const existing = await getUserById(kv, id);
+  if (!existing) return null;
+  const updated: StoredUserRecord = {
+    ...existing,
+    role,
     updatedAt: new Date().toISOString()
   };
   await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));

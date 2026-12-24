@@ -1,4 +1,4 @@
-import type { UserRole, UserStatus } from "../shared/types";
+import type { MemberRole, UserRole, UserStatus } from "../shared/types";
 
 export interface Env {
   PORTAL_KV: KVNamespace;
@@ -23,7 +23,7 @@ export interface StoredUserRecord {
   passwordHash: string;
   passwordSalt: string;
   passwordIterations: number;
-  role: "member";
+  role: MemberRole;
   status: UserStatus;
   createdAt: string;
   updatedAt: string;

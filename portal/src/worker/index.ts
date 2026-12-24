@@ -1,4 +1,12 @@
-import type { BatchOperation, PortalConfig, PublicUser, SessionResponse, SuggestionStatus, SuggestionType } from "../shared/types";
+import {
+  isAdminRole,
+  type BatchOperation,
+  type PortalConfig,
+  type PublicUser,
+  type SessionResponse,
+  type SuggestionStatus,
+  type SuggestionType
+} from "../shared/types";
 import {
   buildClearSessionCookie,
   buildSessionSetCookie,
@@ -37,6 +45,7 @@ import {
   toPublicUser,
   updateAdminProfile,
   updateMemberProfile,
+  updateMemberRole,
   updateMemberStatus
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, searchModrinth } from "./modrinth";
@@ -70,12 +79,12 @@ async function resolveSessionUser(request: Request, env: Env): Promise<PublicUse
   const payload = await verifySessionToken(cookie, env.SESSION_SECRET);
   if (!payload) return null;
 
-  if (payload.role === "admin") {
+  if (payload.sub === "admin" || payload.role === "owner") {
     const adminProfile = await getAdminProfile(env.PORTAL_KV);
     return toPublicAdmin(adminProfile, new Date(payload.iat * 1000).toISOString());
   }
 
-  // Always hydrate member status & profile from KV so approve/disable/profile edits take effect immediately
+  // Always hydrate member status, role & profile from KV so approve/disable/role/profile edits take effect immediately
   const record = await getUserById(env.PORTAL_KV, payload.sub);
   if (!record || record.status === "disabled") {
     return null;
@@ -289,7 +298,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
     }
 
     if (path === "/api/auth/login" && method === "POST") {
-      const body = await readJsonBody<{ mode?: "member" | "admin"; displayName?: string; password?: string }>(request);
+      const body = await readJsonBody<{ displayName?: string; password?: string }>(request);
       if (!body || !body.password) {
         return json({ error: "請填寫登入資料 / Missing credentials." }, 400);
       }
@@ -303,23 +312,26 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         );
       }
 
-      if (body.mode === "admin") {
-        if (!env.ADMIN_PASSWORD || !timingSafeEqual(body.password, env.ADMIN_PASSWORD)) {
-          return json({ error: "管理員密碼錯誤 / Invalid admin password." }, 401);
-        }
-        const adminProfile = await getAdminProfile(env.PORTAL_KV);
-        const token = await createSessionToken(
-          { sub: "admin", displayName: adminProfile.displayName, role: "admin", status: "approved" },
-          env.SESSION_SECRET
-        );
-        const adminUser = toPublicAdmin(adminProfile, new Date().toISOString());
-        return json({ ok: true, user: adminUser }, 200, { "Set-Cookie": buildSessionSetCookie(token, request) });
-      }
-
       const displayName = String(body.displayName || "").trim();
       if (!displayName) {
         return json({ error: "請輸入顯示名稱 / Display name is required." }, 400);
       }
+
+      // 1. Check Owner login against adminProfile.displayName (default "Admin", case-insensitive) + ADMIN_PASSWORD
+      const adminProfile = await getAdminProfile(env.PORTAL_KV);
+      if (normalizeDisplayName(displayName) === normalizeDisplayName(adminProfile.displayName)) {
+        if (!env.ADMIN_PASSWORD || !timingSafeEqual(body.password, env.ADMIN_PASSWORD)) {
+          return json({ error: "帳號或密碼不正確 / Invalid display name or password." }, 401);
+        }
+        const token = await createSessionToken(
+          { sub: "admin", displayName: adminProfile.displayName, role: "owner", status: "approved" },
+          env.SESSION_SECRET
+        );
+        const ownerUser = toPublicAdmin(adminProfile, new Date().toISOString());
+        return json({ ok: true, user: ownerUser }, 200, { "Set-Cookie": buildSessionSetCookie(token, request) });
+      }
+
+      // 2. Check Member / Delegated Admin login from KV
       const record = await getUserByDisplayName(env.PORTAL_KV, displayName);
       if (!record) {
         return json({ error: "帳號或密碼不正確 / Invalid display name or password." }, 401);
@@ -332,11 +344,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         return json({ error: "此帳號已被管理員停用 / This account has been disabled by an admin." }, 403);
       }
 
+      const effectiveRole = record.role === "admin" && record.status === "approved" ? "admin" : "member";
       const token = await createSessionToken(
         {
           sub: record.id,
           displayName: record.displayName,
-          role: "member",
+          role: effectiveRole,
           status: record.status
         },
         env.SESSION_SECRET
@@ -360,7 +373,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
       }
 
-      if (user.role === "admin") {
+      if (user.role === "owner") {
         const res = await updateAdminProfile(env.PORTAL_KV, {
           displayName: body.displayName,
           avatarColor: body.avatarColor,
@@ -370,7 +383,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
           return json({ error: res.error }, res.status);
         }
         const token = await createSessionToken(
-          { sub: "admin", displayName: res.profile.displayName, role: "admin", status: "approved" },
+          { sub: "admin", displayName: res.profile.displayName, role: "owner", status: "approved" },
           env.SESSION_SECRET
         );
         return json({ ok: true, user: toPublicAdmin(res.profile) }, 200, {
@@ -386,11 +399,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       if (!res.ok) {
         return json({ error: res.error }, res.status);
       }
+      const effectiveRole = res.user.role === "admin" && res.user.status === "approved" ? "admin" : "member";
       const token = await createSessionToken(
         {
           sub: res.user.id,
           displayName: res.user.displayName,
-          role: "member",
+          role: effectiveRole,
           status: res.user.status
         },
         env.SESSION_SECRET
@@ -410,7 +424,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       let allowForce = false;
       if (force) {
         const user = await resolveSessionUser(request, env);
-        allowForce = user?.role === "admin";
+        allowForce = isAdminRole(user?.role);
       }
       const inventory = await getPackInventory(env, allowForce);
       return json(inventory);
@@ -442,9 +456,24 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
     // 5. Public Suggestions Board + Authenticated Member Submission
     if (path === "/api/suggestions" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
-      let allowForce = false;
       const user = await resolveSessionUser(request, env);
-      if (force && user?.role === "admin") allowForce = true;
+      const allowForce = Boolean(force && isAdminRole(user?.role));
+      const canSeeMemberIdentity = Boolean(user && (isAdminRole(user.role) || user.status === "approved"));
+
+      if (!canSeeMemberIdentity) {
+        const rawItems = await listSuggestions(env, allowForce);
+        const anonymized = rawItems.map((item) => ({
+          ...item,
+          submitterName: "已驗證會員",
+          submitterAnonymous: true,
+          submitterId: undefined,
+          submitterAvatarUrl: undefined,
+          submitterAvatarColor: "#64748B",
+          upvoters: []
+        }));
+        return json({ items: anonymized });
+      }
+
       const [rawItems, avatarLookup] = await Promise.all([
         listSuggestions(env, allowForce),
         buildUserAvatarLookup(env.PORTAL_KV)
@@ -453,10 +482,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         const profile =
           (item.submitterId ? avatarLookup.byId.get(item.submitterId) : undefined) ||
           avatarLookup.byName.get(normalizeDisplayName(item.submitterName));
-        if (!profile) return item;
+        if (!profile) {
+          return { ...item, submitterAnonymous: false };
+        }
         return {
           ...item,
           submitterName: profile.displayName || item.submitterName,
+          submitterAnonymous: false,
           submitterAvatarUrl: profile.avatarDataUrl,
           submitterAvatarColor: profile.avatarColor
         };
@@ -469,7 +501,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       if (!user) {
         return json({ error: "請先登入已批核會員帳號 / Please sign in with an approved member account." }, 401);
       }
-      if (user.role !== "admin" && user.status !== "approved") {
+      if (!isAdminRole(user.role) && user.status !== "approved") {
         return json(
           { error: "你的帳號仍在等待管理員批核，暫時未能提交建議 / Your account is pending admin approval." },
           403
@@ -543,21 +575,47 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       return json(result, result.deduplicated ? 200 : 201);
     }
 
-    // 6. Admin-only APIs (strict role check)
+    // 6. Admin-only APIs (strict role check: owner or approved delegated admin)
     if (path.startsWith("/api/admin/")) {
       const user = await resolveSessionUser(request, env);
       if (!user) {
         return json({ error: "需要管理員登入 / Admin authentication required." }, 401);
       }
-      if (user.role !== "admin") {
+      if (!isAdminRole(user.role) || user.status !== "approved") {
         return json({ error: "權限不足，僅限管理員操作 / Forbidden: admin role required." }, 403);
       }
+      const isOwner = user.role === "owner";
 
-      // Admin: list users
+      // Admin: list users (plus owner profile for display)
       if (path === "/api/admin/users" && method === "GET") {
-        const users = (await listAllUsers(env.PORTAL_KV)).map(toPublicUser);
+        const [allUsers, adminProfile] = await Promise.all([
+          listAllUsers(env.PORTAL_KV),
+          getAdminProfile(env.PORTAL_KV)
+        ]);
+        const users = allUsers.map(toPublicUser);
         const pendingCount = users.filter((u) => u.status === "pending").length;
-        return json({ users, pendingCount });
+        return json({ owner: toPublicAdmin(adminProfile), users, pendingCount });
+      }
+
+      // Owner-only: assign or revoke delegated admin role
+      const roleMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/role$/);
+      if (roleMatch && method === "POST") {
+        if (!isOwner) {
+          return json({ error: "權限不足，僅主管理員可修改管理員角色 / Forbidden: owner role required." }, 403);
+        }
+        const body = await readJsonBody<{ role?: "member" | "admin" }>(request);
+        if (!body || (body.role !== "member" && body.role !== "admin")) {
+          return json({ error: "無效角色，僅支援 member 或 admin / Invalid role." }, 400);
+        }
+        const targetId = decodeURIComponent(roleMatch[1]);
+        const target = await getUserById(env.PORTAL_KV, targetId);
+        if (!target) return json({ error: "找不到該會員 / Member not found." }, 404);
+        if (body.role === "admin" && target.status !== "approved") {
+          return json({ error: "只可將已批核的會員設為管理員 / Only approved members can be promoted to admin." }, 400);
+        }
+        const updated = await updateMemberRole(env.PORTAL_KV, targetId, body.role);
+        if (!updated) return json({ error: "找不到該會員 / Member not found." }, 404);
+        return json({ ok: true, user: toPublicUser(updated) });
       }
 
       // Admin: approve user
@@ -568,35 +626,49 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
-      // Admin: disable / enable user
+      // Admin: disable / enable user (delegated admin cannot modify another admin)
       const statusMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
       if (statusMatch && method === "POST") {
         const body = await readJsonBody<{ status?: "approved" | "disabled" }>(request);
         if (!body || (body.status !== "approved" && body.status !== "disabled")) {
           return json({ error: "無效狀態 / Invalid status." }, 400);
         }
-        const updated = await updateMemberStatus(env.PORTAL_KV, decodeURIComponent(statusMatch[1]), body.status);
+        const targetId = decodeURIComponent(statusMatch[1]);
+        const target = await getUserById(env.PORTAL_KV, targetId);
+        if (!target) return json({ error: "找不到該會員 / Member not found." }, 404);
+        if (!isOwner && target.role === "admin") {
+          return json({ error: "權限不足，僅主管理員可管理其他管理員帳號 / Forbidden: owner role required." }, 403);
+        }
+        const updated = await updateMemberStatus(env.PORTAL_KV, targetId, body.status);
         if (!updated) return json({ error: "找不到該會員 / Member not found." }, 404);
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
-      // Admin: reset password
+      // Admin: reset password (delegated admin cannot reset another admin's password)
       const resetMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
       if (resetMatch && method === "POST") {
+        const targetId = decodeURIComponent(resetMatch[1]);
+        const target = await getUserById(env.PORTAL_KV, targetId);
+        if (!target) return json({ error: "找不到該會員 / Member not found." }, 404);
+        if (!isOwner && target.role === "admin") {
+          return json({ error: "權限不足，僅主管理員可重設管理員密碼 / Forbidden: owner role required." }, 403);
+        }
         const body = await readJsonBody<{ newPassword?: string }>(request);
-        const res = await resetMemberPassword(
-          env.PORTAL_KV,
-          decodeURIComponent(resetMatch[1]),
-          String(body?.newPassword || "")
-        );
+        const res = await resetMemberPassword(env.PORTAL_KV, targetId, String(body?.newPassword || ""));
         if (!res.ok) return json({ error: res.error }, res.status);
         return json({ ok: true, user: toPublicUser(res.user) });
       }
 
-      // Admin: delete / reject user
+      // Admin: delete / reject user (delegated admin cannot delete another admin)
       const delMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
       if (delMatch && method === "DELETE") {
-        const removed = await deleteMemberUser(env.PORTAL_KV, decodeURIComponent(delMatch[1]));
+        const targetId = decodeURIComponent(delMatch[1]);
+        const target = await getUserById(env.PORTAL_KV, targetId);
+        if (!target) return json({ error: "找不到該會員 / Member not found." }, 404);
+        if (!isOwner && target.role === "admin") {
+          return json({ error: "權限不足，僅主管理員可刪除管理員帳號 / Forbidden: owner role required." }, 403);
+        }
+        const removed = await deleteMemberUser(env.PORTAL_KV, targetId);
         if (!removed) return json({ error: "找不到該會員 / Member not found." }, 404);
         return json({ ok: true });
       }
