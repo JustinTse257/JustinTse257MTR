@@ -299,6 +299,21 @@ export function PublicHome({
           </div>
         </div>
 
+        <div className="hero-pre-bar">
+          <p className="tip-row muted-note">
+            <InfoTipIcon size={15} className="tip-icon" />
+            <span>{t.closeLauncherTip}</span>
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary btn-nowrap launcher-guide-trigger"
+            onClick={() => setLauncherGuideOpen(true)}
+          >
+            <BookOpenIcon size={14} />
+            <span>{t.launcherGuideBtn}</span>
+          </button>
+        </div>
+
         {!user ? (
           <div className="install-gate">
             <div className="install-gate-copy">
@@ -398,43 +413,6 @@ export function PublicHome({
             </div>
           </>
         )}
-
-        <div className="hero-footer">
-          <div className="hero-guide-bar">
-            <p className="tip-row muted-note">
-              <InfoTipIcon size={15} className="tip-icon" />
-              <span>{t.closeLauncherTip}</span>
-            </p>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary btn-nowrap launcher-guide-trigger"
-              onClick={() => setLauncherGuideOpen(true)}
-            >
-              <BookOpenIcon size={14} />
-              <span>{t.launcherGuideBtn}</span>
-            </button>
-          </div>
-          <div className="launcher-links-groups">
-            <div className="launcher-links">
-              <span className="muted-note">{t.officialLauncherRequired}</span>
-              <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
-                <span>Fabric Installer</span>
-                <ExternalLinkIcon size={12} />
-              </a>
-            </div>
-            <div className="launcher-links">
-              <span className="muted-note">{t.recommendedLaunchers}</span>
-              <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
-                <span>Prism Launcher</span>
-                <ExternalLinkIcon size={12} />
-              </a>
-              <a href="https://hmcl.huangyuhui.net/" target="_blank" rel="noreferrer" className="chip-link">
-                <span>HMCL</span>
-                <ExternalLinkIcon size={12} />
-              </a>
-            </div>
-          </div>
-        </div>
       </section>
 
       <LauncherGuideModal

@@ -122,10 +122,39 @@ export interface SuggestionItem {
   suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
   declineReason?: string;
+  attachmentAssetId?: number;
+  attachmentAssetName?: string;
+  attachmentReleaseTag?: string;
   upvotes: number;
   upvoters: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TrashedSuggestionRecord {
+  issueNumber: number;
+  issueUrl: string;
+  type: SuggestionType;
+  targetName: string;
+  targetUrl?: string;
+  submitterName: string;
+  attachmentAssetId?: number;
+  attachmentAssetName?: string;
+  attachmentReleaseTag?: string;
+  declineReason?: string;
+  trashedBy: string;
+  trashedAt: string;
+  expiresAt: string;
+}
+
+export interface ExternalImportPayload {
+  assetUrl: string;
+  assetType: "mod" | "resourcepack";
+  targetFilename?: string;
+  suggestionId?: number;
+  rpMode?: "auto" | "optional";
+  side?: "both" | "client";
+  optional?: boolean;
 }
 
 export interface ModrinthSearchHit {

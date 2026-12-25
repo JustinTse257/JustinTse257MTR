@@ -1,0 +1,75 @@
+export interface PortalReleaseNote {
+  version: string;
+  date: string;
+  titleZh: string;
+  titleEn: string;
+  itemsZh: string[];
+  itemsEn: string[];
+}
+
+export const CURRENT_PORTAL_VERSION = "v1.3.0";
+
+export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.3.0",
+    date: "2026-12",
+    titleZh: "上傳體驗、7 日回收桶與行動端介面精修",
+    titleEn: "Upload Inspection, 7-Day Trash & Mobile UX Polish",
+    itemsZh: [
+      "全站 4 個模組／資源包上傳入口改用純前端 File.slice() 瞬讀解析（自動讀取 fabric.mod.json / pack.mcmeta 與縮圖預覽，支援 95 MB 串流直傳與 >95 MB 外部雲端連結指引）。",
+      "新增 GitHub Actions 多雲端大檔背景拉取與嚴格 ZIP/JAR 驗檔，支援控制台直接匯入與建議審批一鍵拉取。",
+      "管理後台引入「7 日反悔回收桶」軟刪除機制，拒絕建議時不立即刪檔，7 日內可一鍵還原回待審核狀態。",
+      "優化手機窄屏伺服器連線位址流體字號、右上角帳號下拉選單、首頁同步步驟排列，並移除 Android 受限選檔屬性。"
+    ],
+    itemsEn: [
+      "Upgraded all 4 mod/resource-pack upload entry points with zero-dependency File.slice() inspection (fabric.mod.json / pack.mcmeta metadata & icon preview, 95 MB streaming upload, and >95 MB external cloud link guidance).",
+      "Added GitHub Actions multi-cloud background asset importer with strict ZIP/JAR validation for both direct admin imports and suggestion approvals.",
+      "Introduced a 7-day soft-delete Trash Bin for declined suggestions with one-click restore to pending and delayed GitHub Release asset cleanup.",
+      "Refined fluid Server IP typography on narrow mobile screens, upgraded the top-right avatar to an Account Dropdown, streamlined homepage sync instructions, and removed restrictive file input accept attributes on Android."
+    ]
+  },
+  {
+    version: "v1.2.0",
+    date: "2026-12",
+    titleZh: "大陸網絡友善化、連線位址權限與 12 款啟動器指南",
+    titleEn: "Mainland China Friendly Delivery, Server Info RBAC & 12-Launcher Guide",
+    itemsZh: [
+      "全站移除境外阻塞 CDN 與外部字型依賴，支援動態 Origin Meta 與 Cloudflare Pages Functions 雙入口免翻牆部署。",
+      "新增伺服器連線位址專屬區塊（依已批核會員權限保護）與可搜尋的 12 款啟動器分步驟安裝指南。",
+      "升級純客戶端模組自動預設可選、獨立「指定版本」下拉選單與嚴格狀態清空，以及 Modrinth SHA-512 指紋反查與跨裝置略過記憶。"
+    ],
+    itemsEn: [
+      "Eliminated external blocked CDN & font dependencies with dynamic Origin metadata and dual Cloudflare Workers / Pages Functions support.",
+      "Added RBAC-protected Server Connection card and a searchable 12-launcher step-by-step installation guide modal.",
+      "Added automatic optional selection for client-only mods, standalone Target Version selector with strict state reset, and Modrinth SHA-512 lookup with cross-device dismiss memory."
+    ]
+  },
+  {
+    version: "v1.1.0",
+    date: "2026-11",
+    titleZh: "會員權限分級、AI 雙語用途與審計日誌",
+    titleEn: "Role-Based Access, AI Bilingual Descriptions & Audit Logs",
+    itemsZh: [
+      "新增主管理員（Owner）與管理員（Admin）分權管理、不可刪改審計日誌，以及白話雙語更新紀錄。",
+      "整合 Modrinth 搜尋、MTR 4 風險預警、Workers AI 雙語用途生成與自訂頭像裁切。",
+      "全面支援 PWA 離線快取與雙語即時切換（繁體中文／English）。"
+    ],
+    itemsEn: [
+      "Introduced Owner/Admin role delegation, immutable Audit Logs, and plain-language bilingual pack changelogs.",
+      "Integrated Modrinth search, MTR 4 risk warnings, Workers AI bilingual descriptions, and client-side avatar cropping.",
+      "Added PWA offline caching and instant Traditional Chinese / English language switching."
+    ]
+  },
+  {
+    version: "v1.0.0",
+    date: "2026-10",
+    titleZh: "初版上線",
+    titleEn: "Initial Release",
+    itemsZh: [
+      "推出 JustinTse257MTR 伺服器一鍵自動同步指令、模組與資源包清單瀏覽、玩家建議板與批量發佈後台。"
+    ],
+    itemsEn: [
+      "Launched one-command Packwiz sync instructions, mod & resource pack inventory, player suggestions board, and batch publish dashboard."
+    ]
+  }
+];

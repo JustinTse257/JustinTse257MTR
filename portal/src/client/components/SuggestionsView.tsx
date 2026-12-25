@@ -10,17 +10,26 @@ import type {
 } from "../../shared/types";
 import { api } from "../api";
 import { getDict, MTR3_LOCKED_WARNING, SAFE_RESOURCE_SITES } from "../i18n";
+import {
+  inspectModJar,
+  inspectResourcePackZip,
+  MAX_DIRECT_UPLOAD_BYTES,
+  type ModJarInspectSuccess,
+  type ResourcePackZipInspectSuccess
+} from "../zipInspect";
 import { Avatar } from "./Avatar";
 import {
   AlertIcon,
   ArrowUpIcon,
+  CheckIcon,
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
   PackageIcon,
   RefreshIcon,
   SearchIcon,
-  ShieldIcon
+  ShieldIcon,
+  UploadIcon
 } from "./Icons";
 import { TargetVersionField } from "./TargetVersionField";
 
@@ -45,6 +54,12 @@ const MTR3_WARN_SLUGS = new Set([
   "mtr-ante",
   "mtr-nte"
 ]);
+
+function formatFileSizeMb(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
 
 export function SuggestionsView({
   lang,
@@ -80,6 +95,21 @@ export function SuggestionsView({
   const [suggestedRpMode, setSuggestedRpMode] = useState<"admin" | "auto" | "optional">("admin");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Local .jar / .zip File.slice() inspection + 95 MB streaming staging upload
+  const [inspectResult, setInspectResult] = useState<ModJarInspectSuccess | ResourcePackZipInspectSuccess | null>(
+    null
+  );
+  const [inspectError, setInspectError] = useState("");
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadedAttachment, setUploadedAttachment] = useState<{
+    assetId?: number;
+    assetName: string;
+    releaseTag: string;
+    downloadUrl: string;
+    remainingToday: number;
+    limitPerDay: number;
+  } | null>(null);
 
   // Standalone Target Version dropdown state (strictly cleared on project/input/tab/submit changes)
   const [hasSelectedProject, setHasSelectedProject] = useState(false);
@@ -130,8 +160,15 @@ export function SuggestionsView({
     }
   };
 
+  const clearUploadState = () => {
+    setInspectResult(null);
+    setInspectError("");
+    setUploadedAttachment(null);
+  };
+
   const resetAllFormState = () => {
     abortAndClearVersions(true);
+    clearUploadState();
     setTargetName("");
     setTargetUrl("");
     setSelectedModPath("");
@@ -275,6 +312,7 @@ export function SuggestionsView({
   const applyHit = (hit: ModrinthSearchHit) => {
     // Strictly clear previous selection & abort any in-flight version query first
     abortAndClearVersions(true);
+    clearUploadState();
     setTargetName(hit.title);
     setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
     if (reqType === "mod") {
@@ -300,8 +338,80 @@ export function SuggestionsView({
     });
   };
 
+  const handleSuggestionFilePick = async (file: File | null | undefined) => {
+    if (!file || reqType === "mod-update") return;
+    setInspectError("");
+    setInspectResult(null);
+    setUploadedAttachment(null);
+
+    const inspected =
+      reqType === "mod" ? await inspectModJar(file) : await inspectResourcePackZip(file);
+
+    if (!inspected.ok) {
+      const msg = lang === "zh" ? inspected.errorZh : inspected.errorEn;
+      setInspectError(msg);
+      onToast(msg, "err");
+      return;
+    }
+
+    abortAndClearVersions(true);
+    setInspectResult(inspected);
+    setTargetName(inspected.name);
+
+    if (inspected.kind === "mod") {
+      if (inspected.environment === "client") {
+        setSuggestedSide("client");
+        setSuggestedOptional(true);
+      }
+      const autoNote = [
+        inspected.version ? `v${inspected.version}` : "",
+        inspected.description
+      ]
+        .filter(Boolean)
+        .join(" — ");
+      if (autoNote && !notes.trim()) {
+        setNotes(autoNote.slice(0, 900));
+      }
+    } else if (inspected.description && !notes.trim()) {
+      setNotes(inspected.description.slice(0, 900));
+    }
+
+    // Files > 95 MB: keep File.slice() auto-prefill, do NOT attempt direct upload
+    if (inspected.exceedsDirectLimit) {
+      setTargetUrl("");
+      return;
+    }
+
+    setUploadingFile(true);
+    try {
+      const uploaded = await api.uploadSuggestionAttachment(file, inspected.kind);
+      setUploadedAttachment({
+        assetId: uploaded.assetId,
+        assetName: uploaded.assetName,
+        releaseTag: uploaded.releaseTag,
+        downloadUrl: uploaded.downloadUrl,
+        remainingToday: uploaded.remainingToday,
+        limitPerDay: uploaded.limitPerDay
+      });
+      setTargetUrl(uploaded.downloadUrl);
+      onToast(
+        lang === "zh"
+          ? `檔案已上傳至暫存區（今日剩餘 ${uploaded.remainingToday}/${uploaded.limitPerDay} 次）`
+          : `File uploaded to staging (${uploaded.remainingToday}/${uploaded.limitPerDay} left today)`,
+        "ok"
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Upload failed";
+      setInspectError(msg);
+      onToast(msg, "err");
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
   const handleSelectExistingMod = (modPath: string) => {
     abortAndClearVersions(true);
+    clearUploadState();
     setSelectedModPath(modPath);
     setTargetUrl("");
     if (!modPath) return;
@@ -334,6 +444,9 @@ export function SuggestionsView({
 
   const handleManualTargetUrlChange = (val: string) => {
     setTargetUrl(val);
+    if (uploadedAttachment && val.trim() !== uploadedAttachment.downloadUrl) {
+      setUploadedAttachment(null);
+    }
     if (hasSelectedProject || versionOptions.length > 0 || suggestedSide !== "unknown") {
       abortAndClearVersions(true);
     }
@@ -371,7 +484,10 @@ export function SuggestionsView({
         suggestedSide: reqType === "mod" ? suggestedSide : undefined,
         suggestedOptional: reqType === "mod" && suggestedSide === "client" ? suggestedOptional : undefined,
         suggestedRpMode: reqType === "resourcepack" ? suggestedRpMode : undefined,
-        notes: notes.trim() || undefined
+        notes: notes.trim() || undefined,
+        attachmentAssetId: uploadedAttachment?.assetId,
+        attachmentAssetName: uploadedAttachment?.assetName,
+        attachmentReleaseTag: uploadedAttachment?.releaseTag
       });
       if (res.deduplicated) {
         onToast(
@@ -643,6 +759,106 @@ export function SuggestionsView({
                   ) : mrSearched && !mrSearching && !mrError ? (
                     <p className="muted-sm">{t.noSearchResults}</p>
                   ) : null}
+                </div>
+              )}
+
+              {/* Local File Upload (Entries ③ New Mod .jar & ④ New Resource Pack .zip) — no restrictive accept attribute */}
+              {reqType !== "mod-update" && (
+                <div className="stack-sm">
+                  <label className="dropzone">
+                    <input
+                      type="file"
+                      className="sr-only"
+                      disabled={uploadingFile || isOffline}
+                      onChange={(e) => {
+                        void handleSuggestionFilePick(e.target.files?.[0]);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                    <span className="dropzone-inner">
+                      <UploadIcon size={16} />
+                      <span>
+                        {uploadingFile
+                          ? lang === "zh"
+                            ? "正在串流上傳至暫存區..."
+                            : "Streaming file to staging..."
+                          : reqType === "mod"
+                            ? lang === "zh"
+                              ? "或直接選擇本地 .jar 模組檔（自動讀取 fabric.mod.json，上限 95 MB／每日 5 次）"
+                              : "Or attach a local .jar mod (auto-reads fabric.mod.json, max 95 MB / 5 per day)"
+                            : lang === "zh"
+                              ? "或直接選擇本地 .zip 資源包（自動讀取 pack.mcmeta 與縮圖，上限 95 MB／每日 5 次）"
+                              : "Or attach a local .zip resource pack (auto-reads pack.mcmeta & icon, max 95 MB / 5 per day)"}
+                      </span>
+                    </span>
+                  </label>
+
+                  {inspectError && (
+                    <div className="alert alert-danger" role="alert">
+                      {inspectError}
+                    </div>
+                  )}
+
+                  {inspectResult && (
+                    <div className="upload-inspect-card">
+                      {inspectResult.iconDataUrl ? (
+                        <img src={inspectResult.iconDataUrl} alt="" className="upload-inspect-thumb" />
+                      ) : (
+                        <div className="upload-inspect-thumb" style={{ display: "grid", placeItems: "center" }}>
+                          <PackageIcon size={20} />
+                        </div>
+                      )}
+                      <div className="upload-inspect-body">
+                        <div className="row-gap wrap-row">
+                          <strong>{inspectResult.name}</strong>
+                          {inspectResult.kind === "mod" && inspectResult.version && (
+                            <span className="version-tag">{inspectResult.version}</span>
+                          )}
+                          <span className="badge badge-neutral">{formatFileSizeMb(inspectResult.fileSize)}</span>
+                          {inspectResult.kind === "mod" && inspectResult.mc1194Compat === "compatible" && (
+                            <span className="badge badge-client">MC 1.19.4 ✓</span>
+                          )}
+                          {inspectResult.kind === "resourcepack" && inspectResult.isPackFormat13 && (
+                            <span className="badge badge-client">pack_format 13 ✓</span>
+                          )}
+                        </div>
+                        {inspectResult.description && (
+                          <p className="muted-sm line-clamp-2" style={{ margin: 0 }}>
+                            {inspectResult.description}
+                          </p>
+                        )}
+                        {(inspectResult.warningZh || inspectResult.warningEn) && (
+                          <div className="alert alert-warn" style={{ marginTop: "0.25rem", padding: "0.4rem 0.6rem" }}>
+                            <AlertIcon size={14} className="alert-icon" />
+                            <span>{lang === "zh" ? inspectResult.warningZh : inspectResult.warningEn}</span>
+                          </div>
+                        )}
+                        {uploadedAttachment && (
+                          <div className="muted-sm" style={{ color: "#15803d", fontWeight: 600 }}>
+                            <CheckIcon size={13} />{" "}
+                            {lang === "zh"
+                              ? `已上傳暫存附件（今日剩餘 ${uploadedAttachment.remainingToday}/${uploadedAttachment.limitPerDay} 次）`
+                              : `Uploaded to staging (${uploadedAttachment.remainingToday}/${uploadedAttachment.limitPerDay} left today)`}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectResult?.exceedsDirectLimit && (
+                    <div className="upload-limit-guide" role="alert">
+                      <strong>
+                        {lang === "zh"
+                          ? `檔案大小 ${formatFileSizeMb(inspectResult.fileSize)} 超過免費直傳上限（${Math.round(MAX_DIRECT_UPLOAD_BYTES / (1024 * 1024))} MB）`
+                          : `File size (${formatFileSizeMb(inspectResult.fileSize)}) exceeds direct upload cap (${Math.round(MAX_DIRECT_UPLOAD_BYTES / (1024 * 1024))} MB)`}
+                      </strong>
+                      <p style={{ margin: "0.3rem 0 0" }}>
+                        {lang === "zh"
+                          ? "已為你自動預填名稱與簡介！此檔案超過網站免費直傳上限（95 MB），請於下方「來源連結」貼上外部雲端分享連結（支援自動拉取：直連網址、GitHub Release、Google Drive 公開連結、Dropbox、Pixeldrain；百度網盤等需登入網盤需手動處理）。"
+                          : "Name & description have been auto-filled! Because this file exceeds the 95 MB free direct upload limit, please paste an external cloud share link below (auto-fetch supports: Direct URL, GitHub Release, public Google Drive, Dropbox, Pixeldrain; login-walled drives like Baidu Netdisk require manual handling)."}
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
 

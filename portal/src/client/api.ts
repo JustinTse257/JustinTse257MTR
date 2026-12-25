@@ -113,10 +113,33 @@ export const api = {
     suggestedOptional?: boolean;
     suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
+    attachmentAssetId?: number;
+    attachmentAssetName?: string;
+    attachmentReleaseTag?: string;
   }) =>
     req<{ ok: boolean; deduplicated: boolean; issueNumber: number; issueUrl: string }>("/api/suggestions", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+
+  uploadSuggestionAttachment: (file: File, kind: "mod" | "resourcepack") =>
+    req<{
+      ok: boolean;
+      downloadUrl: string;
+      assetName: string;
+      assetId?: number;
+      releaseTag: string;
+      releaseUrl: string;
+      remainingToday: number;
+      limitPerDay: number;
+    }>("/api/suggestions/upload", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Upload-Filename": encodeURIComponent(file.name),
+        "X-Upload-Kind": kind
+      },
+      body: file
     }),
 
   getChangelog: (page = 1, perPage = 20, mode: "summary" | "git" = "summary") =>
@@ -234,14 +257,22 @@ export const api = {
       }
     ),
 
-  adminUploadRelease: (file: File) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return req<{ ok: boolean; downloadUrl: string; assetName: string; releaseUrl: string }>(
-      "/api/admin/upload-release",
-      { method: "POST", body: fd }
-    );
-  },
+  adminUploadRelease: (file: File) =>
+    req<{
+      ok: boolean;
+      downloadUrl: string;
+      assetName: string;
+      assetId?: number;
+      releaseTag: string;
+      releaseUrl: string;
+    }>("/api/admin/upload-release", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Upload-Filename": encodeURIComponent(file.name)
+      },
+      body: file
+    }),
 
   adminBatchSync: (operations: BatchOperation[]) =>
     req<{ ok: boolean; triggered: boolean; workflowUrl: string; aternosTodos: AternosTodoItem[] }>(
@@ -256,11 +287,41 @@ export const api = {
     issueNumber: number,
     payload: { decision: Exclude<SuggestionStatus, "pending">; reason?: string }
   ) =>
-    req<{ ok: boolean; item: SuggestionItem; whatsappMessage: string }>(
-      `/api/admin/suggestions/${issueNumber}/resolve`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload)
-      }
-    )
+    req<{
+      ok: boolean;
+      item: SuggestionItem;
+      whatsappMessage: string;
+      trashed?: boolean;
+      trashedRecord?: import("../shared/types").TrashedSuggestionRecord;
+    }>(`/api/admin/suggestions/${issueNumber}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  adminListTrash: () =>
+    req<{
+      items: Array<import("../shared/types").TrashedSuggestionRecord & { expired: boolean; remainingDays: number }>;
+      retentionDays: number;
+    }>("/api/admin/trash"),
+
+  adminRestoreTrash: (issueNumber: number) =>
+    req<{ ok: boolean; item: SuggestionItem }>(`/api/admin/trash/${issueNumber}/restore`, {
+      method: "POST"
+    }),
+
+  adminPermanentDeleteTrash: (issueNumber: number) =>
+    req<{ ok: boolean; deletedAsset: boolean; alreadyMissing: boolean }>(`/api/admin/trash/${issueNumber}`, {
+      method: "DELETE"
+    }),
+
+  adminPurgeExpiredTrash: () =>
+    req<{ ok: boolean; purgedCount: number; remainingCount: number }>("/api/admin/trash/purge-expired", {
+      method: "POST"
+    }),
+
+  adminImportExternalAsset: (payload: import("../shared/types").ExternalImportPayload) =>
+    req<{ ok: boolean; triggered: boolean; workflowUrl: string }>("/api/admin/import-external", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    })
 };

@@ -25,9 +25,13 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
  * Center-crops an uploaded image into a 128x128 square and compresses it into
  * a WebP or JPEG Data URL strictly within the 32KB KV storage budget.
  */
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
 export async function compressAvatarFile(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error("請選擇圖片檔案（JPG / PNG / WebP） / Please select an image file.");
+  const hasImageMime = file.type.startsWith("image/");
+  const hasUnknownMime = !file.type || file.type === "application/octet-stream";
+  if (!hasImageMime && !(hasUnknownMime && IMAGE_EXT_RE.test(file.name || ""))) {
+    throw new Error("請選擇圖片檔案（JPG / PNG / WebP / GIF） / Please select an image file (JPG / PNG / WebP / GIF).");
   }
   if (file.size > 12 * 1024 * 1024) {
     throw new Error("原始圖片過大（上限 12MB） / Image file is too large (max 12MB).");

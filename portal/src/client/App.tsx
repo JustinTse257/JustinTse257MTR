@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../shared/portalChangelog";
 import type {
   Lang,
   PackInventory,
@@ -12,12 +13,14 @@ import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { Avatar, AVATAR_PALETTE } from "./components/Avatar";
 import {
+  ChevronDownIcon,
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
   ImageIcon,
   LogOutIcon,
   RefreshIcon,
+  SlidersIcon,
   WifiOffIcon
 } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
@@ -75,6 +78,12 @@ export function App() {
   const logoClicksRef = useRef<number[]>([]);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
+  // Top-right Account Dropdown & Subtle Footer Version Changelog Modal
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
+
   // Unified 2-tab Auth Modal (Sign In / Register — works for Owner, Admin, Approved & Pending members)
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
@@ -111,6 +120,27 @@ export function App() {
   const showToast = useCallback((msg: string, tone: "ok" | "err" = "ok") => {
     setToast({ msg, tone });
   }, []);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setAccountMenuOpen(false);
+        accountTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -512,27 +542,112 @@ export function App() {
               </button>
 
               {user ? (
-                <button
-                  type="button"
-                  className={`user-pill user-pill-btn ${isOffline || usingCachedUser ? "user-pill-offline" : ""}`}
-                  onClick={openProfileModal}
-                  title={t.profileOpenTitle}
-                  aria-label={t.profileOpenTitle}
-                >
-                  <Avatar
-                    name={user.displayName}
-                    color={user.avatarColor}
-                    initials={user.initials}
-                    src={user.avatarDataUrl}
-                    size={28}
-                  />
-                  <span className="user-pill-text">
-                    <strong className="user-pill-name">{user.displayName}</strong>
-                    {user.status === "pending" && (
-                      <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
-                    )}
-                  </span>
-                </button>
+                <div className="account-menu-wrap" ref={accountMenuRef}>
+                  <button
+                    ref={accountTriggerRef}
+                    type="button"
+                    className={`user-pill user-pill-btn ${isOffline || usingCachedUser ? "user-pill-offline" : ""}`}
+                    onClick={() => setAccountMenuOpen((prev) => !prev)}
+                    title={t.profileOpenTitle}
+                    aria-label={t.profileOpenTitle}
+                    aria-haspopup="menu"
+                    aria-expanded={accountMenuOpen}
+                  >
+                    <Avatar
+                      name={user.displayName}
+                      color={user.avatarColor}
+                      initials={user.initials}
+                      src={user.avatarDataUrl}
+                      size={28}
+                    />
+                    <span className="user-pill-text">
+                      <strong className="user-pill-name">{user.displayName}</strong>
+                      {user.status === "pending" && (
+                        <span className="pending-tag">{lang === "zh" ? "待批核" : "Pending"}</span>
+                      )}
+                    </span>
+                    <ChevronDownIcon size={13} aria-hidden="true" />
+                  </button>
+
+                  {accountMenuOpen && (
+                    <div
+                      className="account-dropdown"
+                      role="menu"
+                      aria-label={lang === "zh" ? "帳號選單" : "Account menu"}
+                    >
+                      <div className="account-dropdown-header">
+                        <Avatar
+                          name={user.displayName}
+                          color={user.avatarColor}
+                          initials={user.initials}
+                          src={user.avatarDataUrl}
+                          size={38}
+                        />
+                        <div className="account-dropdown-meta">
+                          <span className="account-dropdown-name">{user.displayName}</span>
+                          <div className="row-gap wrap-row">
+                            {user.role === "owner" && <span className="badge badge-mtr3">{t.roleOwnerBadge}</span>}
+                            {user.role === "admin" && <span className="badge badge-both">{t.roleAdminBadge}</span>}
+                            {user.role === "member" && user.status === "approved" && (
+                              <span className="badge badge-client">{lang === "zh" ? "已驗證會員" : "Verified Member"}</span>
+                            )}
+                            {user.status === "pending" && (
+                              <span className="badge badge-warn-subtle">{lang === "zh" ? "待批核" : "Pending"}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <hr aria-hidden="true" className="account-dropdown-sep" />
+
+                      {user.role === "owner" && (
+                        <label className="account-dropdown-toggle">
+                          <span className="account-dropdown-item-main">
+                            <span>{t.devModeLabel}</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            className="switch-input"
+                            checked={Boolean(user.devMode)}
+                            onChange={(e) => handleToggleDevMode(e.target.checked)}
+                          />
+                        </label>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          openProfileModal();
+                        }}
+                      >
+                        <span className="account-dropdown-item-main">
+                          <SlidersIcon size={14} aria-hidden="true" />
+                          <span>{t.profileTitle}</span>
+                        </span>
+                      </button>
+
+                      <hr aria-hidden="true" className="account-dropdown-sep" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item account-dropdown-item-danger"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          handleLogout();
+                        }}
+                      >
+                        <span className="account-dropdown-item-main">
+                          <LogOutIcon size={14} aria-hidden="true" />
+                          <span>{t.logoutBtn}</span>
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <button
                   type="button"
@@ -653,6 +768,15 @@ export function App() {
             <span>GitHub</span>
             <ExternalLinkIcon size={12} />
           </a>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            className="footer-version-btn"
+            onClick={() => setVersionModalOpen(true)}
+            title={lang === "zh" ? "查看版本紀錄" : "View Changelog"}
+          >
+            {CURRENT_PORTAL_VERSION}
+          </button>
         </p>
       </footer>
 
@@ -816,7 +940,6 @@ export function App() {
                 <input
                   ref={avatarFileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
                   hidden
                   onChange={handleAvatarFileChange}
                 />
@@ -962,6 +1085,31 @@ export function App() {
           >
             {t.close}
           </button>
+        </div>
+      </ModalDialog>
+
+      {/* Subtle Footer Clickable Version Changelog Modal (pure static bilingual data) */}
+      <ModalDialog
+        open={versionModalOpen}
+        title={lang === "zh" ? `版本紀錄 · ${CURRENT_PORTAL_VERSION}` : `Changelog · ${CURRENT_PORTAL_VERSION}`}
+        onClose={() => setVersionModalOpen(false)}
+        closeLabel={t.close}
+      >
+        <div className="portal-changelog-list">
+          {PORTAL_CHANGELOG.map((rel) => (
+            <section key={rel.version} className="portal-changelog-entry">
+              <div className="portal-changelog-head">
+                <span className="portal-changelog-ver">{rel.version}</span>
+                <strong>{lang === "zh" ? rel.titleZh : rel.titleEn}</strong>
+                <span className="muted-xs">{rel.date}</span>
+              </div>
+              <ul className="portal-changelog-items">
+                {(lang === "zh" ? rel.itemsZh : rel.itemsEn).map((line, idx) => (
+                  <li key={idx}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       </ModalDialog>
 

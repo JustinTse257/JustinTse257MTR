@@ -13,10 +13,18 @@ import type {
   PortalConfig,
   PublicUser,
   ServerConnectionResponse,
-  SuggestionItem
+  SuggestionItem,
+  TrashedSuggestionRecord
 } from "../../shared/types";
 import { api } from "../api";
 import { DECLINE_PRESETS, getDict } from "../i18n";
+import {
+  inspectModJar,
+  inspectResourcePackZip,
+  MAX_DIRECT_UPLOAD_BYTES,
+  type ModJarInspectSuccess,
+  type ResourcePackZipInspectSuccess
+} from "../zipInspect";
 import { Avatar } from "./Avatar";
 import {
   AlertIcon,
@@ -279,6 +287,27 @@ export function AdminDashboard({
   const [resetTarget, setResetTarget] = useState<PublicUser | null>(null);
   const [resetPwd, setResetPwd] = useState("");
 
+  // File.slice() ZIP/JAR inspect preview state (Entries ① & ②)
+  const [uploadInspect, setUploadInspect] = useState<ModJarInspectSuccess | ResourcePackZipInspectSuccess | null>(
+    null
+  );
+  const [uploadInspectError, setUploadInspectError] = useState("");
+
+  // GitHub Actions multi-cloud background import state
+  const [importingExternal, setImportingExternal] = useState(false);
+  const [importWorkflowUrl, setImportWorkflowUrl] = useState<string | null>(null);
+
+  // 7-Day Soft-Delete Trash Bin state
+  const [trashItems, setTrashItems] = useState<
+    Array<TrashedSuggestionRecord & { expired: boolean; remainingDays: number }>
+  >([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashBusyIssue, setTrashBusyIssue] = useState<number | "purge" | null>(null);
+  const [trashConfirmDelete, setTrashConfirmDelete] = useState<TrashedSuggestionRecord | null>(null);
+
+  // Queue Undo protection snapshot
+  const [queueUndoSnapshot, setQueueUndoSnapshot] = useState<BatchOperation[] | null>(null);
+
   useEffect(() => {
     setSubTab(initialTab);
   }, [initialTab]);
@@ -312,17 +341,52 @@ export function AdminDashboard({
     }
   };
 
+  const loadTrash = async () => {
+    setTrashLoading(true);
+    try {
+      const res = await api.adminListTrash();
+      setTrashItems(res.items || []);
+    } catch {
+      // non-fatal
+    } finally {
+      setTrashLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadUsers();
     loadDismissedScans();
+    loadTrash();
   }, []);
 
   const pushQueue = (ops: BatchOperation[]) => {
+    setQueueUndoSnapshot(null);
     setQueue((prev) => [...prev, ...ops]);
     onToast(
       lang === "zh" ? `已加入 ${ops.length} 項到待發佈隊列` : `Added ${ops.length} item(s) to batch queue`,
       "ok"
     );
+  };
+
+  const removeQueueAt = (idx: number) => {
+    setQueue((prev) => {
+      setQueueUndoSnapshot(prev);
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const clearQueueWithUndo = () => {
+    setQueue((prev) => {
+      if (prev.length > 0) setQueueUndoSnapshot(prev);
+      return [];
+    });
+  };
+
+  const undoQueueRemoval = () => {
+    if (!queueUndoSnapshot) return;
+    setQueue(queueUndoSnapshot);
+    setQueueUndoSnapshot(null);
+    onToast(lang === "zh" ? "已還原待發佈隊列" : "Restored batch queue", "ok");
   };
 
   const handleApproveUser = async (u: PublicUser) => {
@@ -782,27 +846,29 @@ export function AdminDashboard({
     setOptTarget(null);
   };
 
-  const uploadLocalFileToReleaseAndQueue = async (file: File) => {
+  const uploadLocalFileToReleaseAndQueue = async (file: File, inspectedName?: string) => {
     const lower = file.name.toLowerCase();
     const isJar = lower.endsWith(".jar");
     setUploadingZip(true);
     try {
       const uploaded = await api.adminUploadRelease(file);
+      const displayName =
+        inspectedName?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
       let op: BatchOperation;
       if (isJar) {
         const isOpt = jarSide === "client" && jarOptional;
         op = {
           op: "url_add_mod",
           url: uploaded.downloadUrl,
-          name: uploaded.assetName.replace(/\.jar$/i, ""),
+          name: displayName,
           side: jarSide,
           ...(isOpt ? { optional: true, optional_default: true } : {})
         };
       } else {
         op =
           zipMode === "auto"
-            ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") }
-            : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: uploaded.assetName.replace(/\.zip$/i, "") };
+            ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: displayName }
+            : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: displayName };
       }
       pushQueue([op]);
       setPendingUploadCheck(null);
@@ -817,11 +883,47 @@ export function AdminDashboard({
     if (!file) return;
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".zip") && !lower.endsWith(".jar")) {
-      onToast(lang === "zh" ? "請選擇 .zip 資源包或 .jar 模組檔案" : "Please select a .zip or .jar file", "err");
+      const msg = lang === "zh" ? "請選擇 .zip 資源包或 .jar 模組檔案" : "Please select a .zip or .jar file";
+      setUploadInspectError(msg);
+      onToast(msg, "err");
       return;
     }
     const kind: "mod" | "resourcepack" = lower.endsWith(".jar") ? "mod" : "resourcepack";
     setPendingUploadCheck(null);
+    setUploadInspect(null);
+    setUploadInspectError("");
+
+    // Step 1: Instant File.slice() inspection (zero full-file RAM read)
+    const inspected =
+      kind === "mod" ? await inspectModJar(file) : await inspectResourcePackZip(file);
+    if (!inspected.ok) {
+      const msg = lang === "zh" ? inspected.errorZh : inspected.errorEn;
+      setUploadInspectError(msg);
+      onToast(msg, "err");
+      return;
+    }
+
+    setUploadInspect(inspected);
+    setExtName(inspected.name);
+    if (inspected.kind === "mod") {
+      if (inspected.environment === "client") {
+        setJarSide("client");
+        setJarOptional(true);
+        setExtKind("mod_client");
+        setExtOptional(true);
+      } else {
+        setExtKind("mod_both");
+      }
+    } else {
+      setExtKind(zipMode === "auto" ? "rp_auto" : "rp_optional");
+    }
+
+    // Step 2: >95 MB files keep File.slice() auto-prefill & guide admin to cloud link + GitHub Actions background import
+    if (inspected.exceedsDirectLimit) {
+      return;
+    }
+
+    // Step 3: <=95 MB files compute SHA-512 & check Modrinth
     setCheckingUploadHash(true);
     try {
       const sha512 = await computeFileSha512(file);
@@ -831,14 +933,16 @@ export function AdminDashboard({
       const res = await api.adminModrinthLookup({
         sha512,
         filename: file.name,
+        name: inspected.name,
         kind,
+        currentVersion: inspected.kind === "mod" ? inspected.version || undefined : undefined,
         fileDate
       });
       const lookup = res.lookup;
 
       if (lookup.status === "not_found") {
         setCheckingUploadHash(false);
-        await uploadLocalFileToReleaseAndQueue(file);
+        await uploadLocalFileToReleaseAndQueue(file, inspected.name);
         return;
       }
 
@@ -855,10 +959,53 @@ export function AdminDashboard({
         "err"
       );
       setCheckingUploadHash(false);
-      await uploadLocalFileToReleaseAndQueue(file);
+      await uploadLocalFileToReleaseAndQueue(file, inspected.name);
       return;
     } finally {
       setCheckingUploadHash(false);
+    }
+  };
+
+  const handleBackgroundImportExternal = async () => {
+    const cleanUrl = extUrl.trim();
+    if (!cleanUrl) {
+      onToast(lang === "zh" ? "請先貼上外部雲端下載連結" : "Please paste an external download URL first", "err");
+      return;
+    }
+    const isMod = extKind === "mod_both" || extKind === "mod_client" || extKind === "curseforge";
+    const assetType: "mod" | "resourcepack" = isMod ? "mod" : "resourcepack";
+    const side: "both" | "client" = extKind === "mod_client" ? "client" : "both";
+    const rpMode: "auto" | "optional" = extKind === "rp_optional" ? "optional" : "auto";
+    const rawStem = extName.trim();
+    const targetFilename = rawStem
+      ? rawStem.endsWith(".jar") || rawStem.endsWith(".zip")
+        ? rawStem
+        : `${rawStem}.${isMod ? "jar" : "zip"}`
+      : undefined;
+
+    setImportingExternal(true);
+    try {
+      const res = await api.adminImportExternalAsset({
+        assetUrl: cleanUrl,
+        assetType,
+        targetFilename,
+        rpMode,
+        side,
+        optional: side === "client" ? extOptional : false
+      });
+      setImportWorkflowUrl(res.workflowUrl);
+      setExtUrl("");
+      setExtName("");
+      onToast(
+        lang === "zh"
+          ? "已觸發 GitHub Actions 背景拉取與驗檔，完成後將自動匯入並推送！"
+          : "GitHub Actions background import triggered! It will validate and commit automatically.",
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Background import failed", "err");
+    } finally {
+      setImportingExternal(false);
     }
   };
 
@@ -1211,6 +1358,52 @@ export function AdminDashboard({
     }
   };
 
+  const handleApproveAndBackgroundImport = async (s: SuggestionItem) => {
+    if (!s.targetUrl) {
+      onToast(lang === "zh" ? "此建議未提供外部連結" : "This suggestion has no external URL", "err");
+      return;
+    }
+    const assetType: "mod" | "resourcepack" = s.type === "resourcepack" ? "resourcepack" : "mod";
+    const cleanStem = s.targetName.replace(/[/\\:*?"<>|]+/g, "_").trim();
+    const targetFilename = cleanStem
+      ? cleanStem.endsWith(".jar") || cleanStem.endsWith(".zip")
+        ? cleanStem
+        : `${cleanStem}.${assetType === "mod" ? "jar" : "zip"}`
+      : undefined;
+    const side: "both" | "client" = s.suggestedSide === "client" ? "client" : "both";
+    const optional = side === "client" ? (s.suggestedOptional !== undefined ? s.suggestedOptional : true) : false;
+    const rpMode: "auto" | "optional" = s.suggestedRpMode === "optional" ? "optional" : "auto";
+
+    setImportingExternal(true);
+    try {
+      const dispatchRes = await api.adminImportExternalAsset({
+        assetUrl: s.targetUrl,
+        assetType,
+        targetFilename,
+        suggestionId: s.issueNumber,
+        rpMode,
+        side,
+        optional
+      });
+      setImportWorkflowUrl(dispatchRes.workflowUrl);
+      const res = await api.adminResolveSuggestion(s.issueNumber, {
+        decision: s.type === "mod-update" ? "updated" : "approved"
+      });
+      setWhatsappModal(res.whatsappMessage);
+      onToast(
+        lang === "zh"
+          ? `已批准 #${s.issueNumber} 並觸發 GitHub Actions 背景拉取！`
+          : `Approved #${s.issueNumber} and triggered GitHub Actions background import!`,
+        "ok"
+      );
+      onRefreshAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Background import failed", "err");
+    } finally {
+      setImportingExternal(false);
+    }
+  };
+
   const handleConfirmDecline = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!declineTarget || !declineReason.trim()) return;
@@ -1221,9 +1414,72 @@ export function AdminDashboard({
       });
       setDeclineTarget(null);
       setWhatsappModal(res.whatsappMessage);
+      onToast(
+        lang === "zh"
+          ? "已拒絕建議並移入 7 日回收桶（暫存附件保留 7 天，可隨時還原）"
+          : "Suggestion declined and moved to 7-day Trash Bin (attachments kept for 7 days)",
+        "ok"
+      );
+      void loadTrash();
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Decline failed", "err");
+    }
+  };
+
+  const handleRestoreTrash = async (rec: TrashedSuggestionRecord) => {
+    setTrashBusyIssue(rec.issueNumber);
+    try {
+      await api.adminRestoreTrash(rec.issueNumber);
+      onToast(
+        lang === "zh"
+          ? `已將建議 #${rec.issueNumber}「${rec.targetName}」還原回待審核（pending）`
+          : `Restored suggestion #${rec.issueNumber} "${rec.targetName}" back to pending`,
+        "ok"
+      );
+      await loadTrash();
+      onRefreshAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Restore failed", "err");
+    } finally {
+      setTrashBusyIssue(null);
+    }
+  };
+
+  const handlePermanentDeleteTrash = async (rec: TrashedSuggestionRecord) => {
+    setTrashBusyIssue(rec.issueNumber);
+    try {
+      const res = await api.adminPermanentDeleteTrash(rec.issueNumber);
+      setTrashConfirmDelete(null);
+      onToast(
+        lang === "zh"
+          ? `已永久刪除 #${rec.issueNumber}${res.deletedAsset ? " 並清理暫存附件" : ""}`
+          : `Permanently deleted #${rec.issueNumber}${res.deletedAsset ? " and removed staging asset" : ""}`,
+        "ok"
+      );
+      await loadTrash();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Permanent delete failed", "err");
+    } finally {
+      setTrashBusyIssue(null);
+    }
+  };
+
+  const handlePurgeExpiredTrash = async () => {
+    setTrashBusyIssue("purge");
+    try {
+      const res = await api.adminPurgeExpiredTrash();
+      onToast(
+        lang === "zh"
+          ? `已清理 ${res.purgedCount} 項超過 7 日的過期項目`
+          : `Purged ${res.purgedCount} expired item(s) older than 7 days`,
+        "ok"
+      );
+      await loadTrash();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Purge failed", "err");
+    } finally {
+      setTrashBusyIssue(null);
     }
   };
 
@@ -1988,7 +2244,6 @@ export function AdminDashboard({
               >
                 <input
                   type="file"
-                  accept=".zip,.jar"
                   className="sr-only"
                   disabled={uploadingZip || checkingUploadHash}
                   onChange={(e) => {
@@ -2005,14 +2260,77 @@ export function AdminDashboard({
                         : "Computing SHA-512 & checking Modrinth..."
                       : uploadingZip
                         ? lang === "zh"
-                          ? "正在上傳檔案至 GitHub Releases..."
-                          : "Uploading file to GitHub Releases..."
+                          ? "正在串流上傳檔案至 GitHub Releases..."
+                          : "Streaming file to GitHub Releases..."
                         : lang === "zh"
-                          ? "點此選擇或拖拉 .zip 資源包或 .jar 模組到此"
-                          : "Click or drag & drop a .zip resource pack or .jar mod here"}
+                          ? "點此選擇或拖拉 .zip 資源包或 .jar 模組到此（上限 95 MB 串流直傳）"
+                          : "Click or drag & drop a .zip resource pack or .jar mod here (max 95 MB streaming upload)"}
                   </span>
                 </span>
               </label>
+
+              {uploadInspectError && (
+                <div className="alert alert-danger" role="alert">
+                  {uploadInspectError}
+                </div>
+              )}
+
+              {/* File.slice() Instant Metadata Preview Card */}
+              {uploadInspect && (
+                <div className="upload-inspect-card">
+                  {uploadInspect.iconDataUrl ? (
+                    <img src={uploadInspect.iconDataUrl} alt="" className="upload-inspect-thumb" />
+                  ) : (
+                    <div className="upload-inspect-thumb" style={{ display: "grid", placeItems: "center" }}>
+                      <PackageIcon size={20} />
+                    </div>
+                  )}
+                  <div className="upload-inspect-body">
+                    <div className="row-gap wrap-row">
+                      <strong>{uploadInspect.name}</strong>
+                      {uploadInspect.kind === "mod" && uploadInspect.version && (
+                        <span className="version-tag">{uploadInspect.version}</span>
+                      )}
+                      <span className="badge badge-neutral">
+                        {(uploadInspect.fileSize / (1024 * 1024)).toFixed(1)} MB
+                      </span>
+                      {uploadInspect.kind === "mod" && uploadInspect.mc1194Compat === "compatible" && (
+                        <span className="badge badge-client">MC 1.19.4 ✓</span>
+                      )}
+                      {uploadInspect.kind === "resourcepack" && uploadInspect.isPackFormat13 && (
+                        <span className="badge badge-client">pack_format 13 ✓</span>
+                      )}
+                    </div>
+                    {uploadInspect.description && (
+                      <p className="muted-sm line-clamp-2" style={{ margin: 0 }}>
+                        {uploadInspect.description}
+                      </p>
+                    )}
+                    {(uploadInspect.warningZh || uploadInspect.warningEn) && (
+                      <div className="alert alert-warn" style={{ marginTop: "0.25rem", padding: "0.4rem 0.6rem" }}>
+                        <AlertIcon size={14} className="alert-icon" />
+                        <span>{lang === "zh" ? uploadInspect.warningZh : uploadInspect.warningEn}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* >95 MB Unified Limit Guide */}
+              {uploadInspect?.exceedsDirectLimit && (
+                <div className="upload-limit-guide" role="alert">
+                  <strong>
+                    {lang === "zh"
+                      ? `檔案超過免費直傳上限（${Math.round(MAX_DIRECT_UPLOAD_BYTES / (1024 * 1024))} MB）`
+                      : `File exceeds free direct upload cap (${Math.round(MAX_DIRECT_UPLOAD_BYTES / (1024 * 1024))} MB)`}
+                  </strong>
+                  <p style={{ margin: "0.3rem 0 0" }}>
+                    {lang === "zh"
+                      ? "已自動讀取並預填下方表單名稱與類型！此檔案超過網站免費直傳上限（95 MB），請貼上外部雲端分享連結並點擊下方「背景拉取並匯入（GitHub Actions）」（支援自動拉取：直連網址、GitHub Release、Google Drive 公開連結、Dropbox、Pixeldrain；百度網盤等需登入網盤需手動處理）。"
+                      : "Metadata has been auto-filled into the External URL form below! Because this file exceeds the 95 MB free direct upload cap, paste an external cloud link below and click \"Background Import (GitHub Actions)\" (auto-fetch supports: Direct URL, GitHub Release, public Google Drive, Dropbox, Pixeldrain; login-walled drives like Baidu Netdisk require manual handling)."}
+                  </p>
+                </div>
+              )}
 
               {/* Pre-upload SHA-512 & Name/Version Comparison Result Panel */}
               {pendingUploadCheck && (
@@ -2078,7 +2396,9 @@ export function AdminDashboard({
                           type="button"
                           className="btn btn-sm btn-primary btn-nowrap"
                           disabled={uploadingZip}
-                          onClick={() => void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file)}
+                          onClick={() =>
+                            void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file, uploadInspect?.name)
+                          }
                         >
                           <UploadIcon size={13} />
                           <span>{t.uploadAnywayBtn}</span>
@@ -2110,7 +2430,9 @@ export function AdminDashboard({
                           type="button"
                           className="btn btn-sm btn-secondary btn-nowrap"
                           disabled={uploadingZip}
-                          onClick={() => void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file)}
+                          onClick={() =>
+                            void uploadLocalFileToReleaseAndQueue(pendingUploadCheck.file, uploadInspect?.name)
+                          }
                         >
                           <UploadIcon size={13} />
                           <span>{t.uploadAnywayBtn}</span>
@@ -2132,6 +2454,11 @@ export function AdminDashboard({
 
             <section className="card stack-sm">
               <h2 className="section-title">{t.externalUrlTitle}</h2>
+              <p className="muted-sm" style={{ margin: 0 }}>
+                {lang === "zh"
+                  ? "支援自動背景拉取超大檔案（>95 MB）：直連網址、GitHub Release、Google Drive 公開連結、Dropbox、Pixeldrain（百度網盤等需登入網盤需手動處理）。"
+                  : "Supports background auto-fetch for large files (>95 MB): Direct URL, GitHub Release, public Google Drive, Dropbox, Pixeldrain (login-walled drives require manual handling)."}
+              </p>
               <form className="stack-sm" onSubmit={handleAddExternal}>
                 <div className="field-grid-2">
                   <div className="field">
@@ -2172,7 +2499,7 @@ export function AdminDashboard({
                     className="input"
                     value={extUrl}
                     onChange={(e) => setExtUrl(e.target.value)}
-                    placeholder="https://github.com/.../releases/download/..."
+                    placeholder="https://drive.google.com/file/d/... 或 https://github.com/..."
                     required
                   />
                 </div>
@@ -2212,9 +2539,40 @@ export function AdminDashboard({
                     )}
                   </div>
                 )}
-                <button type="submit" className="btn btn-primary">
-                  + {t.addToQueue}
-                </button>
+                <div className="row-gap wrap-row">
+                  <button type="submit" className="btn btn-primary btn-nowrap">
+                    + {t.addToQueue}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-nowrap"
+                    disabled={importingExternal || isOffline}
+                    onClick={() => void handleBackgroundImportExternal()}
+                  >
+                    <RocketIcon size={14} />
+                    <span>
+                      {importingExternal
+                        ? lang === "zh"
+                          ? "觸發背景拉取中..."
+                          : "Triggering Import..."
+                        : lang === "zh"
+                          ? "背景拉取並匯入（GitHub Actions）"
+                          : "Background Import (GitHub Actions)"}
+                    </span>
+                  </button>
+                </div>
+                {importWorkflowUrl && (
+                  <div className="alert alert-ok">
+                    <a href={importWorkflowUrl} target="_blank" rel="noreferrer" className="text-link">
+                      <span>
+                        {lang === "zh"
+                          ? "已觸發背景拉取工作流，點此查看 GitHub Actions 進度"
+                          : "Background import workflow triggered — view GitHub Actions run"}
+                      </span>
+                      <ExternalLinkIcon size={12} />
+                    </a>
+                  </div>
+                )}
               </form>
             </section>
           </div>
@@ -2684,6 +3042,21 @@ export function AdminDashboard({
                         <CheckIcon size={13} />
                         <span>{lang === "zh" ? "批核並加入隊列" : "Approve & Queue"}</span>
                       </button>
+                      {s.targetUrl && s.type !== "mod-update" && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary btn-nowrap"
+                          disabled={importingExternal || isOffline}
+                          onClick={() => void handleApproveAndBackgroundImport(s)}
+                        >
+                          <RocketIcon size={13} />
+                          <span>
+                            {lang === "zh"
+                              ? "批准並背景拉取（GitHub Actions）"
+                              : "Approve & Background Import (Actions)"}
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary btn-nowrap"
@@ -2700,13 +3073,121 @@ export function AdminDashboard({
                           setDeclineReason(DECLINE_PRESETS[0].bilingual);
                         }}
                       >
-                        {lang === "zh" ? "拒絕" : "Decline"}
+                        {lang === "zh" ? "拒絕（移入回收桶）" : "Decline (Move to Trash)"}
                       </button>
                     </div>
                   </article>
                 ))}
               </div>
             )}
+
+            {/* 7-Day Soft-Delete Trash Bin */}
+            <div className="trash-section-box">
+              <div className="section-toolbar">
+                <h3 className="section-title-sm icon-heading">
+                  <TrashIcon size={15} />
+                  <span>
+                    {lang === "zh"
+                      ? `回收桶（7 日內可還原）(${trashItems.length})`
+                      : `Trash Bin (7-Day Recovery) (${trashItems.length})`}
+                  </span>
+                </h3>
+                <div className="row-gap wrap-row">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost btn-nowrap"
+                    disabled={trashLoading}
+                    onClick={() => void loadTrash()}
+                  >
+                    <RefreshIcon size={12} />
+                    <span>{t.refresh}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-danger btn-nowrap"
+                    disabled={trashBusyIssue === "purge" || !trashItems.some((item) => item.expired)}
+                    onClick={() => void handlePurgeExpiredTrash()}
+                  >
+                    <TrashIcon size={12} />
+                    <span>
+                      {lang === "zh" ? "清理超過 7 日過期項目" : "Purge Expired (>7 Days)"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <p className="muted-sm" style={{ margin: 0 }}>
+                {lang === "zh"
+                  ? "被拒絕的建議與暫存附件會先保留 7 日反悔期，不會立即刪檔。一鍵還原會將建議救回「待審核（pending）」狀態，絕不自動批准發佈。"
+                  : "Declined suggestions and their staging attachments are kept for 7 days before deletion. Restoring returns them to \"pending\" (never auto-published)."}
+              </p>
+
+              {trashItems.length === 0 ? (
+                <p className="muted-note" style={{ margin: 0 }}>
+                  {lang === "zh" ? "回收桶目前為空。" : "Trash bin is empty."}
+                </p>
+              ) : (
+                <div className="stack-sm">
+                  {trashItems.map((rec) => (
+                    <article
+                      key={rec.issueNumber}
+                      className={`trash-card ${rec.expired ? "trash-card-expired" : ""}`}
+                    >
+                      <div className="board-item-head">
+                        <div className="row-gap wrap-row">
+                          <strong>
+                            #{rec.issueNumber} {rec.targetName}
+                          </strong>
+                          <span className={`badge ${rec.expired ? "badge-danger" : "badge-warn-subtle"}`}>
+                            {rec.expired
+                              ? lang === "zh"
+                                ? "已超過 7 日（可清理）"
+                                : "Expired (>7d)"
+                              : lang === "zh"
+                                ? `尚餘 ${rec.remainingDays} 日`
+                                : `${rec.remainingDays}d left`}
+                          </span>
+                          {rec.attachmentAssetName && (
+                            <span className="badge badge-neutral">
+                              {lang === "zh" ? "含暫存附件" : "Has Staging File"}: {rec.attachmentAssetName}
+                            </span>
+                          )}
+                        </div>
+                        <span className="muted-xs">
+                          {rec.trashedBy} · {new Date(rec.trashedAt).toLocaleString()}
+                        </span>
+                      </div>
+                      {rec.declineReason && (
+                        <p className="muted-sm" style={{ margin: 0 }}>
+                          {t.declineReasonLabel} {rec.declineReason}
+                        </p>
+                      )}
+                      <div className="row-gap wrap-row">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-secondary btn-nowrap"
+                          disabled={trashBusyIssue !== null}
+                          onClick={() => void handleRestoreTrash(rec)}
+                        >
+                          <RefreshIcon size={12} />
+                          <span>
+                            {lang === "zh" ? "一鍵還原（回待審核）" : "Restore to Pending"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-danger btn-nowrap"
+                          disabled={trashBusyIssue !== null}
+                          onClick={() => setTrashConfirmDelete(rec)}
+                        >
+                          <TrashIcon size={12} />
+                          <span>{lang === "zh" ? "永久刪除" : "Delete Permanently"}</span>
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -2941,11 +3422,19 @@ export function AdminDashboard({
               {t.queueTitle} ({queue.length})
             </span>
           </h3>
-          {queue.length > 0 && (
-            <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={() => setQueue([])}>
-              {t.clearQueue}
-            </button>
-          )}
+          <div className="row-gap wrap-row">
+            {queueUndoSnapshot && (
+              <button type="button" className="btn btn-xs btn-secondary btn-nowrap" onClick={undoQueueRemoval}>
+                <RefreshIcon size={12} />
+                <span>{lang === "zh" ? "撤銷移除" : "Undo"}</span>
+              </button>
+            )}
+            {queue.length > 0 && (
+              <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={clearQueueWithUndo}>
+                {t.clearQueue}
+              </button>
+            )}
+          </div>
         </div>
 
         {queue.length === 0 ? (
@@ -2958,7 +3447,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   className="btn-icon-sm"
-                  onClick={() => setQueue((prev) => prev.filter((_, idx) => idx !== i))}
+                  onClick={() => removeQueueAt(i)}
                   aria-label="Remove from queue"
                 >
                   ✕
@@ -3419,6 +3908,53 @@ export function AdminDashboard({
               </button>
             </div>
           </form>
+        )}
+      </ModalDialog>
+      {/* Permanent Trash Delete Second-Confirmation Modal */}
+      <ModalDialog
+        open={Boolean(trashConfirmDelete)}
+        title={lang === "zh" ? "確認永久刪除回收桶項目？" : "Permanently Delete Trashed Item?"}
+        onClose={() => setTrashConfirmDelete(null)}
+        closeLabel={t.close}
+      >
+        {trashConfirmDelete && (
+          <div className="stack-md">
+            <div className="alert alert-danger" role="alert">
+              <strong>
+                {lang === "zh"
+                  ? `即將永久刪除建議 #${trashConfirmDelete.issueNumber}「${trashConfirmDelete.targetName}」`
+                  : `About to permanently delete suggestion #${trashConfirmDelete.issueNumber} "${trashConfirmDelete.targetName}"`}
+              </strong>
+              <p style={{ margin: "0.35rem 0 0" }}>
+                {trashConfirmDelete.attachmentAssetId
+                  ? lang === "zh"
+                    ? `此操作會同時刪除 GitHub Release 暫存附件（${trashConfirmDelete.attachmentAssetName || `#${trashConfirmDelete.attachmentAssetId}`}），刪除後無法再還原，並會寫入審計紀錄。`
+                    : `This will permanently delete the GitHub Release staging asset (${trashConfirmDelete.attachmentAssetName || `#${trashConfirmDelete.attachmentAssetId}`}) and cannot be undone. This action is recorded in the Audit Log.`
+                  : lang === "zh"
+                    ? "此操作會將該項目自 7 日回收桶永久移除，且會寫入審計紀錄。"
+                    : "This will permanently remove this record from the 7-day Trash Bin and log the action."}
+              </p>
+            </div>
+            <div className="row-gap wrap-row">
+              <button
+                type="button"
+                className="btn btn-secondary btn-nowrap"
+                autoFocus
+                onClick={() => setTrashConfirmDelete(null)}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-nowrap"
+                disabled={trashBusyIssue !== null}
+                onClick={() => void handlePermanentDeleteTrash(trashConfirmDelete)}
+              >
+                <TrashIcon size={14} />
+                <span>{lang === "zh" ? "確認永久刪除" : "Confirm Permanent Delete"}</span>
+              </button>
+            </div>
+          </div>
         )}
       </ModalDialog>
     </div>

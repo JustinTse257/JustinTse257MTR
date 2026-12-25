@@ -435,6 +435,9 @@ interface EmbeddedSuggestionMeta {
   suggestedOptional?: boolean;
   suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
+  attachmentAssetId?: number;
+  attachmentAssetName?: string;
+  attachmentReleaseTag?: string;
 }
 
 const META_REGEX = /<!--\s*portal-meta:(\{[\s\S]*?\})\s*-->/;
@@ -510,6 +513,9 @@ function parseSuggestionIssue(issue: RawGitHubIssue, comments: RawGitHubComment[
     suggestedRpMode: meta.suggestedRpMode,
     notes: meta.notes,
     declineReason: status === "declined" ? declineReason : undefined,
+    attachmentAssetId: typeof meta.attachmentAssetId === "number" ? meta.attachmentAssetId : undefined,
+    attachmentAssetName: typeof meta.attachmentAssetName === "string" ? meta.attachmentAssetName : undefined,
+    attachmentReleaseTag: typeof meta.attachmentReleaseTag === "string" ? meta.attachmentReleaseTag : undefined,
     upvotes: upvoterIds.size,
     upvoters: upvoterNames,
     createdAt: issue.created_at,
@@ -557,6 +563,14 @@ export async function listSuggestions(env: Env, forceRefresh = false): Promise<S
   return items;
 }
 
+export class GitHubApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function submitSuggestionOrUpvote(
   env: Env,
   params: {
@@ -571,6 +585,9 @@ export async function submitSuggestionOrUpvote(
     suggestedOptional?: boolean;
     suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
+    attachmentAssetId?: number;
+    attachmentAssetName?: string;
+    attachmentReleaseTag?: string;
   }
 ): Promise<
   | { ok: true; deduplicated: boolean; issueNumber: number; issueUrl: string }
@@ -646,7 +663,10 @@ export async function submitSuggestionOrUpvote(
     suggestedSide: params.suggestedSide,
     suggestedOptional: params.suggestedOptional,
     suggestedRpMode: params.suggestedRpMode,
-    notes: params.notes
+    notes: params.notes,
+    attachmentAssetId: params.attachmentAssetId,
+    attachmentAssetName: params.attachmentAssetName,
+    attachmentReleaseTag: params.attachmentReleaseTag
   };
   const body = [
     `### 玩家提交詳情 / Player Submission`,
@@ -658,6 +678,7 @@ export async function submitSuggestionOrUpvote(
     params.suggestedSide ? `- **端點判定 / Side**: \`${params.suggestedSide}\`${params.suggestedOptional ? " (建議可選 / Optional)" : ""}` : "",
     params.suggestedRpMode ? `- **資源包套用建議 / RP Mode**: \`${params.suggestedRpMode}\`` : "",
     params.targetUrl ? `- **連結 / URL**: ${params.targetUrl}` : "",
+    params.attachmentAssetName ? `- **暫存附件 / Uploaded File**: \`${params.attachmentAssetName}\` (${params.attachmentReleaseTag || "suggestion-uploads"})` : "",
     params.notes ? `\n#### 備註 / Notes\n${params.notes}` : "",
     `\n<!-- portal-meta:${JSON.stringify(meta)} -->`
   ]
@@ -716,7 +737,7 @@ export async function resolveSuggestionIssue(
   const statusText = {
     approved: "🟢 已通過並加入 / Approved & Added",
     updated: "🔵 已更新 / Updated",
-    declined: "🔴 未通過 / Declined"
+    declined: "🔴 未通過（移入 7 日回收桶） / Declined (Moved to 7-Day Trash)"
   }[params.decision];
 
   const commentBody = [
@@ -757,21 +778,86 @@ export async function resolveSuggestionIssue(
   ]);
 }
 
-export async function uploadResourcePackToRelease(
+/**
+ * Restores a trashed suggestion issue back to "pending" (open) without auto-approving or publishing.
+ */
+export async function reopenSuggestionIssue(
   env: Env,
-  fileName: string,
-  fileBytes: ArrayBuffer
-): Promise<{ downloadUrl: string; assetName: string; releaseUrl: string }> {
-  const tag = env.RELEASE_TAG || "resourcepacks";
-  const safeBase = fileName
+  params: { issueNumber: number; adminName: string }
+): Promise<SuggestionItem> {
+  const getRes = await fetch(`${repoBase(env)}/issues/${params.issueNumber}`, {
+    headers: ghHeaders(env)
+  });
+  if (!getRes.ok) {
+    throw new GitHubApiError(`Issue #${params.issueNumber} not found (${getRes.status})`, getRes.status);
+  }
+  const rawIssue = (await getRes.json()) as RawGitHubIssue;
+  const existingLabels = (rawIssue.labels || [])
+    .map((l) => l.name)
+    .filter((name) => !name.startsWith("status:"));
+  const nextLabels = Array.from(new Set([...existingLabels, "portal-suggestion", "status:pending"]));
+
+  const commentBody = [
+    `### 從回收桶還原 / Restored from 7-Day Trash`,
+    `- **狀態 / Status**: 🟡 已還原回待審核（未自動發佈） / Restored to Pending (Not auto-published)`,
+    `- **操作人 / Restored by**: ${params.adminName}`
+  ].join("\n");
+
+  const cPost = await fetch(`${repoBase(env)}/issues/${params.issueNumber}/comments`, {
+    method: "POST",
+    headers: ghHeaders(env, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ body: commentBody })
+  });
+  if (!cPost.ok) {
+    throw new GitHubApiError(`Failed to post restore comment (${cPost.status})`, cPost.status);
+  }
+
+  const patchRes = await fetch(`${repoBase(env)}/issues/${params.issueNumber}`, {
+    method: "PATCH",
+    headers: ghHeaders(env, { "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      state: "open",
+      labels: nextLabels
+    })
+  });
+  if (!patchRes.ok) {
+    throw new GitHubApiError(`Failed to reopen issue #${params.issueNumber} (${patchRes.status})`, patchRes.status);
+  }
+  const reopened = (await patchRes.json()) as RawGitHubIssue;
+  await invalidateSuggestionsCache(env);
+
+  return parseSuggestionIssue(reopened, []);
+}
+
+export async function uploadAssetToRelease(
+  env: Env,
+  options: {
+    fileName: string;
+    body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array;
+    contentLength?: number;
+    releaseTag?: string;
+    releaseName?: string;
+    releaseBody?: string;
+    uniquePrefix?: string;
+  }
+): Promise<{
+  downloadUrl: string;
+  assetName: string;
+  assetId?: number;
+  releaseTag: string;
+  releaseUrl: string;
+}> {
+  const tag = options.releaseTag || env.RELEASE_TAG || "resourcepacks";
+  const safeBase = options.fileName
     .replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]+/g, "_")
     .replace(/^_+/, "");
   const lower = safeBase.toLowerCase();
   const isJar = lower.endsWith(".jar");
-  const assetName = isJar || lower.endsWith(".zip") ? safeBase : `${safeBase}.zip`;
+  const normalizedBase = isJar || lower.endsWith(".zip") ? safeBase : `${safeBase}.zip`;
+  const assetName = options.uniquePrefix ? `${options.uniquePrefix}${normalizedBase}` : normalizedBase;
   const contentType = isJar ? "application/java-archive" : "application/zip";
 
-  // 1. Find or create fixed release
+  // 1. Find or create target release
   let release: {
     id: number;
     html_url: string;
@@ -792,18 +878,24 @@ export async function uploadResourcePackToRelease(
       body: JSON.stringify({
         tag_name: tag,
         target_commitish: env.GITHUB_BRANCH || "main",
-        name: "Server Resource Packs",
-        body: "Hosted custom files & resource packs uploaded via JustinTse257MTR Portal.",
+        name:
+          options.releaseName ||
+          (tag === "suggestion-uploads" ? "Player Suggestion Uploads (Staging)" : "Server Resource Packs"),
+        body:
+          options.releaseBody ||
+          (tag === "suggestion-uploads"
+            ? "Temporary staging files attached to player suggestions via JustinTse257MTR Portal."
+            : "Hosted custom files & resource packs uploaded via JustinTse257MTR Portal."),
         draft: false,
-        prerelease: false
+        prerelease: tag === "suggestion-uploads"
       })
     });
     if (!createRel.ok) {
-      throw new Error(`Failed to create GitHub release (${createRel.status})`);
+      throw new GitHubApiError(`Failed to create GitHub release (${createRel.status})`, createRel.status);
     }
     release = (await createRel.json()) as typeof release;
   } else {
-    throw new Error(`Failed to check GitHub release (${getRel.status})`);
+    throw new GitHubApiError(`Failed to check GitHub release (${getRel.status})`, getRel.status);
   }
 
   // 2. Remove existing asset with the same name so re-upload succeeds cleanly
@@ -815,22 +907,68 @@ export async function uploadResourcePackToRelease(
     });
   }
 
-  // 3. Upload binary asset to uploads.github.com
+  // 3. Stream binary asset directly to uploads.github.com (prevents Worker 128 MB RAM OOM)
   const uploadBase = release.upload_url.replace(/\{[^}]+\}$/, "");
-  const upRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
-    method: "POST",
-    headers: ghHeaders(env, { "Content-Type": contentType }),
-    body: fileBytes
-  });
-  if (!upRes.ok) {
-    throw new Error(`Failed to upload asset to GitHub Release (${upRes.status})`);
+  const uploadHeaders: Record<string, string> = { "Content-Type": contentType };
+  if (typeof options.contentLength === "number" && Number.isFinite(options.contentLength) && options.contentLength > 0) {
+    uploadHeaders["Content-Length"] = String(Math.floor(options.contentLength));
   }
-  const uploaded = (await upRes.json()) as { browser_download_url: string; name: string };
+  const fetchInit: RequestInit & { duplex?: "half" } = {
+    method: "POST",
+    headers: ghHeaders(env, uploadHeaders),
+    body: options.body as BodyInit
+  };
+  // Node / Fetch streaming bodies require duplex: "half"
+  if (typeof ReadableStream !== "undefined" && options.body instanceof ReadableStream) {
+    fetchInit.duplex = "half";
+  }
+
+  const upRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, fetchInit);
+  if (!upRes.ok) {
+    throw new GitHubApiError(`Failed to upload asset to GitHub Release (${upRes.status})`, upRes.status);
+  }
+  const uploaded = (await upRes.json()) as { id?: number; browser_download_url: string; name: string };
   return {
     downloadUrl: uploaded.browser_download_url,
     assetName: uploaded.name,
+    assetId: typeof uploaded.id === "number" ? uploaded.id : undefined,
+    releaseTag: tag,
     releaseUrl: release.html_url
   };
+}
+
+export async function uploadResourcePackToRelease(
+  env: Env,
+  fileName: string,
+  fileBytes: ArrayBuffer | ReadableStream<Uint8Array>,
+  contentLength?: number
+): Promise<{ downloadUrl: string; assetName: string; assetId?: number; releaseTag: string; releaseUrl: string }> {
+  return uploadAssetToRelease(env, {
+    fileName,
+    body: fileBytes,
+    contentLength,
+    releaseTag: env.RELEASE_TAG || "resourcepacks"
+  });
+}
+
+/**
+ * Deletes a GitHub Release asset by ID. Gracefully treats 404 (already deleted) as success.
+ */
+export async function deleteReleaseAsset(
+  env: Env,
+  assetId: number
+): Promise<{ deleted: boolean; alreadyMissing: boolean }> {
+  const res = await fetch(`${repoBase(env)}/releases/assets/${assetId}`, {
+    method: "DELETE",
+    headers: ghHeaders(env)
+  });
+  if (res.status === 404) {
+    return { deleted: false, alreadyMissing: true };
+  }
+  if (!res.ok) {
+    throw new GitHubApiError(`Failed to delete GitHub Release asset #${assetId} (${res.status})`, res.status);
+  }
+  return { deleted: true, alreadyMissing: false };
 }
 
 export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem[] {
@@ -896,12 +1034,64 @@ export async function triggerBatchSyncWorkflow(
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`GitHub Actions dispatch failed (${res.status}): ${errText.slice(0, 200)}`);
+    throw new GitHubApiError(`GitHub Actions dispatch failed (${res.status}): ${errText.slice(0, 200)}`, res.status);
   }
   await invalidatePackCache(env);
   return {
     workflowUrl: `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/actions/workflows/packwiz.yml`,
     aternosTodos: buildAternosTodos(operations)
+  };
+}
+
+export async function triggerExternalAssetImportWorkflow(
+  env: Env,
+  params: {
+    assetUrl: string;
+    assetType: "mod" | "resourcepack";
+    targetFilename?: string;
+    suggestionId?: number;
+    requestedBy: string;
+    rpMode?: "auto" | "optional";
+    side?: "both" | "client";
+    optional?: boolean;
+  }
+): Promise<{ workflowUrl: string }> {
+  const branch = env.GITHUB_BRANCH || "main";
+  const res = await fetch(`${repoBase(env)}/actions/workflows/import-external-asset.yml/dispatches`, {
+    method: "POST",
+    headers: ghHeaders(env, { "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      ref: branch,
+      inputs: {
+        asset_url: params.assetUrl,
+        asset_type: params.assetType,
+        target_filename: params.targetFilename || "",
+        suggestion_id: params.suggestionId ? String(params.suggestionId) : "",
+        requested_by: params.requestedBy,
+        rp_mode: params.rpMode || "auto",
+        mod_side: params.side || "both",
+        mod_optional: params.optional ? "true" : "false"
+      }
+    })
+  });
+
+  if (res.status === 403 || res.status === 401) {
+    throw new GitHubApiError(
+      "觸發 GitHub Actions 失敗（HTTP 403 權限不足）：請前往 GitHub Token 設定為 GITHUB_TOKEN 補開「Actions: Read and write」權限後重試。 / GitHub Actions dispatch failed (HTTP 403 Forbidden): please grant \"Actions: Read and write\" permission to GITHUB_TOKEN.",
+      403
+    );
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new GitHubApiError(
+      `背景拉取工作流觸發失敗（HTTP ${res.status}）：${errText.slice(0, 200)} / Workflow dispatch failed (${res.status}).`,
+      res.status
+    );
+  }
+
+  await invalidatePackCache(env);
+  return {
+    workflowUrl: `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/actions/workflows/import-external-asset.yml`
   };
 }
 

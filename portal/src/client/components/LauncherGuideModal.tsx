@@ -147,6 +147,10 @@ export function LauncherGuideModal({
                   <span>{lang === "zh" ? "官方 Minecraft Launcher" : "Official Minecraft Launcher"}</span>
                   <ExternalLinkIcon size={12} />
                 </a>
+                <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
+                  <span>{lang === "zh" ? "Fabric Installer（官方啟動器必備）" : "Fabric Installer (for Official Launcher)"}</span>
+                  <ExternalLinkIcon size={12} />
+                </a>
               </div>
             </div>
 

@@ -1,0 +1,404 @@
+name: Import External Large Asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_url:
+        description: '外部檔案分享連結（直連 / GitHub Release / Google Drive 公開連結 / Dropbox / Pixeldrain）'
+        required: true
+        type: string
+      asset_type:
+        description: '檔案類型'
+        required: true
+        type: choice
+        options:
+          - resourcepack
+          - mod
+      target_filename:
+        description: '目標檔名（選填，留空則自動推斷）'
+        required: false
+        type: string
+      suggestion_id:
+        description: '關聯玩家建議 Issue 編號（選填）'
+        required: false
+        type: string
+      requested_by:
+        description: '觸發操作管理員名稱'
+        required: false
+        type: string
+      rp_mode:
+        description: '資源包模式（auto=進遊戲自動套用 / optional=可選）'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - optional
+      mod_side:
+        description: '模組端點（both / client）'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - client
+      mod_optional:
+        description: '純客戶端模組是否設為可選（true / false）'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: packwiz-index-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  import-asset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: 安裝 Packwiz
+        run: go install github.com/packwiz/packwiz@latest
+
+      - name: 下載外部雲端檔案並嚴格驗檔
+        id: fetch_and_verify
+        env:
+          ASSET_URL: ${{ github.event.inputs.asset_url }}
+          ASSET_TYPE: ${{ github.event.inputs.asset_type }}
+          TARGET_FILENAME: ${{ github.event.inputs.target_filename }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import json, os, re, subprocess, sys, urllib.parse, zipfile
+
+          raw_url = (os.environ.get("ASSET_URL") or "").strip()
+          asset_type = (os.environ.get("ASSET_TYPE") or "").strip().lower()
+          target_filename = (os.environ.get("TARGET_FILENAME") or "").strip()
+          env_file = os.environ.get("GITHUB_ENV", "")
+
+          def fail(reason: str) -> None:
+              print(f"::error::{reason}", file=sys.stderr, flush=True)
+              if env_file:
+                  with open(env_file, "a", encoding="utf-8") as ef:
+                      ef.write("FAILURE_REASON<<EOF\n")
+                      ef.write(reason + "\n")
+                      ef.write("EOF\n")
+              sys.exit(1)
+
+          if not raw_url.startswith(("https://", "http://")):
+              fail(f"無效的來源連結（僅支援 http/https）：{raw_url}")
+          if asset_type not in ("mod", "resourcepack"):
+              fail(f"無效的 asset_type：{asset_type}")
+
+          parsed = urllib.parse.urlparse(raw_url)
+          host = (parsed.hostname or "").lower()
+
+          # Block login-walled cloud drives immediately with clear manual-handling guidance
+          LOGIN_WALLED_HOSTS = (
+              "pan.baidu.com",
+              "yun.baidu.com",
+              "pan.quark.cn",
+              "www.aliyundrive.com",
+              "www.alipan.com",
+              "115.com",
+              "cloud.189.cn",
+              "mega.nz",
+          )
+          if any(host == h or host.endswith("." + h) for h in LOGIN_WALLED_HOSTS):
+              fail(f"偵測到需登入網盤（{host}），無法於背景自動拉取，請管理員手動下載並上傳處理。")
+
+          download_url = raw_url
+          source_provider = "direct"
+
+          # 1. Google Drive public link -> drive.usercontent.google.com
+          if host in ("drive.google.com", "docs.google.com", "drive.usercontent.google.com"):
+              file_id = None
+              m = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", parsed.path)
+              if m:
+                  file_id = m.group(1)
+              else:
+                  qs = urllib.parse.parse_qs(parsed.query)
+                  if "id" in qs and qs["id"]:
+                      file_id = qs["id"][0]
+              if not file_id:
+                  fail("無法從 Google Drive 連結擷取 File ID，請確認為公開分享的單一檔案連結。")
+              download_url = f"https://drive.usercontent.google.com/download?id={urllib.parse.quote(file_id)}&export=download&confirm=t"
+              source_provider = "google-drive"
+
+          # 2. Dropbox -> force dl=1
+          elif host == "dropbox.com" or host.endswith(".dropbox.com"):
+              qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+              qs["dl"] = ["1"]
+              new_query = urllib.parse.urlencode(qs, doseq=True)
+              download_url = urllib.parse.urlunparse(parsed._replace(query=new_query))
+              source_provider = "dropbox"
+
+          # 3. Pixeldrain -> /api/file/<id>
+          elif host == "pixeldrain.com" or host.endswith(".pixeldrain.com"):
+              m = re.match(r"^/(?:u|api/file)/([A-Za-z0-9_-]+)", parsed.path)
+              if not m:
+                  fail("無法從 Pixeldrain 連結擷取檔案 ID（應為 pixeldrain.com/u/<id>）。")
+              download_url = f"https://pixeldrain.com/api/file/{urllib.parse.quote(m.group(1))}"
+              source_provider = "pixeldrain"
+
+          elif host == "github.com" or host.endswith(".githubusercontent.com"):
+              source_provider = "github"
+
+          print(f"Resolved provider={source_provider}, download_url={download_url}", flush=True)
+
+          os.makedirs("/tmp/external-import", exist_ok=True)
+          tmp_path = "/tmp/external-import/downloaded.bin"
+          headers_path = "/tmp/external-import/headers.txt"
+
+          cmd = [
+              "curl",
+              "-fsSL",
+              "--max-time", "600",
+              "--max-filesize", str(1024 * 1024 * 1024),
+              "-D", headers_path,
+              "-o", tmp_path,
+              "-A", "JustinTse257MTR-AssetImporter/1.0",
+              download_url,
+          ]
+          proc = subprocess.run(cmd, capture_output=True, text=True)
+          if proc.returncode != 0:
+              err_msg = (proc.stderr or "").strip()[:300]
+              fail(f"下載外部檔案失敗（{source_provider} / curl exit {proc.returncode}）：{err_msg}")
+
+          if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 22:
+              fail("下載結果為空或檔案過小，請確認連結已設為公開可下載。")
+
+          # Strict Magic Bytes validation: must start with ZIP/JAR signature PK\x03\x04
+          with open(tmp_path, "rb") as f:
+              magic = f.read(4)
+          if magic != b"PK\x03\x04":
+              # Detect common HTML login / virus warning / 403 pages
+              with open(tmp_path, "rb") as f:
+                  snippet = f.read(200).decode("utf-8", errors="ignore").strip().replace("\n", " ")
+              fail(
+                  f"驗檔失敗：下載內容不是合法的 ZIP/JAR 檔案（Magic Bytes={magic.hex()}，可能抓到登入頁、權限不足頁或 HTML 警告頁）。開頭預覽：{snippet[:120]}"
+              )
+
+          # Strict archive metadata validation
+          try:
+              with zipfile.ZipFile(tmp_path, "r") as zf:
+                  names = set(zf.namelist())
+                  if asset_type == "mod":
+                      if "fabric.mod.json" not in names:
+                          fail("驗檔失敗：.jar 內缺少 fabric.mod.json（並非有效的 Fabric 模組）。")
+                      try:
+                          meta = json.loads(zf.read("fabric.mod.json").decode("utf-8-sig"))
+                          if not isinstance(meta, dict):
+                              raise ValueError("not object")
+                      except Exception as e:
+                          fail(f"驗檔失敗：fabric.mod.json JSON 解析失敗（{e}）。")
+                      meta_name = str(meta.get("name") or meta.get("id") or "").strip()
+                  else:
+                      if "pack.mcmeta" not in names:
+                          has_nested = any(n.endswith("/pack.mcmeta") for n in names)
+                          if has_nested:
+                              fail("驗檔失敗：壓縮檔根目錄缺少 pack.mcmeta（偵測到多套一層資料夾），請重新打包。")
+                          fail("驗檔失敗：.zip 根目錄缺少 pack.mcmeta（並非有效的 Minecraft 資源包）。")
+                      try:
+                          meta = json.loads(zf.read("pack.mcmeta").decode("utf-8-sig"))
+                          if not isinstance(meta, dict) or not isinstance(meta.get("pack"), dict):
+                              raise ValueError("missing pack object")
+                      except Exception as e:
+                          fail(f"驗檔失敗：pack.mcmeta JSON 解析失敗（{e}）。")
+                      meta_name = ""
+          except zipfile.BadZipFile as e:
+              fail(f"驗檔失敗：ZIP/JAR 結構損毀（{e}）。")
+
+          # Derive safe final filename
+          ext = ".jar" if asset_type == "mod" else ".zip"
+          chosen = target_filename
+          if not chosen and os.path.isfile(headers_path):
+              hdr_text = open(headers_path, "r", encoding="utf-8", errors="ignore").read()
+              m_cd = re.findall(r'filename\*?=(?:UTF-8\'\')?"?([^\r\n";]+)"?', hdr_text, flags=re.IGNORECASE)
+              if m_cd:
+                  chosen = urllib.parse.unquote(m_cd[-1]).strip()
+          if not chosen:
+              base = urllib.parse.unquote(os.path.basename(parsed.path.rstrip("/")))
+              if base and base.lower().endswith((".jar", ".zip")):
+                  chosen = base
+          if not chosen:
+              chosen = meta_name or ("imported-mod" if asset_type == "mod" else "imported-resourcepack")
+
+          safe_name = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", chosen).strip("_") or "imported"
+          if not safe_name.lower().endswith(ext):
+              safe_name = re.sub(r"\.(jar|zip)$", "", safe_name, flags=re.IGNORECASE) + ext
+
+          final_path = os.path.join("/tmp/external-import", safe_name)
+          os.replace(tmp_path, final_path)
+          display_stem = os.path.splitext(safe_name)[0]
+
+          print(f"Verified {asset_type}: {final_path} ({os.path.getsize(final_path)} bytes)", flush=True)
+          if env_file:
+              with open(env_file, "a", encoding="utf-8") as ef:
+                  ef.write(f"VERIFIED_FILE_PATH={final_path}\n")
+                  ef.write(f"VERIFIED_FILE_NAME={safe_name}\n")
+                  ef.write(f"VERIFIED_DISPLAY_NAME={display_stem}\n")
+          PY
+
+      - name: 上傳至 GitHub Release 並更新 Packwiz 結構
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ASSET_TYPE: ${{ github.event.inputs.asset_type }}
+          RP_MODE: ${{ github.event.inputs.rp_mode }}
+          MOD_SIDE: ${{ github.event.inputs.mod_side }}
+          MOD_OPTIONAL: ${{ github.event.inputs.mod_optional }}
+        run: |
+          set -euo pipefail
+          export PATH="$(go env GOPATH)/bin:$PATH"
+
+          RELEASE_TAG="resourcepacks"
+
+          # Ensure fixed release exists
+          if ! gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$REPO" \
+              --title "Server Resource Packs" \
+              --notes "Hosted custom files & resource packs uploaded via JustinTse257MTR Portal."
+          fi
+
+          # Upload verified file (clobber if same filename exists)
+          gh release upload "$RELEASE_TAG" "$VERIFIED_FILE_PATH" --repo "$REPO" --clobber
+
+          DOWNLOAD_URL="$(gh api "repos/${REPO}/releases/tags/${RELEASE_TAG}" --jq ".assets[] | select(.name == \"${VERIFIED_FILE_NAME}\") | .browser_download_url" | head -n 1)"
+          export DOWNLOAD_URL
+          if [ -z "$DOWNLOAD_URL" ]; then
+            echo "FAILURE_REASON=無法取得已上傳至 Release 的檔案下載網址" >> "$GITHUB_ENV"
+            exit 1
+          fi
+          echo "Uploaded Release Asset URL: $DOWNLOAD_URL"
+
+          python3 - << 'PY'
+          import glob, json, os, re, subprocess
+
+          asset_type = os.environ["ASSET_TYPE"]
+          rp_mode = os.environ.get("RP_MODE", "auto")
+          mod_side = os.environ.get("MOD_SIDE", "both")
+          mod_optional = os.environ.get("MOD_OPTIONAL", "false").lower() == "true"
+          display_name = os.environ["VERIFIED_DISPLAY_NAME"]
+          download_url = os.environ["DOWNLOAD_URL"]
+
+          if asset_type == "resourcepack":
+              folder = "resourcepacks" if rp_mode == "optional" else "config/paxi/resourcepacks"
+          else:
+              folder = "mods"
+
+          os.makedirs(folder, exist_ok=True)
+          before = {p: os.path.getmtime(p) for p in glob.glob(os.path.join(folder, "*.pw.toml"))}
+          subprocess.run(
+              ["packwiz", "url", "add", "-y", "--meta-folder", folder, display_name, download_url],
+              check=True,
+          )
+          after = {p: os.path.getmtime(p) for p in glob.glob(os.path.join(folder, "*.pw.toml"))}
+          changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
+
+          if asset_type == "mod":
+              for pw_p in changed:
+                  text = open(pw_p, "r", encoding="utf-8").read()
+                  if re.search(r'(?m)^side\s*=\s*"[^"]*"', text):
+                      text = re.sub(r'(?m)^side\s*=\s*"[^"]*"', f'side = "{mod_side}"', text, count=1)
+                  else:
+                      text = f'side = "{mod_side}"\n' + text
+                  if mod_side == "client" and mod_optional:
+                      text = re.sub(r'(?ms)(?:^|\n)\[option\]\n.*?(?=\n\[[^\]]+\]|\Z)', '', text).rstrip() + "\n"
+                      text += "\n[option]\noptional = true\ndefault = true\n"
+                  with open(pw_p, "w", encoding="utf-8") as f:
+                      f.write(text)
+          PY
+
+          packwiz refresh
+
+          # Verify index.toml integrity and ensure portal/** never leaks in
+          python3 - << 'PY'
+          import hashlib, tomllib
+          pack = tomllib.load(open("pack.toml", "rb"))
+          idx = tomllib.load(open("index.toml", "rb"))
+          actual = hashlib.sha256(open("index.toml", "rb").read()).hexdigest()
+          assert actual == pack["index"]["hash"], f"index.toml sha256 mismatch: {actual} != {pack['index']['hash']}"
+          for entry in idx.get("files", []):
+              f = entry.get("file", "")
+              assert not f.startswith("portal/"), f"portal file leaked into index.toml: {f}"
+          print(f"Verified index.toml ({len(idx.get('files', []))} files)")
+          PY
+
+      - name: 自動 Commit 並推送至 main
+        env:
+          REQUESTED_BY: ${{ github.event.inputs.requested_by }}
+          SUGGESTION_ID: ${{ github.event.inputs.suggestion_id }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          SUFFIX=""
+          if [ -n "${SUGGESTION_ID:-}" ]; then
+            SUFFIX=" (suggestion #${SUGGESTION_ID})"
+          fi
+          ACTOR="${REQUESTED_BY:-admin}"
+          COMMIT_MSG="packwiz: import external ${VERIFIED_FILE_NAME} by ${ACTOR}${SUFFIX}"
+          git diff --cached --quiet || (git commit -m "$COMMIT_MSG" && git push)
+
+      - name: 失敗時通知管理員 Discord
+        if: failure()
+        env:
+          WEBHOOK_URL: ${{ secrets.ADMIN_DISCORD_WEBHOOK_URL }}
+          ASSET_URL: ${{ github.event.inputs.asset_url }}
+          ASSET_TYPE: ${{ github.event.inputs.asset_type }}
+          REQUESTED_BY: ${{ github.event.inputs.requested_by }}
+          SUGGESTION_ID: ${{ github.event.inputs.suggestion_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${WEBHOOK_URL:-}" ]; then
+            echo "ADMIN_DISCORD_WEBHOOK_URL secret not configured; skipping Discord failure alert."
+            exit 0
+          fi
+          python3 - << 'PY'
+          import json, os, urllib.request
+
+          webhook = os.environ["WEBHOOK_URL"].strip()
+          reason = (os.environ.get("FAILURE_REASON") or "下載或驗檔失敗，請查看 Actions 日誌並改為手動處理。").strip()
+          asset_url = os.environ.get("ASSET_URL", "")
+          asset_type = os.environ.get("ASSET_TYPE", "")
+          requested_by = os.environ.get("REQUESTED_BY", "") or "Admin"
+          suggestion_id = os.environ.get("SUGGESTION_ID", "")
+          run_url = os.environ.get("RUN_URL", "")
+
+          lines = [
+              "⚠️ **外部大檔背景拉取失敗（需手動處理）**",
+              f"- **操作人**：{requested_by}",
+              f"- **類型**：`{asset_type}`",
+          ]
+          if suggestion_id:
+              lines.append(f"- **關聯建議**：#{suggestion_id}")
+          lines.extend([
+              f"- **來源連結**：{asset_url}",
+              f"- **失敗原因**：{reason}",
+              f"- **執行紀錄**：{run_url}",
+          ])
+
+          payload = json.dumps({"content": "\n".join(lines)[:1900]}).encode("utf-8")
+          req = urllib.request.Request(
+              webhook,
+              data=payload,
+              headers={"Content-Type": "application/json", "User-Agent": "JustinTse257MTR-Workflow/1.0"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print(f"Admin Discord alert sent (HTTP {resp.status})")
+          except Exception as e:
+              print(f"Failed to send Discord alert: {e}")
+          PY

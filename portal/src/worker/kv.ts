@@ -1005,3 +1005,119 @@ export async function updateServerConnection(
   await kv.put(SERVER_CONNECTION_KEY, JSON.stringify(record));
   return { ok: true, record };
 }
+
+// ─── 7-Day Soft-Delete Trash Bin (Suggestions & Temp Attachments) ───────────
+
+export const TRASH_RETENTION_DAYS = 7;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const SUGGESTION_TRASH_KEY = "admin:suggestion_trash:v1";
+
+async function readTrashMap(
+  kv: KVNamespace
+): Promise<Record<string, import("../shared/types").TrashedSuggestionRecord>> {
+  const raw = await kv.get(SUGGESTION_TRASH_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, import("../shared/types").TrashedSuggestionRecord>;
+  } catch {
+    return {};
+  }
+}
+
+export async function listTrashedSuggestions(
+  kv: KVNamespace
+): Promise<import("../shared/types").TrashedSuggestionRecord[]> {
+  const map = await readTrashMap(kv);
+  return Object.values(map).sort((a, b) => (b.trashedAt || "").localeCompare(a.trashedAt || ""));
+}
+
+export async function getTrashedSuggestion(
+  kv: KVNamespace,
+  issueNumber: number
+): Promise<import("../shared/types").TrashedSuggestionRecord | null> {
+  const map = await readTrashMap(kv);
+  return map[String(issueNumber)] || null;
+}
+
+export async function upsertTrashedSuggestion(
+  kv: KVNamespace,
+  input: Omit<import("../shared/types").TrashedSuggestionRecord, "trashedAt" | "expiresAt"> & {
+    trashedAt?: string;
+    expiresAt?: string;
+  }
+): Promise<import("../shared/types").TrashedSuggestionRecord> {
+  const nowMs = input.trashedAt ? Date.parse(input.trashedAt) : Date.now();
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const trashedAt = new Date(safeNowMs).toISOString();
+  const expiresAt = input.expiresAt || new Date(safeNowMs + TRASH_RETENTION_MS).toISOString();
+  const record: import("../shared/types").TrashedSuggestionRecord = {
+    issueNumber: input.issueNumber,
+    issueUrl: input.issueUrl,
+    type: input.type,
+    targetName: input.targetName,
+    targetUrl: input.targetUrl,
+    submitterName: input.submitterName,
+    attachmentAssetId: input.attachmentAssetId,
+    attachmentAssetName: input.attachmentAssetName,
+    attachmentReleaseTag: input.attachmentReleaseTag,
+    declineReason: input.declineReason,
+    trashedBy: input.trashedBy,
+    trashedAt,
+    expiresAt
+  };
+  const map = await readTrashMap(kv);
+  map[String(record.issueNumber)] = record;
+  await kv.put(SUGGESTION_TRASH_KEY, JSON.stringify(map));
+  return record;
+}
+
+export async function removeTrashedSuggestion(
+  kv: KVNamespace,
+  issueNumber: number
+): Promise<import("../shared/types").TrashedSuggestionRecord | null> {
+  const map = await readTrashMap(kv);
+  const key = String(issueNumber);
+  const existing = map[key] || null;
+  if (existing) {
+    delete map[key];
+    await kv.put(SUGGESTION_TRASH_KEY, JSON.stringify(map));
+  }
+  return existing;
+}
+
+// ─── Per-Member Daily Suggestion Upload Rate Limit (5 / day) ────────────────
+
+export async function checkDailySuggestionUploadLimit(
+  kv: KVNamespace,
+  userId: string,
+  maxPerDay = 5
+): Promise<{ allowed: boolean; used: number; limit: number; remaining: number; dateKey: string }> {
+  // Use Hong Kong (UTC+8) calendar day so member daily quota resets at 00:00 HKT
+  const hktNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const dateKey = hktNow.toISOString().slice(0, 10);
+  const kvKey = `rl:suggest_upload:${userId}:${dateKey}`;
+
+  let used = 0;
+  const raw = await kv.get(kvKey);
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) used = parsed;
+  }
+
+  if (used >= maxPerDay) {
+    return { allowed: false, used, limit: maxPerDay, remaining: 0, dateKey };
+  }
+
+  const nextUsed = used + 1;
+  await kv.put(kvKey, String(nextUsed), { expirationTtl: 48 * 60 * 60 });
+  return {
+    allowed: true,
+    used: nextUsed,
+    limit: maxPerDay,
+    remaining: Math.max(0, maxPerDay - nextUsed),
+    dateKey
+  };
+}
+

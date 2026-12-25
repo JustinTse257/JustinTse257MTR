@@ -2415,7 +2415,9 @@ dialog.portal-dialog.portal-dialog-wide {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+  flex: 1 1 200px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .server-addr-label {
@@ -2425,15 +2427,20 @@ dialog.portal-dialog.portal-dialog-wide {
 }
 
 .server-addr-code {
+  display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 1.05rem;
+  font-size: clamp(0.85rem, 0.35rem + 2.2vw, 1.15rem);
   font-weight: 700;
+  line-height: 1.35;
   color: var(--navy);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: thin;
 }
 
 .server-addr-code-sm {
-  font-size: 0.92rem;
+  font-size: clamp(0.8rem, 0.35rem + 1.8vw, 0.96rem);
   font-weight: 600;
 }
 
@@ -2446,7 +2453,20 @@ dialog.portal-dialog.portal-dialog-wide {
   padding-top: 0.15rem;
 }
 
-/* Hero footer launcher guide trigger */
+/* Hero pre-command preparation bar (moved above macOS/Windows command cards) */
+.hero-pre-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
 .hero-guide-bar {
   display: flex;
   align-items: center;
@@ -2676,6 +2696,249 @@ dialog.portal-dialog.portal-dialog-wide {
   margin: 0.3rem 0 0;
   font-size: 0.83rem;
   line-height: 1.5;
+}
+
+/* Topbar Account Dropdown Menu */
+.account-menu-wrap {
+  position: relative;
+}
+
+.account-dropdown {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  min-width: 240px;
+  max-width: min(300px, calc(100vw - 1.5rem));
+  padding: 0.45rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 14px 32px rgba(11, 27, 43, 0.18), 0 2px 6px rgba(11, 27, 43, 0.08);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.account-dropdown-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.6rem 0.65rem;
+}
+
+.account-dropdown-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.account-dropdown-name {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-dropdown-sep {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0.25rem 0.35rem;
+}
+
+.account-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.account-dropdown-item:hover {
+  background: var(--surface-alt);
+}
+
+.account-dropdown-item:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.account-dropdown-item-danger {
+  color: #b91c1c;
+}
+
+.account-dropdown-item-danger:hover {
+  background: rgba(185, 28, 28, 0.08);
+}
+
+.account-dropdown-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.account-dropdown-toggle:hover {
+  background: var(--surface-alt);
+}
+
+.account-dropdown-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* Subtle clickable footer version tag & Changelog Modal */
+.footer-version-btn {
+  background: transparent;
+  border: 0;
+  padding: 0.1rem 0.25rem;
+  margin-left: 0.15rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  opacity: 0.72;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.footer-version-btn:hover {
+  opacity: 1;
+  color: var(--navy);
+  text-decoration: underline;
+}
+
+.footer-version-btn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+  opacity: 1;
+}
+
+.portal-changelog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.portal-changelog-entry {
+  padding: 0.85rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.portal-changelog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.portal-changelog-ver {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.portal-changelog-items {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+/* Shared File.slice() Upload Inspector Preview Card & 7-Day Trash Cards */
+.upload-inspect-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.upload-inspect-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  image-rendering: pixelated;
+}
+
+.upload-inspect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.upload-limit-guide {
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  background: rgba(217, 119, 6, 0.08);
+  color: #92400e;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.trash-section-box {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.trash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.trash-card-expired {
+  border-color: rgba(185, 28, 28, 0.35);
+  background: rgba(185, 28, 28, 0.04);
 }
 
 @media (max-width: 720px) {

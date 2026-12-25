@@ -27,18 +27,24 @@ import {
   notifyDiscordSuggestion
 } from "./discord";
 import {
+  deleteReleaseAsset,
   getPackChangelog,
   getPackInventory,
+  GitHubApiError,
   listSuggestions,
+  reopenSuggestionIssue,
   resolveSuggestionIssue,
   submitSuggestionOrUpvote,
   triggerBatchSyncWorkflow,
+  triggerExternalAssetImportWorkflow,
+  uploadAssetToRelease,
   uploadResourcePackToRelease
 } from "./github";
 import {
   appendAuditLog,
   appendPublicChangelog,
   buildUserAvatarLookup,
+  checkDailySuggestionUploadLimit,
   checkRateLimit,
   listPublicChangelogs,
   createMemberUser,
@@ -48,27 +54,117 @@ import {
   getCustomDescriptions,
   getDismissedCustomScans,
   getServerConnection,
+  getTrashedSuggestion,
   getUserByDisplayName,
   getUserById,
   listAllUsers,
   listAuditLogs,
   listDismissedCustomScans,
+  listTrashedSuggestions,
   normalizeDisplayName,
+  removeTrashedSuggestion,
   resetMemberPassword,
   restoreCustomScan,
   setCustomDescription,
   toPublicAdmin,
   toPublicUser,
+  TRASH_RETENTION_DAYS,
   updateAdminProfile,
   updateMemberProfile,
   updateMemberRole,
   updateMemberStatus,
-  updateServerConnection
+  updateServerConnection,
+  upsertTrashedSuggestion
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, lookupCustomFileOnModrinth, searchModrinth } from "./modrinth";
 import type { Env } from "./types";
 
-const MAX_UPLOAD_BYTES = 80 * 1024 * 1024; // 80 MB
+const MAX_UPLOAD_BYTES = 95 * 1024 * 1024; // 95 MB streaming upload cap (below Cloudflare 100 MB limit)
+
+async function extractStreamingUpload(
+  request: Request,
+  allowedExts: Array<".zip" | ".jar">
+): Promise<
+  | { ok: true; fileName: string; body: ReadableStream<Uint8Array>; contentLength?: number }
+  | { ok: false; status: number; error: string }
+> {
+  const ct = (request.headers.get("content-type") || "").toLowerCase();
+  const extHint = allowedExts.join(" / ");
+
+  if (ct.includes("multipart/form-data")) {
+    const form = await request.formData();
+    const fileEntry = form.get("file");
+    if (!fileEntry || typeof fileEntry === "string") {
+      return { ok: false, status: 400, error: `請選擇 ${extHint} 檔案 / Please provide a ${extHint} file.` };
+    }
+    const file = fileEntry as File;
+    const lowerName = file.name.toLowerCase();
+    if (!allowedExts.some((ext) => lowerName.endsWith(ext))) {
+      return { ok: false, status: 400, error: `只支援上傳 ${extHint} 檔案 / Only ${extHint} files are allowed.` };
+    }
+    if (file.size <= 0) {
+      return { ok: false, status: 400, error: "檔案不可為空 / File cannot be empty." };
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error:
+          "此檔案超過網站免費直傳上限（95 MB），請改用外部雲端分享連結（支援直連、GitHub Release、Google Drive、Dropbox、Pixeldrain） / File exceeds the 95 MB direct upload limit. Please use an external cloud share link."
+      };
+    }
+    return {
+      ok: true,
+      fileName: file.name,
+      body: file.stream() as ReadableStream<Uint8Array>,
+      contentLength: file.size
+    };
+  }
+
+  const rawHeaderName = request.headers.get("x-upload-filename") || "";
+  let fileName = "";
+  try {
+    fileName = decodeURIComponent(rawHeaderName).trim();
+  } catch {
+    fileName = rawHeaderName.trim();
+  }
+  if (!fileName) {
+    return { ok: false, status: 400, error: "缺少上傳檔名（X-Upload-Filename） / Missing upload filename." };
+  }
+  const lowerName = fileName.toLowerCase();
+  if (!allowedExts.some((ext) => lowerName.endsWith(ext))) {
+    return { ok: false, status: 400, error: `只支援上傳 ${extHint} 檔案 / Only ${extHint} files are allowed.` };
+  }
+
+  const rawLen = request.headers.get("content-length");
+  let contentLength: number | undefined;
+  if (rawLen !== null && rawLen.trim() !== "") {
+    const parsedLen = Number(rawLen);
+    if (!Number.isFinite(parsedLen) || parsedLen <= 0) {
+      return { ok: false, status: 400, error: "檔案不可為空 / File cannot be empty." };
+    }
+    if (parsedLen > MAX_UPLOAD_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error:
+          "此檔案超過網站免費直傳上限（95 MB），請改用外部雲端分享連結（支援直連、GitHub Release、Google Drive、Dropbox、Pixeldrain） / File exceeds the 95 MB direct upload limit. Please use an external cloud share link."
+      };
+    }
+    contentLength = parsedLen;
+  }
+
+  if (!request.body) {
+    return { ok: false, status: 400, error: "上傳內容不可為空 / Empty upload stream." };
+  }
+
+  return {
+    ok: true,
+    fileName,
+    body: request.body as ReadableStream<Uint8Array>,
+    contentLength
+  };
+}
 
 function isOwner(user: PublicUser | null): boolean {
   return user?.role === "owner";
@@ -644,6 +740,56 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       return json({ items });
     }
 
+    // 5a. Authenticated Approved Member / Admin / Owner: streaming suggestion attachment upload (95 MB cap, 5/day KV limit)
+    if (path === "/api/suggestions/upload" && method === "POST") {
+      const user = await resolveSessionUser(request, env);
+      if (!user) {
+        return json({ error: "請先登入已批核會員帳號才能上傳檔案 / Please sign in with an approved member account." }, 401);
+      }
+      if (!isVerifiedMember(user)) {
+        return json(
+          { error: "你的帳號仍在等待管理員批核，暫時未能上傳檔案 / Your account is pending admin approval." },
+          403
+        );
+      }
+
+      const kindHeader = (request.headers.get("x-upload-kind") || "").toLowerCase();
+      const allowedExts: Array<".zip" | ".jar"> =
+        kindHeader === "mod" ? [".jar"] : kindHeader === "resourcepack" ? [".zip"] : [".jar", ".zip"];
+      const extracted = await extractStreamingUpload(request, allowedExts);
+      if (!extracted.ok) {
+        return json({ error: extracted.error }, extracted.status);
+      }
+
+      const daily = await checkDailySuggestionUploadLimit(env.PORTAL_KV, user.id, 5);
+      if (!daily.allowed) {
+        return json(
+          {
+            error: `今日檔案上傳次數已達上限（每會員每日最多 ${daily.limit} 次），請明天再試或改貼雲端分享連結 / Daily upload limit reached (${daily.limit}/day).`
+          },
+          429
+        );
+      }
+
+      const uploaded = await uploadAssetToRelease(env, {
+        fileName: extracted.fileName,
+        body: extracted.body,
+        contentLength: extracted.contentLength,
+        releaseTag: "suggestion-uploads",
+        uniquePrefix: `sug-${Date.now()}-`
+      });
+
+      return json(
+        {
+          ok: true,
+          ...uploaded,
+          remainingToday: daily.remaining,
+          limitPerDay: daily.limit
+        },
+        201
+      );
+    }
+
     if (path === "/api/suggestions" && method === "POST") {
       const user = await resolveSessionUser(request, env);
       if (!user) {
@@ -674,6 +820,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         suggestedOptional?: boolean;
         suggestedRpMode?: "admin" | "auto" | "optional";
         notes?: string;
+        attachmentAssetId?: number;
+        attachmentAssetName?: string;
+        attachmentReleaseTag?: string;
       }>(request);
 
       if (!body) return json({ error: "無效的請求格式 / Invalid JSON." }, 400);
@@ -702,6 +851,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         body.suggestedRpMode === "admin" || body.suggestedRpMode === "auto" || body.suggestedRpMode === "optional"
           ? body.suggestedRpMode
           : undefined;
+      const attachmentAssetId =
+        typeof body.attachmentAssetId === "number" && Number.isInteger(body.attachmentAssetId) && body.attachmentAssetId > 0
+          ? body.attachmentAssetId
+          : undefined;
+      const attachmentAssetName =
+        typeof body.attachmentAssetName === "string" && body.attachmentAssetName.trim()
+          ? body.attachmentAssetName.trim().slice(0, 220)
+          : undefined;
+      const attachmentReleaseTag =
+        typeof body.attachmentReleaseTag === "string" && body.attachmentReleaseTag.trim()
+          ? body.attachmentReleaseTag.trim().slice(0, 64)
+          : undefined;
 
       // Always use server-side authenticated displayName & id (never trust client-supplied identity)
       const result = await submitSuggestionOrUpvote(env, {
@@ -715,7 +876,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         suggestedSide,
         suggestedOptional,
         suggestedRpMode,
-        notes
+        notes,
+        attachmentAssetId,
+        attachmentAssetName,
+        attachmentReleaseTag
       });
 
       if (!result.ok) {
@@ -1163,23 +1327,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, restored: res.restored, dismissed: res.dismissed });
       }
 
-      // Admin/Owner: upload local .zip resource pack or .jar mod to fixed GitHub Release
+      // Admin/Owner: streaming upload local .zip resource pack or .jar mod to fixed GitHub Release (95 MB cap)
       if (path === "/api/admin/upload-release" && method === "POST") {
-        const form = await request.formData();
-        const fileEntry = form.get("file");
-        if (!fileEntry || typeof fileEntry === "string") {
-          return json({ error: "請選擇 .zip 或 .jar 檔案 / Please provide a .zip or .jar file." }, 400);
+        const extracted = await extractStreamingUpload(request, [".zip", ".jar"]);
+        if (!extracted.ok) {
+          return json({ error: extracted.error }, extracted.status);
         }
-        const file = fileEntry as File;
-        const lowerName = file.name.toLowerCase();
-        if (!lowerName.endsWith(".zip") && !lowerName.endsWith(".jar")) {
-          return json({ error: "只支援上傳 .zip 或 .jar 檔案 / Only .zip or .jar files are allowed." }, 400);
-        }
-        if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
-          return json({ error: "檔案大小須介乎 1B 至 80MB / File size must be between 1B and 80MB." }, 400);
-        }
-        const bytes = await file.arrayBuffer();
-        const uploaded = await uploadResourcePackToRelease(env, file.name, bytes);
+        const uploaded = await uploadResourcePackToRelease(
+          env,
+          extracted.fileName,
+          extracted.body,
+          extracted.contentLength
+        );
         return json({ ok: true, ...uploaded }, 201);
       }
 
@@ -1252,7 +1411,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, triggered: true, ...dispatched });
       }
 
-      // Admin/Owner: resolve player suggestion (approve / update / decline)
+      // Admin/Owner: resolve player suggestion (approve / update / decline -> 7-day soft-delete trash)
       const resolveMatch = path.match(/^\/api\/admin\/suggestions\/(\d+)\/resolve$/);
       if (resolveMatch && method === "POST") {
         const issueNumber = Number(resolveMatch[1]);
@@ -1276,11 +1435,38 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           adminName: user.displayName
         });
 
+        let trashedRecord: import("../shared/types").TrashedSuggestionRecord | undefined;
+        if (decision === "declined") {
+          // 7-day soft-delete: move to trash bin without deleting any GitHub Release asset yet
+          trashedRecord = await upsertTrashedSuggestion(env.PORTAL_KV, {
+            issueNumber: resolved.issueNumber,
+            issueUrl: resolved.issueUrl,
+            type: resolved.type,
+            targetName: resolved.targetName,
+            targetUrl: resolved.targetUrl,
+            submitterName: resolved.submitterName,
+            attachmentAssetId: resolved.attachmentAssetId,
+            attachmentAssetName: resolved.attachmentAssetName,
+            attachmentReleaseTag: resolved.attachmentReleaseTag,
+            declineReason: reason || resolved.declineReason,
+            trashedBy: user.displayName
+          });
+        } else {
+          await removeTrashedSuggestion(env.PORTAL_KV, issueNumber);
+        }
+
         await recordAuditAndNotify(env, ctx, user, {
           action: `suggestion_${decision}`,
-          summaryZh: `將建議 #${issueNumber}「${resolved.targetName}」標記為 ${decision === "approved" ? "已通過" : decision === "updated" ? "已更新" : "未通過"}${reason ? `（${reason}）` : ""}`,
-          summaryEn: `Resolved suggestion #${issueNumber} "${resolved.targetName}" as ${decision}${reason ? ` (${reason})` : ""}`,
-          details: { issueNumber, targetName: resolved.targetName, decision, reason }
+          summaryZh: `將建議 #${issueNumber}「${resolved.targetName}」標記為 ${decision === "approved" ? "已通過" : decision === "updated" ? "已更新" : "未通過（移入 7 日回收桶）"}${reason ? `（${reason}）` : ""}`,
+          summaryEn: `Resolved suggestion #${issueNumber} "${resolved.targetName}" as ${decision}${decision === "declined" ? " (moved to 7-day trash)" : ""}${reason ? ` (${reason})` : ""}`,
+          details: {
+            issueNumber,
+            targetName: resolved.targetName,
+            decision,
+            reason,
+            trashed: decision === "declined",
+            attachmentAssetId: resolved.attachmentAssetId
+          }
         });
 
         const notifyTask = notifyDiscordResolution(env, {
@@ -1305,8 +1491,187 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({
           ok: true,
           item: resolved,
-          whatsappMessage
+          whatsappMessage,
+          trashed: decision === "declined",
+          trashedRecord
         });
+      }
+
+      // Admin/Owner: 7-day soft-delete Trash Bin list
+      if (path === "/api/admin/trash" && method === "GET") {
+        const list = await listTrashedSuggestions(env.PORTAL_KV);
+        const now = Date.now();
+        const items = list.map((rec) => {
+          const expMs = Date.parse(rec.expiresAt);
+          const diffMs = Number.isFinite(expMs) ? expMs - now : 0;
+          return {
+            ...rec,
+            expired: diffMs <= 0,
+            remainingDays: Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)))
+          };
+        });
+        return json({ items, retentionDays: TRASH_RETENTION_DAYS });
+      }
+
+      // Admin/Owner: restore trashed suggestion back to "pending" (NEVER auto-approves or publishes)
+      const trashRestoreMatch = path.match(/^\/api\/admin\/trash\/(\d+)\/restore$/);
+      if (trashRestoreMatch && method === "POST") {
+        const issueNumber = Number(trashRestoreMatch[1]);
+        const existing = await getTrashedSuggestion(env.PORTAL_KV, issueNumber);
+        if (!existing) {
+          return json({ error: "回收桶中找不到此建議 / Suggestion not found in trash." }, 404);
+        }
+
+        const reopened = await reopenSuggestionIssue(env, {
+          issueNumber,
+          adminName: user.displayName
+        });
+        await removeTrashedSuggestion(env.PORTAL_KV, issueNumber);
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "trash_restore",
+          summaryZh: `從 7 日回收桶還原建議 #${issueNumber}「${existing.targetName}」回待審核（pending）`,
+          summaryEn: `Restored suggestion #${issueNumber} "${existing.targetName}" from 7-day trash back to pending`,
+          details: {
+            issueNumber,
+            targetName: existing.targetName,
+            attachmentAssetId: existing.attachmentAssetId
+          }
+        });
+
+        return json({ ok: true, item: reopened });
+      }
+
+      // Admin/Owner: purge all trash items past 7-day retention (deletes associated suggestion-uploads Release assets)
+      if (path === "/api/admin/trash/purge-expired" && method === "POST") {
+        const list = await listTrashedSuggestions(env.PORTAL_KV);
+        const now = Date.now();
+        const expired = list.filter((rec) => {
+          const expMs = Date.parse(rec.expiresAt);
+          return Number.isFinite(expMs) && expMs <= now;
+        });
+
+        let purgedCount = 0;
+        const purgedIssues: number[] = [];
+        for (const rec of expired) {
+          if (typeof rec.attachmentAssetId === "number" && rec.attachmentAssetId > 0) {
+            await deleteReleaseAsset(env, rec.attachmentAssetId);
+          }
+          await removeTrashedSuggestion(env.PORTAL_KV, rec.issueNumber);
+          purgedCount += 1;
+          purgedIssues.push(rec.issueNumber);
+        }
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "trash_purge_expired",
+          summaryZh: `清理回收桶中 ${purgedCount} 項超過 ${TRASH_RETENTION_DAYS} 日的過期建議與暫存附件`,
+          summaryEn: `Purged ${purgedCount} expired trash item(s) older than ${TRASH_RETENTION_DAYS} days`,
+          details: { purgedCount, purgedIssues }
+        });
+
+        return json({
+          ok: true,
+          purgedCount,
+          remainingCount: Math.max(0, list.length - purgedCount)
+        });
+      }
+
+      // Admin/Owner: permanently delete a single trash item (deletes GitHub Release asset; 404 gracefully ignored)
+      const trashDelMatch = path.match(/^\/api\/admin\/trash\/(\d+)$/);
+      if (trashDelMatch && method === "DELETE") {
+        const issueNumber = Number(trashDelMatch[1]);
+        const existing = await getTrashedSuggestion(env.PORTAL_KV, issueNumber);
+        if (!existing) {
+          return json({ error: "回收桶中找不到此建議 / Suggestion not found in trash." }, 404);
+        }
+
+        let deletedAsset = false;
+        let alreadyMissing = false;
+        if (typeof existing.attachmentAssetId === "number" && existing.attachmentAssetId > 0) {
+          const delRes = await deleteReleaseAsset(env, existing.attachmentAssetId);
+          deletedAsset = delRes.deleted;
+          alreadyMissing = delRes.alreadyMissing;
+        }
+        await removeTrashedSuggestion(env.PORTAL_KV, issueNumber);
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "trash_permanent_delete",
+          summaryZh: `永久刪除回收桶項目 #${issueNumber}「${existing.targetName}」${existing.attachmentAssetId ? (deletedAsset ? "（已刪除暫存附件）" : "（暫存附件已不存在，已略過）") : ""}`,
+          summaryEn: `Permanently deleted trashed suggestion #${issueNumber} "${existing.targetName}"${existing.attachmentAssetId ? (deletedAsset ? " (deleted staging asset)" : " (asset already absent)") : ""}`,
+          details: {
+            issueNumber,
+            targetName: existing.targetName,
+            attachmentAssetId: existing.attachmentAssetId,
+            deletedAsset,
+            alreadyMissing
+          }
+        });
+
+        return json({ ok: true, deletedAsset, alreadyMissing });
+      }
+
+      // Admin/Owner: trigger GitHub Actions multi-cloud external asset import (both direct console add & suggestion approval)
+      if (path === "/api/admin/import-external" && method === "POST") {
+        const body = await readJsonBody<{
+          assetUrl?: string;
+          assetType?: "mod" | "resourcepack";
+          targetFilename?: string;
+          suggestionId?: number;
+          rpMode?: "auto" | "optional";
+          side?: "both" | "client";
+          optional?: boolean;
+        }>(request);
+
+        const assetUrl = String(body?.assetUrl || "").trim();
+        if (!assetUrl || !validateSafeUrl(assetUrl)) {
+          return json({ error: "請提供有效的 http(s) 外部檔案連結 / Please provide a valid http(s) asset URL." }, 400);
+        }
+        const assetType = body?.assetType;
+        if (assetType !== "mod" && assetType !== "resourcepack") {
+          return json({ error: "assetType 必須為 mod 或 resourcepack / assetType must be mod or resourcepack." }, 400);
+        }
+        const targetFilename = body?.targetFilename
+          ? String(body.targetFilename)
+              .trim()
+              .replace(/[/\\]/g, "_")
+              .slice(0, 180)
+          : undefined;
+        const suggestionId =
+          typeof body?.suggestionId === "number" && Number.isInteger(body.suggestionId) && body.suggestionId > 0
+            ? body.suggestionId
+            : undefined;
+        const rpMode = body?.rpMode === "optional" ? "optional" : "auto";
+        const side = body?.side === "client" ? "client" : "both";
+        const optional = side === "client" ? Boolean(body?.optional) : false;
+
+        const dispatched = await triggerExternalAssetImportWorkflow(env, {
+          assetUrl,
+          assetType,
+          targetFilename,
+          suggestionId,
+          requestedBy: user.displayName,
+          rpMode,
+          side,
+          optional
+        });
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "external_asset_import",
+          summaryZh: `觸發背景拉取外部${assetType === "mod" ? "模組" : "資源包"}${targetFilename ? `「${targetFilename}」` : ""}${suggestionId ? `（源自建議 #${suggestionId}）` : ""}`,
+          summaryEn: `Triggered background external ${assetType} import${targetFilename ? ` "${targetFilename}"` : ""}${suggestionId ? ` (from suggestion #${suggestionId})` : ""}`,
+          details: {
+            assetUrl,
+            assetType,
+            targetFilename,
+            suggestionId,
+            rpMode,
+            side,
+            optional,
+            workflowUrl: dispatched.workflowUrl
+          }
+        });
+
+        return json({ ok: true, triggered: true, workflowUrl: dispatched.workflowUrl }, 202);
       }
 
       return json({ error: "Not found" }, 404);
@@ -1314,6 +1679,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
 
     return json({ error: "API route not found" }, 404);
   } catch (err) {
+    if (err instanceof GitHubApiError) {
+      return json({ error: err.message }, err.status);
+    }
     const message = err instanceof Error ? err.message : "Internal server error";
     // Never leak secrets in error strings
     return json({ error: message }, 500);
