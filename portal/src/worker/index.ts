@@ -566,7 +566,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           user: realUser,
           config,
           visibility,
-          ...(previewActive ? { previewActive } : {})
+          ...(previewActive ? { previewActive, effectiveUser } : {})
         });
       }
       return json(config);

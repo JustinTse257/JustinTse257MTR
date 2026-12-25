@@ -58,6 +58,7 @@ export const api = {
     req<{
       authenticated: boolean;
       user: PublicUser | null;
+      effectiveUser?: PublicUser | null;
       config: PortalConfig;
       visibility: import("../shared/types").VisibilityMap;
       previewActive?: { mode: string; label: string };

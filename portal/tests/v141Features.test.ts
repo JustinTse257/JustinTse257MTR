@@ -517,10 +517,11 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
   });
 
   it("retains v1.4.1 changelog history and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.4.1")).toBe(true);
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.5.0");
-    expect(PORTAL_CHANGELOG[0].itemsZh.length).toBeGreaterThanOrEqual(4);
-    expect(PORTAL_CHANGELOG[0].itemsEn.length).toBeGreaterThanOrEqual(4);
+    const v141 = PORTAL_CHANGELOG.find((r) => r.version === "v1.4.1");
+    expect(v141).toBeDefined();
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.5.1");
+    expect(v141!.itemsZh.length).toBeGreaterThanOrEqual(4);
+    expect(v141!.itemsEn.length).toBeGreaterThanOrEqual(4);
 
     // Zero external blocked CDN, zero Google Fonts, zero Turnstile
     expect(indexHtml).not.toContain("fonts.googleapis.com");

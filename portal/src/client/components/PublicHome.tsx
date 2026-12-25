@@ -235,7 +235,12 @@ export function PublicHome({
             </div>
           ) : (
             <div className="stack-sm">
-              {serverInfo?.authorized && serverInfo.address ? (
+              {!serverInfo || !serverInfo.authorized ? (
+                <div className="server-addr-pending">
+                  <ClockIcon size={15} />
+                  <span>{t.loading}</span>
+                </div>
+              ) : serverInfo.address ? (
                 <div className="server-addr-row">
                   <div className="server-addr-value-wrap">
                     <span className="server-addr-label">{lang === "zh" ? "主連線位址" : "Primary Address"}</span>
@@ -255,8 +260,8 @@ export function PublicHome({
                   <InfoTipIcon size={15} />
                   <span>
                     {lang === "zh"
-                      ? "連線位址維護中／暫未開放"
-                      : "Server address is currently under maintenance / unavailable."}
+                      ? "管理員尚未設定主連線位址"
+                      : "Server address has not been configured yet."}
                   </span>
                 </div>
               )}

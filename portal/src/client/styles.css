@@ -3652,3 +3652,94 @@ details[open] > .vis-sub-summary .vis-accordion-chevron {
     align-items: stretch;
   }
 }
+
+/* v1.5.1: Dedicated Drag Handle for Custom Item Sorting */
+html.vis-dragging,
+html.vis-dragging * {
+  cursor: grabbing !important;
+}
+
+.vis-item-sortable-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.vis-item-sortable-row > .vis-admin-card {
+  flex: 1;
+  min-width: 0;
+}
+
+.vis-item-sortable-row.vis-drag-active {
+  z-index: 20;
+  opacity: 0.92;
+  box-shadow: 0 8px 24px rgba(11, 60, 93, 0.18);
+  border-radius: 12px;
+}
+
+.vis-item-sortable-row.vis-drop-before::before,
+.vis-item-sortable-row.vis-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--navy);
+  pointer-events: none;
+  z-index: 25;
+}
+
+.vis-item-sortable-row.vis-drop-before::before {
+  top: -5px;
+}
+
+.vis-item-sortable-row.vis-drop-after::after {
+  bottom: -5px;
+}
+
+.vis-drag-handle {
+  flex: 0 0 36px;
+  min-height: 44px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  padding: 0;
+}
+
+.vis-drag-handle:hover,
+.vis-drag-handle:focus-visible {
+  background: color-mix(in oklab, var(--navy) 8%, var(--surface));
+  color: var(--navy);
+}
+
+.vis-drag-handle:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.vis-drag-handle:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.vis-drag-handle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .vis-item-sortable-row.vis-drop-before::before,
+  .vis-item-sortable-row.vis-drop-after::after {
+    background: Highlight;
+  }
+}

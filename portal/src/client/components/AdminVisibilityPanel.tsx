@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AdminPackItemVisibilityEntry,
   AdminVisibilityItem,
@@ -215,6 +215,17 @@ export function AdminVisibilityPanel({
   const [itemResetPending, setItemResetPending] = useState<Record<string, boolean>>({});
   const [itemMemberPicker, setItemMemberPicker] = useState<Record<string, string>>({});
   const [itemFilterKind, setItemFilterKind] = useState<"mod" | "resourcepack">("mod");
+
+  // v1.5.1: Dedicated drag handle (≡) state & refs for custom item sorting
+  const [dragPath, setDragPath] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [dropTarget, setDropTarget] = useState<{ path: string; position: "before" | "after" } | null>(null);
+  const [sortAnnouncement, setSortAnnouncement] = useState("");
+  const activePointerIdRef = useRef<number | null>(null);
+  const dragStartYRef = useRef(0);
+  const dragPathRef = useRef<string | null>(null);
+  const dropTargetRef = useRef<{ path: string; position: "before" | "after" } | null>(null);
+  const itemRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const availableRoles: readonly VisibilityRole[] = isOwner ? ALL_VISIBILITY_ROLES : ADMIN_MANAGEABLE_ROLES;
 
@@ -508,18 +519,184 @@ export function AdminVisibilityPanel({
     });
   }, [packItems, itemFilterKind, sortMode, customOrderMods, customOrderRps]);
 
-  const moveItemOrder = (path: string, action: "up" | "down" | "top") => {
-    const currentPaths = filteredPackItems.map((i) => i.path);
-    const idx = currentPaths.indexOf(path);
-    if (idx === -1) return;
-    const next = [...currentPaths];
-    const [moved] = next.splice(idx, 1);
-    if (action === "top") next.unshift(moved);
-    else if (action === "up") next.splice(Math.max(0, idx - 1), 0, moved);
-    else next.splice(Math.min(next.length, idx + 1), 0, moved);
+  const announceOrderPosition = useCallback(
+    (itemPath: string, nextPaths: string[]) => {
+      const pos = nextPaths.indexOf(itemPath);
+      if (pos === -1) return;
+      const item = filteredPackItems.find((i) => i.path === itemPath);
+      const label = item?.name || itemPath;
+      setSortAnnouncement(
+        lang === "zh"
+          ? `已將「${label}」移至第 ${pos + 1} 項（共 ${nextPaths.length} 項）`
+          : `Moved "${label}" to position ${pos + 1} of ${nextPaths.length}`
+      );
+    },
+    [filteredPackItems, lang]
+  );
 
-    if (itemFilterKind === "mod") setCustomOrderMods(next);
-    else setCustomOrderRps(next);
+  const moveItemOrder = useCallback(
+    (path: string, action: "up" | "down" | "top") => {
+      const currentPaths = filteredPackItems.map((i) => i.path);
+      const idx = currentPaths.indexOf(path);
+      if (idx === -1) return;
+      const next = [...currentPaths];
+      const [moved] = next.splice(idx, 1);
+      if (action === "top") next.unshift(moved);
+      else if (action === "up") next.splice(Math.max(0, idx - 1), 0, moved);
+      else next.splice(Math.min(next.length, idx + 1), 0, moved);
+
+      if (itemFilterKind === "mod") setCustomOrderMods(next);
+      else setCustomOrderRps(next);
+      announceOrderPosition(path, next);
+    },
+    [filteredPackItems, itemFilterKind, announceOrderPosition]
+  );
+
+  const cancelItemDrag = useCallback(() => {
+    activePointerIdRef.current = null;
+    dragPathRef.current = null;
+    dropTargetRef.current = null;
+    setDragPath(null);
+    setDragOffsetY(0);
+    setDropTarget(null);
+    document.documentElement.classList.remove("vis-dragging");
+  }, []);
+
+  const commitItemDrag = useCallback(
+    (sourcePath: string, target: { path: string; position: "before" | "after" } | null) => {
+      if (!target || target.path === sourcePath) return;
+      const currentPaths = filteredPackItems.map((i) => i.path);
+      const fromIdx = currentPaths.indexOf(sourcePath);
+      const toIdx = currentPaths.indexOf(target.path);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const next = [...currentPaths];
+      const [moved] = next.splice(fromIdx, 1);
+      let insertIdx = next.indexOf(target.path);
+      if (insertIdx === -1) return;
+      if (target.position === "after") insertIdx += 1;
+      next.splice(insertIdx, 0, moved);
+
+      if (next.every((p, idx) => p === currentPaths[idx])) return;
+      if (itemFilterKind === "mod") setCustomOrderMods(next);
+      else setCustomOrderRps(next);
+      announceOrderPosition(sourcePath, next);
+    },
+    [filteredPackItems, itemFilterKind, announceOrderPosition]
+  );
+
+  useEffect(() => {
+    if (!dragPath) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelItemDrag();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dragPath, cancelItemDrag]);
+
+  useEffect(() => {
+    return () => {
+      document.documentElement.classList.remove("vis-dragging");
+    };
+  }, []);
+
+  const computeDropTarget = useCallback(
+    (clientY: number, sourcePath: string): { path: string; position: "before" | "after" } | null => {
+      const siblings = filteredPackItems.filter((item) => !item.readOnly && item.path !== sourcePath);
+      if (siblings.length === 0) return null;
+
+      let chosen: { path: string; position: "before" | "after" } | null = null;
+      for (const item of siblings) {
+        const rowEl = itemRowRefs.current.get(item.path);
+        if (!rowEl) continue;
+        const rect = rowEl.getBoundingClientRect();
+        const midpoint = rect.top + rect.height / 2;
+        if (clientY < midpoint) {
+          chosen = { path: item.path, position: "before" };
+          break;
+        }
+        chosen = { path: item.path, position: "after" };
+      }
+      return chosen;
+    },
+    [filteredPackItems]
+  );
+
+  const handleDragHandlePointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    itemPath: string
+  ) => {
+    if (writeDisabled || sortMode !== "custom") return;
+    if (event.button !== 0 || activePointerIdRef.current !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    activePointerIdRef.current = event.pointerId;
+    dragStartYRef.current = event.clientY;
+    dragPathRef.current = itemPath;
+    dropTargetRef.current = null;
+    setDragPath(itemPath);
+    setDragOffsetY(0);
+    setDropTarget(null);
+    document.documentElement.classList.add("vis-dragging");
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Fallback safely if browser denies pointer capture
+    }
+  };
+
+  const handleDragHandlePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (activePointerIdRef.current !== event.pointerId) return;
+    const sourcePath = dragPathRef.current;
+    if (!sourcePath) return;
+    event.preventDefault();
+    setDragOffsetY(event.clientY - dragStartYRef.current);
+    const nextTarget = computeDropTarget(event.clientY, sourcePath);
+    dropTargetRef.current = nextTarget;
+    setDropTarget(nextTarget);
+  };
+
+  const handleDragHandlePointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (activePointerIdRef.current !== event.pointerId) return;
+    const sourcePath = dragPathRef.current;
+    const target = dropTargetRef.current;
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore release failures
+    }
+    cancelItemDrag();
+    if (sourcePath) {
+      commitItemDrag(sourcePath, target);
+    }
+  };
+
+  const handleDragHandlePointerCancel = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (activePointerIdRef.current !== event.pointerId) return;
+    cancelItemDrag();
+  };
+
+  const handleDragHandleKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    itemPath: string
+  ) => {
+    if (writeDisabled || sortMode !== "custom") return;
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveItemOrder(itemPath, "up");
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveItemOrder(itemPath, "down");
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      moveItemOrder(itemPath, "top");
+    }
   };
 
   const handleSaveDisplaySettings = async () => {
@@ -1242,6 +1419,9 @@ export function AdminVisibilityPanel({
           </p>
         ) : (
           <div className="vis-admin-list">
+            <div className="sr-only" role="status" aria-live="polite">
+              {sortAnnouncement}
+            </div>
             {filteredPackItems.map((entry, idx) => {
               const picked = itemMemberPicker[entry.path] || "";
               const allowIds = entry.allowUserIds || [];
@@ -1259,7 +1439,10 @@ export function AdminVisibilityPanel({
                   </article>
                 );
               }
-              return (
+              const isDragging = dragPath === entry.path;
+              const isDropBefore = dropTarget?.path === entry.path && dropTarget.position === "before";
+              const isDropAfter = dropTarget?.path === entry.path && dropTarget.position === "after";
+              const cardNode = (
                 <details
                   key={entry.path}
                   className={`vis-admin-card vis-accordion-card ${entry.enabled ? "vis-admin-card-active" : ""}`}
@@ -1576,6 +1759,51 @@ export function AdminVisibilityPanel({
                     </div>
                   </div>
                 </details>
+              );
+
+              if (sortMode !== "custom") {
+                return cardNode;
+              }
+
+              return (
+                <div
+                  key={entry.path}
+                  ref={(el) => {
+                    if (el) itemRowRefs.current.set(entry.path, el);
+                    else itemRowRefs.current.delete(entry.path);
+                  }}
+                  className={[
+                    "vis-item-sortable-row",
+                    isDragging ? "vis-drag-active" : "",
+                    isDropBefore ? "vis-drop-before" : "",
+                    isDropAfter ? "vis-drop-after" : ""
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  style={isDragging ? { transform: `translate3d(0, ${dragOffsetY}px, 0)` } : undefined}
+                >
+                  <button
+                    type="button"
+                    className="vis-drag-handle"
+                    disabled={writeDisabled}
+                    aria-label={
+                      lang === "zh"
+                        ? `拖曳排序：${entry.name}（目前第 ${idx + 1} 項，可用上下方向鍵或置頂／上移／下移按鈕調整）`
+                        : `Drag to reorder: ${entry.name} (position ${idx + 1}; arrow keys and Top/Up/Down buttons also work)`
+                    }
+                    aria-grabbed={isDragging}
+                    title={lang === "zh" ? "按住拖曳排序" : "Drag to reorder"}
+                    onPointerDown={(e) => handleDragHandlePointerDown(e, entry.path)}
+                    onPointerMove={handleDragHandlePointerMove}
+                    onPointerUp={handleDragHandlePointerUp}
+                    onPointerCancel={handleDragHandlePointerCancel}
+                    onLostPointerCapture={handleDragHandlePointerCancel}
+                    onKeyDown={(e) => handleDragHandleKeyDown(e, entry.path)}
+                  >
+                    <span aria-hidden="true">≡</span>
+                  </button>
+                  {cardNode}
+                </div>
               );
             })}
           </div>

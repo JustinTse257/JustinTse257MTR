@@ -80,6 +80,7 @@ export function App() {
   // Owner-only View As preview state (strictly in-memory; never stored in localStorage)
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const [previewLabel, setPreviewLabel] = useState("");
+  const [previewEffectiveUser, setPreviewEffectiveUser] = useState<PublicUser | null>(null);
   const [previewMembers, setPreviewMembers] = useState<PublicUser[]>([]);
 
   // Easter egg: 5 consecutive clicks on Header Logo within 3 seconds
@@ -323,6 +324,9 @@ export function App() {
       setConfig(boot.config);
       if (boot.previewActive) {
         setPreviewLabel(boot.previewActive.label);
+        setPreviewEffectiveUser(boot.effectiveUser ?? null);
+      } else {
+        setPreviewEffectiveUser(null);
       }
       if (!hasPendingLogout() && getPendingDevMode() === null) {
         setUser(boot.user);
@@ -349,12 +353,62 @@ export function App() {
     }
   }, []);
 
+  const buildOptimisticPreviewUser = useCallback(
+    (value: string | null): PublicUser | null => {
+      if (!value || value === "guest") return null;
+      if (value === "pending") {
+        return {
+          id: "preview-pending",
+          displayName: "Preview Pending",
+          role: "member",
+          status: "pending",
+          avatarColor: "#b45309",
+          initials: "PP",
+          createdAt: ""
+        };
+      }
+      if (value === "approved") {
+        return {
+          id: "preview-approved",
+          displayName: "Preview Member",
+          role: "member",
+          status: "approved",
+          avatarColor: "#0f8a52",
+          initials: "PM",
+          createdAt: ""
+        };
+      }
+      if (value === "admin") {
+        return {
+          id: "preview-admin",
+          displayName: "Preview Admin",
+          role: "admin",
+          status: "approved",
+          avatarColor: "#1d4ed8",
+          initials: "PA",
+          createdAt: ""
+        };
+      }
+      if (value.startsWith("user:")) {
+        const id = value.slice(5).trim();
+        return previewMembers.find((m) => m.id === id) || null;
+      }
+      return null;
+    },
+    [previewMembers]
+  );
+
   const applyPreviewAs = useCallback(
     async (value: string | null, label = "") => {
       if (!user || user.role !== "owner") return;
+      const optimisticUser = value ? buildOptimisticPreviewUser(value) : null;
       setPreviewAsHeader(value);
       setPreviewAs(value);
       setPreviewLabel(value ? label || value : "");
+      setPreviewEffectiveUser(optimisticUser);
+      if (value && !isStaffUser(optimisticUser) && page === "admin") {
+        setPage("home");
+      }
       await Promise.all([
         loadBootstrap(),
         loadPack(false),
@@ -371,7 +425,18 @@ export function App() {
         showToast(lang === "zh" ? "已退出預覽視角，恢復 Owner 視角" : "Exited View As preview", "ok");
       }
     },
-    [lang, loadBootstrap, loadDraftPolls, loadPack, loadServerInfo, loadSuggestions, showToast, user]
+    [
+      buildOptimisticPreviewUser,
+      lang,
+      loadBootstrap,
+      loadDraftPolls,
+      loadPack,
+      loadServerInfo,
+      loadSuggestions,
+      page,
+      showToast,
+      user
+    ]
   );
 
   useEffect(() => {
@@ -606,6 +671,10 @@ export function App() {
     setUser(null);
     setUsingCachedUser(false);
     setPendingMemberCount(0);
+    setPreviewAs(null);
+    setPreviewLabel("");
+    setPreviewEffectiveUser(null);
+    setPreviewAsHeader(null);
     setProfileModalOpen(false);
     if (page === "admin") setPage("home");
     if (isOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
@@ -625,10 +694,20 @@ export function App() {
     loadPack(false);
     loadServerInfo();
     loadSuggestions(false);
+    loadDraftPolls();
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
 
-  const isStaff = isStaffUser(user);
+  const isPreviewing = Boolean(previewAs && user?.role === "owner");
+  const effectiveUser: PublicUser | null = isPreviewing ? previewEffectiveUser : user;
+  const effectiveIsStaff = isStaffUser(effectiveUser);
+
+  // When Owner previews a non-staff role while on Console, immediately return to Home
+  useEffect(() => {
+    if (isPreviewing && !effectiveIsStaff && page === "admin") {
+      setPage("home");
+    }
+  }, [isPreviewing, effectiveIsStaff, page]);
 
   return (
     <div className="app-shell">
@@ -821,7 +900,7 @@ export function App() {
             </div>
           </div>
 
-          <nav className={`main-nav ${isStaff ? "has-admin-tab" : ""}`} aria-label="Main navigation">
+          <nav className={`main-nav ${effectiveIsStaff ? "has-admin-tab" : ""}`} aria-label="Main navigation">
             <button
               type="button"
               className={`nav-btn ${page === "home" ? "active" : ""}`}
@@ -838,7 +917,7 @@ export function App() {
                 <span>{t.navSuggestions}</span>
               </button>
             )}
-            {isStaff && (
+            {effectiveIsStaff && (
               <button
                 type="button"
                 className={`nav-btn ${page === "admin" ? "active" : ""}`}
@@ -852,7 +931,7 @@ export function App() {
         </div>
       </header>
 
-      {previewAs && user?.role === "owner" && (
+      {isPreviewing && (
         <div className="preview-banner" role="region" aria-label={lang === "zh" ? "預覽視角橫幅" : "Preview Banner"}>
           <div className="preview-banner-inner">
             <span className="preview-banner-text">
@@ -882,7 +961,7 @@ export function App() {
 
       {/* Main Content */}
       <main className="container">
-        {isMaintenanceMasked && !(page === "admin" && isStaff && user) ? (
+        {isMaintenanceMasked && !(page === "admin" && effectiveIsStaff && user) ? (
           maintVis && !maintVis.visible && maintVis.displayMode === "notice" ? (
             <section className="card">
               <VisibilityNoticeOverlay
@@ -892,12 +971,12 @@ export function App() {
                 messageEn={maintVis.messageEn}
                 variant="maintenance"
                 action={
-                  !user ? (
+                  !effectiveUser ? (
                     <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
                       <button
                         type="button"
                         className="btn btn-sm btn-primary btn-nowrap"
-                        disabled={isOffline}
+                        disabled={isOffline || isPreviewing}
                         onClick={() => openAuthModal("login")}
                       >
                         {t.authTabLogin}
@@ -905,7 +984,7 @@ export function App() {
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary btn-nowrap"
-                        disabled={isOffline}
+                        disabled={isOffline || isPreviewing}
                         onClick={() => openAuthModal("register")}
                       >
                         {t.authTabRegister}
@@ -920,12 +999,12 @@ export function App() {
               <p className="muted-note" style={{ margin: 0 }}>
                 {lang === "zh" ? "目前暫無可顯示內容。" : "No content is currently available."}
               </p>
-              {!user && (
+              {!effectiveUser && (
                 <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
                   <button
                     type="button"
                     className="btn btn-sm btn-primary btn-nowrap"
-                    disabled={isOffline}
+                    disabled={isOffline || isPreviewing}
                     onClick={() => openAuthModal("login")}
                   >
                     {t.authTabLogin}
@@ -933,7 +1012,7 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm btn-secondary btn-nowrap"
-                    disabled={isOffline}
+                    disabled={isOffline || isPreviewing}
                     onClick={() => openAuthModal("register")}
                   >
                     {t.authTabRegister}
@@ -947,7 +1026,7 @@ export function App() {
             {page === "home" && (
               <PublicHome
                 lang={lang}
-                user={user}
+                user={effectiveUser}
                 config={config}
                 pack={pack}
                 serverInfo={serverInfo}
@@ -956,7 +1035,7 @@ export function App() {
                 isOffline={isOffline}
                 onRefresh={() => {
                   loadConfig();
-                  loadPack(isStaff);
+                  loadPack(effectiveIsStaff && !isPreviewing);
                   loadServerInfo();
                 }}
                 onOpenAuth={openAuthModal}
@@ -968,15 +1047,15 @@ export function App() {
             {page === "suggestions" && !isSuggestionsHidden && (
               <SuggestionsView
                 lang={lang}
-                user={user}
+                user={effectiveUser}
                 pack={pack}
                 suggestions={suggestions}
                 draftPolls={draftPolls}
                 visibility={suggestionsVis}
                 loading={loadingSuggestions}
                 isOffline={isOffline}
-                isPreviewing={Boolean(previewAs)}
-                onRefreshSuggestions={() => loadSuggestions(isStaff)}
+                isPreviewing={isPreviewing}
+                onRefreshSuggestions={() => loadSuggestions(effectiveIsStaff && !isPreviewing)}
                 onRefreshPolls={() => void loadDraftPolls()}
                 onOpenAuth={openAuthModal}
                 onToast={showToast}
@@ -984,7 +1063,7 @@ export function App() {
               />
             )}
 
-            {page === "admin" && isStaff && user && (
+            {page === "admin" && effectiveIsStaff && user && (
               <AdminDashboard
                 lang={lang}
                 currentUser={user}
@@ -994,7 +1073,7 @@ export function App() {
                 suggestions={suggestions}
                 initialTab={adminInitialTab}
                 isOffline={isOffline}
-                isPreviewing={Boolean(previewAs)}
+                isPreviewing={isPreviewing}
                 onlineSyncVersion={onlineSyncVersion}
                 onRefreshAll={() => {
                   loadConfig();

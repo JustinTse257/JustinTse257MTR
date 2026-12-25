@@ -7,9 +7,25 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.5.0";
+export const CURRENT_PORTAL_VERSION = "v1.5.1";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.5.1",
+    date: "2026-12",
+    titleZh: "修復遮蓋與原權限提示混淆、View As 全站模擬身分與拖曳排序把手",
+    titleEn: "Unmasked Role Copy Fix, Full View As Role Simulation & Drag Handle Reordering",
+    itemsZh: [
+      "清晰區分「未開遮蓋（保留原有登入／待審批／未設定位址文案）」與「已開遮蓋（顯示磨砂玻璃鎖定卡與自訂提示字）」，修正未開遮蓋時誤顯示「連線位址維護中／暫未開放」的問題。",
+      "全站 View As 預覽視角統一改讀模擬身分 effectiveUser／effectiveRole：Owner 模擬訪客、待批核或已批核會員時，自動隱藏頂部「控制台」分頁（若停留在控制台則自動跳回首頁），並按模擬身分正確顯示登入／待批核／投票／提交畫面，同時保持頂部預覽橫幅與退出按鈕固定可見。",
+      "於個別項目「自訂排序」模式左側加入專屬三橫線（≡）拖曳把手（touch-action: none，僅於把手觸發拖曳，卡片其餘區域維持正常捲動），並保留上移／下移／置頂按鈕作無障礙後備。"
+    ],
+    itemsEn: [
+      "Separated unmasked role prompts (sign-in / pending approval / unset address) from active visibility mask locks (frosted glass overlay), preventing false maintenance messages when masking is disabled.",
+      "Unified the entire portal UI to read the simulated effectiveUser / effectiveRole during Owner View As previews: hides the Console tab and redirects back to Home when previewing non-staff roles, while keeping the preview banner and Exit button visible.",
+      "Added a dedicated ≡ drag handle (touch-action: none scoped strictly to the handle) for custom item reordering without blocking normal page scrolling, alongside the existing Up/Down/Top buttons."
+    ]
+  },
   {
     version: "v1.5.0",
     date: "2026-12",
