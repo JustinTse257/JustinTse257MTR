@@ -581,7 +581,17 @@ export function SuggestionsView({
                       {mrHits.map((h) => (
                         <div key={h.projectId} className="mr-hit">
                           {h.iconUrl ? (
-                            <img src={h.iconUrl} alt="" className="mr-icon" loading="lazy" />
+                            <img
+                              src={h.iconUrl}
+                              alt=""
+                              className="mr-icon"
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
                           ) : (
                             <div className="mr-icon mr-icon-placeholder">
                               <PackageIcon size={18} />

@@ -13,5 +13,5 @@
     "resolveJsonModule": true,
     "types": ["@cloudflare/workers-types", "vite/client"]
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "functions", "tests", "vite.config.ts"]
 }

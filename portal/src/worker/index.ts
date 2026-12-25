@@ -79,9 +79,11 @@ function isVerifiedMember(user: PublicUser | null): boolean {
   return Boolean(user && (isStaff(user) || user.status === "approved"));
 }
 
+export type WaitUntilContext = Pick<ExecutionContext, "waitUntil">;
+
 async function recordAuditAndNotify(
   env: Env,
-  ctx: ExecutionContext | undefined,
+  ctx: WaitUntilContext | undefined,
   actor: PublicUser,
   input: {
     action: string;
@@ -295,7 +297,7 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
   return { ok: true, operations: out };
 }
 
-export async function handleApiRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUntilContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -457,6 +459,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       if (!user) {
         return json({ error: "請先登入後再修改個人設定 / Please sign in to update your profile." }, 401);
       }
+      const rl = await checkRateLimit(env.PORTAL_KV, `profile:${user.id}`, 20, 300, 0);
+      if (!rl.allowed) {
+        return json(
+          { error: `修改過於頻繁，請於 ${rl.retryAfter} 秒後再試 / Too many profile updates, retry in ${rl.retryAfter}s.` },
+          429
+        );
+      }
       const body = await readJsonBody<{
         displayName?: string;
         avatarColor?: string;
@@ -540,6 +549,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
       const offset = Number(url.searchParams.get("offset") || "0");
       if (!query) {
         return json({ hits: [], total_hits: 0, offset: 0, limit: 15, hasMore: false });
+      }
+      const clientIp = request.headers.get("CF-Connecting-IP") || "local";
+      const rl = await checkRateLimit(env.PORTAL_KV, `mr_search:${clientIp}`, 60, 60, 0);
+      if (!rl.allowed) {
+        return json(
+          { error: `搜尋過於頻繁，請於 ${rl.retryAfter} 秒後再試 / Too many searches, retry in ${rl.retryAfter}s.` },
+          429
+        );
       }
       const page = await searchModrinth({ query, type, only1194, limit, offset });
       return json(page);
@@ -1221,6 +1238,61 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: Executi
   }
 }
 
+function escapeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Dynamically rewrites relative Open Graph / Twitter meta URLs (og:url, og:image, twitter:image)
+ * using the actual incoming request origin so custom domains (e.g. *.is-a.dev), *.pages.dev,
+ * and *.workers.dev all serve accurate preview metadata with zero hardcoded hostnames.
+ */
+export async function injectDynamicOriginMeta(response: Response, requestUrl: string): Promise<Response> {
+  const ct = (response.headers.get("content-type") || "").toLowerCase();
+  if (!ct.includes("text/html")) {
+    return response;
+  }
+
+  let origin: string;
+  let pageUrl: string;
+  try {
+    const parsed = new URL(requestUrl);
+    origin = parsed.origin;
+    pageUrl = `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return response;
+  }
+
+  const safeOrigin = escapeHtmlAttr(origin);
+  const safePageUrl = escapeHtmlAttr(pageUrl);
+  const html = await response.text();
+  const rewritten = html
+    .replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:url" content="${safePageUrl}" />`
+    )
+    .replace(
+      /<meta\s+property="og:image"\s+content="(\/[^"]*)"\s*\/?>/i,
+      `<meta property="og:image" content="${safeOrigin}$1" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:image"\s+content="(\/[^"]*)"\s*\/?>/i,
+      `<meta name="twitter:image" content="${safeOrigin}$1" />`
+    );
+
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(rewritten, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -1228,7 +1300,8 @@ export default {
       return handleApiRequest(request, env, ctx);
     }
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      return injectDynamicOriginMeta(assetRes, request.url);
     }
     return new Response("Not Found", { status: 404 });
   }

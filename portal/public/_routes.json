@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/assets/*",
+    "/sw.js",
+    "/icon-192.png",
+    "/favicon.ico",
+    "/favicon-32x32.png",
+    "/apple-touch-icon.png",
+    "/ftr-badge.png",
+    "/ftr-icon.svg",
+    "/ftr-logo.png",
+    "/og-cover.png",
+    "/manifest.webmanifest"
+  ]
+}

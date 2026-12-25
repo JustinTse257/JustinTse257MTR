@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import indexHtml from "../index.html?raw";
+import wranglerPages from "../wrangler.toml?raw";
+import { onRequest as pagesOnRequest } from "../functions/[[path]]";
 import { getDict, SITE_NAMES } from "../src/client/i18n";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
 import { buildAternosTodos, extractVersionFromFilename, parsePwToml } from "../src/worker/github";
-import { handleApiRequest } from "../src/worker/index";
+import { handleApiRequest, injectDynamicOriginMeta } from "../src/worker/index";
 import { clampKvTtl, MIN_KV_TTL_SECONDS, putKvWithTtl } from "../src/worker/kv";
 import { compareLocalVsModrinth, detectMtr4Risk, extractEmbeddedBuildDate, parseComparableVersion } from "../src/worker/modrinth";
 import type { Env } from "../src/worker/types";
@@ -2248,7 +2251,95 @@ hash = "${customSha}"
     );
     expect(exeUpRes.status).toBe(400);
   });
+
+  it("has zero blocked CDNs/Turnstile/hardcoded workers.dev in index.html and dynamically injects runtime origin in Workers & Pages Functions", async () => {
+    // 1. Static HTML must contain zero hardcoded workers.dev/pages.dev or Mainland-blocked third-party CDNs/Turnstile
+    expect(indexHtml).not.toMatch(/workers\.dev|pages\.dev/i);
+    expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|challenges\.cloudflare\.com|turnstile/i);
+    expect(indexHtml).toContain('property="og:url" content="/"');
+    expect(indexHtml).toContain('property="og:image" content="/og-cover.png"');
+    expect(indexHtml).toContain('name="twitter:image" content="/og-cover.png"');
+
+    // 2. injectDynamicOriginMeta rewrites OG/Twitter meta tags to any incoming origin (e.g. *.is-a.dev)
+    const rawHtmlRes = new Response(indexHtml, {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Content-Length": String(indexHtml.length) }
+    });
+    const rewrittenRes = await injectDynamicOriginMeta(rawHtmlRes, "https://justintse257mtr.is-a.dev/board");
+    expect(rewrittenRes.headers.get("content-length")).toBeNull();
+    const rewrittenHtml = await rewrittenRes.text();
+    expect(rewrittenHtml).toContain('<meta property="og:url" content="https://justintse257mtr.is-a.dev/board" />');
+    expect(rewrittenHtml).toContain('<meta property="og:image" content="https://justintse257mtr.is-a.dev/og-cover.png" />');
+    expect(rewrittenHtml).toContain('<meta name="twitter:image" content="https://justintse257mtr.is-a.dev/og-cover.png" />');
+
+    // Non-HTML responses pass through untouched
+    const jsonRes = new Response(JSON.stringify({ ok: true }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+    const untouched = await injectDynamicOriginMeta(jsonRes, "https://justintse257mtr.is-a.dev/");
+    expect(untouched).toBe(jsonRes);
+
+    // 3. Pages Functions [[path]].ts routes /api/* to Worker API, static assets to next(), and HTML/SPA fallback through origin rewriter
+    const makePagesContext = (
+      req: Request,
+      nextImpl: () => Promise<Response>,
+      assetsFetch?: (r: Request) => Promise<Response>
+    ) =>
+      ({
+        request: req,
+        env: {
+          ...env,
+          ASSETS: assetsFetch ? ({ fetch: assetsFetch } as unknown as Fetcher) : undefined
+        },
+        params: {},
+        data: {},
+        functionPath: "/[[path]]",
+        waitUntil: vi.fn(),
+        passThroughOnException: vi.fn(),
+        next: nextImpl
+      }) as unknown as Parameters<typeof pagesOnRequest>[0];
+
+    // /api/config handled directly by Pages Functions -> Worker router
+    const apiNext = vi.fn(async () => new Response("should not call next", { status: 500 }));
+    const pagesApiRes = await pagesOnRequest(
+      makePagesContext(new Request("https://justintse257mtr.is-a.dev/api/config"), apiNext)
+    );
+    expect(pagesApiRes.status).toBe(200);
+    expect(apiNext).not.toHaveBeenCalled();
+    const pagesConfig = (await pagesApiRes.json()) as { mtrVersion: string };
+    expect(pagesConfig.mtrVersion).toBe("3.2.2-hotfix-1");
+
+    // Static asset passes directly through context.next() without HTML rewrite
+    const assetNext = vi.fn(async () => new Response("console.log(1);", { headers: { "Content-Type": "application/javascript" } }));
+    const pagesAssetRes = await pagesOnRequest(
+      makePagesContext(new Request("https://justintse257mtr.is-a.dev/assets/app.js"), assetNext)
+    );
+    expect(assetNext).toHaveBeenCalledTimes(1);
+    expect(await pagesAssetRes.text()).toBe("console.log(1);");
+
+    // SPA route returning 404 falls back to env.ASSETS /index.html and injects custom origin meta
+    const spaNext = vi.fn(async () => new Response("Not Found", { status: 404 }));
+    const assetsFetch = vi.fn(
+      async () => new Response(indexHtml, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
+    );
+    const pagesSpaRes = await pagesOnRequest(
+      makePagesContext(new Request("https://justintse257mtr.is-a.dev/suggestions"), spaNext, assetsFetch)
+    );
+    expect(pagesSpaRes.status).toBe(200);
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+    const spaHtml = await pagesSpaRes.text();
+    expect(spaHtml).toContain('content="https://justintse257mtr.is-a.dev/suggestions"');
+    expect(spaHtml).toContain('content="https://justintse257mtr.is-a.dev/og-cover.png"');
+
+    // 4. Verify wrangler.toml is configured for Cloudflare Pages + PORTAL_KV + AI bindings
+    expect(wranglerPages).toContain('pages_build_output_dir = "./dist"');
+    expect(wranglerPages).toContain('binding = "PORTAL_KV"');
+    expect(wranglerPages).toContain('id = "e8d8a239bdd543f9870ab512da385abb"');
+    expect(wranglerPages).toContain('binding = "AI"');
+    expect(wranglerPages).not.toMatch(/^\s*main\s*=/m);
+  });
 });
+
 
 
 

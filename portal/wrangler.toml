@@ -1,12 +1,6 @@
 name = "justintse257mtr-portal"
-main = "src/worker/index.ts"
 compatibility_date = "2025-10-01"
-
-[assets]
-directory = "./dist"
-binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+pages_build_output_dir = "./dist"
 
 [vars]
 GITHUB_OWNER = "JustinTse257"
@@ -21,4 +15,3 @@ preview_id = "e8d8a239bdd543f9870ab512da385abb"
 
 [ai]
 binding = "AI"
-
