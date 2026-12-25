@@ -112,6 +112,7 @@ export function App() {
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
+  const [onlineSyncVersion, setOnlineSyncVersion] = useState(0);
   const [usingCachedUser, setUsingCachedUser] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
 
@@ -288,12 +289,40 @@ export function App() {
     }
   }, []);
 
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const boot = await api.getBootstrap();
+      setConfig(boot.config);
+      if (!hasPendingLogout() && getPendingDevMode() === null) {
+        setUser(boot.user);
+        setUsingCachedUser(false);
+        saveCachedDisplayUser(boot.user);
+        if (isStaffUser(boot.user)) {
+          api
+            .adminListUsers()
+            .then((res) => setPendingMemberCount(res.pendingCount))
+            .catch(() => {});
+        } else {
+          setPendingMemberCount(0);
+        }
+      }
+      return boot.user;
+    } catch {
+      // keep existing state on transient error
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     const handleOnline = () => {
       setIsOffline(false);
-      void loadConfig();
-      void loadSession();
+      setOnlineSyncVersion((v) => v + 1);
+      void loadSession().then(() => {
+        void loadBootstrap();
+      });
       void loadPack(false);
+      void loadServerInfo();
+      void loadSuggestions(false);
     };
     const handleOffline = () => setIsOffline(true);
     window.addEventListener("online", handleOnline);
@@ -302,7 +331,7 @@ export function App() {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [loadConfig, loadPack, loadSession]);
+  }, [loadBootstrap, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   useEffect(() => {
     loadConfig();
@@ -839,6 +868,7 @@ export function App() {
                 suggestions={suggestions}
                 initialTab={adminInitialTab}
                 isOffline={isOffline}
+                onlineSyncVersion={onlineSyncVersion}
                 onRefreshAll={() => {
                   loadConfig();
                   loadPack(true);

@@ -42,6 +42,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getConfig: () => req<PortalConfig>("/api/config"),
+  getBootstrap: () =>
+    req<{
+      authenticated: boolean;
+      user: PublicUser | null;
+      config: PortalConfig;
+      visibility: import("../shared/types").VisibilityMap;
+    }>("/api/bootstrap"),
   getMe: () => req<SessionResponse>("/api/auth/me"),
   register: (payload: { displayName: string; password: string; inviteCode?: string }) =>
     req<{ ok: boolean; user: PublicUser; notifyAdminTextZh: string; notifyAdminTextEn: string }>("/api/auth/register", {
@@ -335,6 +342,12 @@ export const api = {
       displayMode?: import("../shared/types").VisibilityDisplayMode;
       messageZh?: string;
       messageEn?: string;
+      roleMessages?: Partial<
+        Record<
+          import("../shared/types").VisibilityRole,
+          { messageZh?: string | null; messageEn?: string | null } | null
+        >
+      > | null;
       allowedRoles?: import("../shared/types").VisibilityRole[];
       allowUserIds?: string[];
       denyUserIds?: string[];

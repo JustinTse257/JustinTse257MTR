@@ -7,9 +7,29 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.4.0";
+export const CURRENT_PORTAL_VERSION = "v1.4.1";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.4.1",
+    date: "2026-12",
+    titleZh: "控制台摘要摺疊、精簡成員例外、分身份組提示詞與離線防護",
+    titleEn: "Accordion Console Layout, Compact Member Exceptions, Per-Role Notices & Offline Guard",
+    itemsZh: [
+      "可見度設定頁重構為預設收合的 3 層 Accordion 摺疊列表（版塊卡 → 基本設定 → 進階分身份組提示詞），頂部附「全部展開／全部收合」按鈕，收合時永遠顯示開啟／關閉徽章與一行清晰摘要。",
+      "將原本分開的成員白名單／黑名單合併為單一精簡「成員例外」區塊：一行選單配「放行／封鎖」雙按鈕，已加入成員以綠／紅膠囊標籤顯示並可一鍵 × 移除，維持 Owner vs Admin 隱形過濾保護。",
+      "新增分身份組自訂鎖定提示詞（支援 admin、approved、pending、guest，留空繼承預設，後端絕不洩漏其他身份組設定，Admin 不可見或修改 admin 覆寫），並附「一鍵重設為預設提示詞（Reset）」按鈕。",
+      "強化離線自動防護：斷網顯示低調「目前離線，寫入操作已暫停」橫幅並自動停用寫入按鈕（權限／遮蓋設定絕不離線排隊）；復網時自動重新拉取最新 bootstrap 與可見度狀態，連線位址／遮蓋規則／草稿只存記憶體絕不寫入 localStorage。",
+      "新增網站專屬 Discord 更新通知 Workflow（僅 portal/** 異動觸發，未設定 Secret 優雅跳過不報錯）。"
+    ],
+    itemsEn: [
+      "Refactored the Visibility panel into a default-collapsed 3-layer accordion (Section → Basic Settings → Per-Role Overrides) with an Expand/Collapse All toggle, status badges, and one-line summaries.",
+      "Merged separate member allowlist/denylist forms into a single compact Member Exceptions bar with a shared picker, Allow/Deny actions, and green/red removable pill tags while preserving Owner vs Admin stealth isolation.",
+      "Added per-role notice message overrides (admin, approved, pending, guest; empty inherits default, zero cross-role leakage, admin role override hidden from delegated admins) plus a one-click Reset to Default Notices button.",
+      "Hardened offline protection with a subtle paused-writes banner, disabled write buttons (never queueing visibility/permission edits offline), automatic bootstrap & visibility re-fetch on reconnect, and strict in-memory handling (no server address, visibility rules, or drafts in localStorage).",
+      "Added a dedicated portal/** push Discord notification workflow that skips gracefully when the webhook secret is unset."
+    ]
+  },
   {
     version: "v1.4.0",
     date: "2026-12",

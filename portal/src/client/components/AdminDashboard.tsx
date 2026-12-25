@@ -73,6 +73,7 @@ interface AdminDashboardProps {
   suggestions: SuggestionItem[];
   initialTab?: "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility";
   isOffline?: boolean;
+  onlineSyncVersion?: number;
   onRefreshAll: () => void;
   onServerInfoChange: (info: ServerConnectionResponse) => void;
   onToggleDevMode: (next: boolean) => void;
@@ -90,6 +91,7 @@ export function AdminDashboard({
   suggestions,
   initialTab = "members",
   isOffline = false,
+  onlineSyncVersion = 0,
   onRefreshAll,
   onServerInfoChange,
   onToggleDevMode,
@@ -104,7 +106,7 @@ export function AdminDashboard({
     "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility" | "audit"
   >(initialTab);
 
-  // Server connection info editor state + offline detection
+  // Server connection info editor state (synced with App offline status — never stored in localStorage)
   const [srvAddress, setSrvAddress] = useState(serverInfo?.address ?? "");
   const [srvBackupAddress, setSrvBackupAddress] = useState(serverInfo?.backupAddress ?? "");
   const [srvNoteZh, setSrvNoteZh] = useState(serverInfo?.noteZh ?? "");
@@ -112,7 +114,7 @@ export function AdminDashboard({
   const [srvHelperUrl, setSrvHelperUrl] = useState(serverInfo?.helperUrl ?? "");
   const [srvSaving, setSrvSaving] = useState(false);
   const [srvError, setSrvError] = useState("");
-  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+  const isOnline = !isOffline;
 
   useEffect(() => {
     if (serverInfo?.authorized) {
@@ -124,20 +126,9 @@ export function AdminDashboard({
     }
   }, [serverInfo]);
 
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
-
   const handleSaveServerInfo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isOnline) {
+    if (!isOnline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       const msg =
         lang === "zh"
           ? "目前處於離線狀態，無法儲存伺服器連線設定，請恢復網絡後再試。"
@@ -1973,6 +1964,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         className="btn btn-sm btn-success btn-nowrap"
+                        disabled={isOffline}
                         onClick={() => handleApproveUser(u)}
                       >
                         <CheckIcon size={13} />
@@ -1981,6 +1973,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         className="btn btn-sm btn-danger btn-nowrap"
+                        disabled={isOffline}
                         onClick={() => handleDeleteUser(u)}
                       >
                         <TrashIcon size={13} />
@@ -2028,6 +2021,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           className={`btn btn-sm btn-nowrap ${u.role === "admin" ? "btn-ghost" : "btn-secondary"}`}
+                          disabled={isOffline}
                           onClick={() => handleToggleUserRole(u)}
                         >
                           <ShieldIcon size={13} />
@@ -2039,6 +2033,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             className="btn btn-sm btn-ghost btn-nowrap"
+                            disabled={isOffline}
                             onClick={() => {
                               setResetTarget(u);
                               setResetPwd("");
@@ -2050,6 +2045,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             className="btn btn-sm btn-secondary btn-nowrap"
+                            disabled={isOffline}
                             onClick={() => handleToggleUserStatus(u)}
                           >
                             {u.status === "disabled" ? t.enableBtn : t.disableBtn}
@@ -2057,6 +2053,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             className="btn btn-sm btn-danger btn-nowrap"
+                            disabled={isOffline}
                             onClick={() => handleDeleteUser(u)}
                             aria-label={t.rejectDeleteBtn}
                           >
@@ -3863,6 +3860,7 @@ export function AdminDashboard({
             isOwner={isOwner}
             users={users}
             isOffline={isOffline}
+            onlineSyncVersion={onlineSyncVersion}
             onToast={onToast}
             onVisibilityChanged={onRefreshAll}
           />
@@ -4123,7 +4121,7 @@ export function AdminDashboard({
               required
             />
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-danger btn-nowrap">
+              <button type="submit" className="btn btn-danger btn-nowrap" disabled={isOffline}>
                 {t.confirmDecline}
               </button>
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setDeclineTarget(null)}>
@@ -4157,7 +4155,7 @@ export function AdminDashboard({
               />
             </div>
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap">
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={isOffline}>
                 {t.resetPwdBtn}
               </button>
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setResetTarget(null)}>
@@ -4190,7 +4188,7 @@ export function AdminDashboard({
                 type="button"
                 className="btn btn-sm btn-secondary btn-nowrap"
                 onClick={handleAiGenerateDescription}
-                disabled={aiGenerating}
+                disabled={aiGenerating || isOffline}
               >
                 <SparklesIcon size={14} />
                 <span>{aiGenerating ? t.aiGenerating : t.aiGenerateBtn}</span>
@@ -4226,7 +4224,7 @@ export function AdminDashboard({
             </div>
 
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={descSaving}>
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={descSaving || isOffline}>
                 {descSaving ? "..." : t.saveDescBtn}
               </button>
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setDescTarget(null)}>
@@ -4493,7 +4491,7 @@ export function AdminDashboard({
             )}
 
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={approveSubmitting}>
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={approveSubmitting || isOffline}>
                 {approveSubmitting
                   ? "..."
                   : lang === "zh"

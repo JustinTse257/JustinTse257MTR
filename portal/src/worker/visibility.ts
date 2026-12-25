@@ -5,61 +5,27 @@ import type {
   VisibilityDisplayMode,
   VisibilityMap,
   VisibilityRole,
+  VisibilityRoleMessageOverride,
+  VisibilityRoleMessages,
   VisibilityRuleRecord,
   VisibilitySectionKey
 } from "../shared/types";
+import {
+  ADMIN_MANAGEABLE_ROLES,
+  ALL_VISIBILITY_ROLES,
+  DEFAULT_VISIBILITY_MESSAGES,
+  VISIBILITY_SECTIONS
+} from "../shared/visibilityDefaults";
 import type { StoredUserRecord } from "./types";
 
-export const VISIBILITY_STORAGE_KEY = "portal:visibility:v1";
-
-export const VISIBILITY_SECTIONS: readonly VisibilitySectionKey[] = [
-  "site_maintenance",
-  "server_connection",
-  "install_sync",
-  "mods",
-  "resourcepacks",
-  "suggestions"
-] as const;
-
-export const ALL_VISIBILITY_ROLES: readonly VisibilityRole[] = [
-  "admin",
-  "approved",
-  "pending",
-  "guest"
-] as const;
-
-export const ADMIN_MANAGEABLE_ROLES: readonly VisibilityRole[] = [
-  "approved",
-  "pending",
-  "guest"
-] as const;
-
-export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: string; en: string }> = {
-  site_maintenance: {
-    zh: "網站維護中，請稍後再訪",
-    en: "Site is under maintenance. Please check back soon."
-  },
-  server_connection: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
-  },
-  install_sync: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
-  },
-  mods: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
-  },
-  resourcepacks: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
-  },
-  suggestions: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
-  }
+export {
+  ADMIN_MANAGEABLE_ROLES,
+  ALL_VISIBILITY_ROLES,
+  DEFAULT_VISIBILITY_MESSAGES,
+  VISIBILITY_SECTIONS
 };
+
+export const VISIBILITY_STORAGE_KEY = "portal:visibility:v1";
 
 export function isVisibilitySectionKey(raw: string): raw is VisibilitySectionKey {
   return (VISIBILITY_SECTIONS as readonly string[]).includes(raw);
@@ -115,6 +81,33 @@ function sanitizeUserIdList(raw: unknown): string[] {
   return Array.from(unique);
 }
 
+function sanitizeRoleMessageOverride(raw: unknown): VisibilityRoleMessageOverride | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as { messageZh?: unknown; messageEn?: unknown };
+  const messageZh = typeof obj.messageZh === "string" ? obj.messageZh.trim().slice(0, 240) : "";
+  const messageEn = typeof obj.messageEn === "string" ? obj.messageEn.trim().slice(0, 240) : "";
+  if (!messageZh && !messageEn) return undefined;
+  const out: VisibilityRoleMessageOverride = {};
+  if (messageZh) out.messageZh = messageZh;
+  if (messageEn) out.messageEn = messageEn;
+  return out;
+}
+
+function sanitizeRoleMessages(raw: unknown): VisibilityRoleMessages | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: VisibilityRoleMessages = {};
+  let hasAny = false;
+  for (const role of ALL_VISIBILITY_ROLES) {
+    const cleaned = sanitizeRoleMessageOverride(obj[role]);
+    if (cleaned) {
+      out[role] = cleaned;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 function normalizeStoredRule(section: VisibilitySectionKey, raw: unknown): VisibilityRuleRecord {
   const def = createDefaultVisibilityRule(section);
   if (!raw || typeof raw !== "object") return def;
@@ -124,6 +117,7 @@ function normalizeStoredRule(section: VisibilitySectionKey, raw: unknown): Visib
     typeof r.messageZh === "string" && r.messageZh.trim() ? r.messageZh.trim().slice(0, 240) : def.messageZh;
   const messageEn =
     typeof r.messageEn === "string" && r.messageEn.trim() ? r.messageEn.trim().slice(0, 240) : def.messageEn;
+  const roleMessages = sanitizeRoleMessages(r.roleMessages);
 
   return {
     section,
@@ -131,6 +125,7 @@ function normalizeStoredRule(section: VisibilitySectionKey, raw: unknown): Visib
     displayMode,
     messageZh,
     messageEn,
+    ...(roleMessages ? { roleMessages } : {}),
     allowedRoles: sanitizeRoleList(r.allowedRoles, def.allowedRoles),
     allowUserIds: sanitizeUserIdList(r.allowUserIds),
     denyUserIds: sanitizeUserIdList(r.denyUserIds),
@@ -175,15 +170,36 @@ export function resolveUserVisibilityRole(user: PublicUser | null): "owner" | Vi
   return "pending";
 }
 
-function buildMaskedState(rule: VisibilityRuleRecord): SectionVisibilityState {
+export function resolveMaskedMessageForRole(
+  rule: VisibilityRuleRecord,
+  role: "owner" | VisibilityRole
+): { messageZh: string; messageEn: string } {
+  const def = DEFAULT_VISIBILITY_MESSAGES[rule.section];
+  const fallbackZh = rule.messageZh?.trim() || def.zh;
+  const fallbackEn = rule.messageEn?.trim() || def.en;
+  if (role === "owner") {
+    return { messageZh: fallbackZh, messageEn: fallbackEn };
+  }
+  const override = rule.roleMessages?.[role];
+  return {
+    messageZh: override?.messageZh?.trim() || fallbackZh,
+    messageEn: override?.messageEn?.trim() || fallbackEn
+  };
+}
+
+function buildMaskedState(
+  rule: VisibilityRuleRecord,
+  role: "owner" | VisibilityRole
+): SectionVisibilityState {
   if (rule.displayMode === "hidden") {
     return { visible: false, displayMode: "hidden" };
   }
+  const { messageZh, messageEn } = resolveMaskedMessageForRole(rule, role);
   return {
     visible: false,
     displayMode: "notice",
-    messageZh: rule.messageZh,
-    messageEn: rule.messageEn
+    messageZh,
+    messageEn
   };
 }
 
@@ -194,7 +210,7 @@ function buildMaskedState(rule: VisibilityRuleRecord): SectionVisibilityState {
  * 3. If user in denyUserIds -> masked (overrides allowedRoles & allowUserIds)
  * 4. If user in allowUserIds -> visible (overrides role blocks)
  * 5. If user's visibility role in allowedRoles -> visible
- * 6. Otherwise -> masked
+ * 6. Otherwise -> masked (with per-role message fallback to default, zero leakage of other roles)
  */
 export function evaluateSectionVisibility(
   rule: VisibilityRuleRecord,
@@ -209,7 +225,7 @@ export function evaluateSectionVisibility(
   }
   const userId = user?.id;
   if (userId && rule.denyUserIds.includes(userId)) {
-    return buildMaskedState(rule);
+    return buildMaskedState(rule, role);
   }
   if (userId && rule.allowUserIds.includes(userId)) {
     return { visible: true };
@@ -217,7 +233,7 @@ export function evaluateSectionVisibility(
   if (rule.allowedRoles.includes(role)) {
     return { visible: true };
   }
-  return buildMaskedState(rule);
+  return buildMaskedState(rule, role);
 }
 
 /**
@@ -241,7 +257,7 @@ export function getEffectiveSectionVisibility(
 
 /**
  * Produces the minimal per-section visibility map safe to return to the client.
- * Never includes allowedRoles, allowUserIds, denyUserIds, or full rule records.
+ * Never includes allowedRoles, allowUserIds, denyUserIds, roleMessages, or full rule records.
  */
 export function evaluateAllVisibility(
   rules: Record<VisibilitySectionKey, VisibilityRuleRecord>,
@@ -258,15 +274,29 @@ export function evaluateAllVisibility(
   };
 }
 
+function stripAdminRoleMessage(roleMessages?: VisibilityRoleMessages): VisibilityRoleMessages | undefined {
+  if (!roleMessages) return undefined;
+  const out: VisibilityRoleMessages = {};
+  let hasAny = false;
+  for (const role of ADMIN_MANAGEABLE_ROLES) {
+    const ov = sanitizeRoleMessageOverride(roleMessages[role]);
+    if (ov) {
+      out[role] = ov;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 /**
  * Builds the Admin Console visibility management payload with strict Owner vs Admin isolation:
- * - Owner sees all 6 sections, all roles (including `admin`), and all allow/deny user IDs.
+ * - Owner sees all 6 sections, all roles (including `admin`), all per-role message overrides, and all allow/deny user IDs.
  * - Admin:
  *   - If a section masks this admin with `displayMode === "hidden"`, it is completely omitted (invisible).
  *   - If a section masks this admin with `displayMode === "notice"`, it is returned as readOnly locked state
- *     WITHOUT exposing allowedRoles, allowUserIds, denyUserIds, or any admin list.
- *   - If a section is visible to this admin, `admin` role is stripped from `allowedRoles`, and all admin/owner
- *     IDs are stripped from `allowUserIds` and `denyUserIds`.
+ *     with ONLY the notice message resolved for `admin`, WITHOUT exposing roleMessages, allowedRoles, allowUserIds, denyUserIds, or any admin list.
+ *   - If a section is visible to this admin, `admin` role is stripped from `allowedRoles`, `admin` key is stripped from `roleMessages`,
+ *     and all admin/owner IDs are stripped from `allowUserIds` and `denyUserIds`.
  */
 export function buildAdminVisibilityView(
   rules: Record<VisibilitySectionKey, VisibilityRuleRecord>,
@@ -276,12 +306,14 @@ export function buildAdminVisibilityView(
   if (actor.role === "owner") {
     return VISIBILITY_SECTIONS.map((section) => {
       const r = rules[section];
+      const cleanedRoleMsgs = sanitizeRoleMessages(r.roleMessages);
       return {
         section: r.section,
         enabled: r.enabled,
         displayMode: r.displayMode,
         messageZh: r.messageZh,
         messageEn: r.messageEn,
+        ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
         readOnly: false,
         allowedRoles: [...r.allowedRoles],
         allowUserIds: [...r.allowUserIds],
@@ -306,25 +338,28 @@ export function buildAdminVisibilityView(
         // Completely invisible in this admin's console — do not leak existence or "locked by owner"
         continue;
       }
-      // Read-only locked notice — zero leakage of roles, allowUserIds, denyUserIds, or other admins
+      // Read-only locked notice — return ONLY the message resolved for this admin; zero leakage of rules/overrides/staff
+      const resolved = resolveMaskedMessageForRole(r, "admin");
       items.push({
         section: r.section,
         enabled: true,
         displayMode: "notice",
-        messageZh: r.messageZh,
-        messageEn: r.messageEn,
+        messageZh: resolved.messageZh,
+        messageEn: resolved.messageEn,
         readOnly: true,
         lockedNotice: true
       });
       continue;
     }
 
+    const filteredRoleMsgs = stripAdminRoleMessage(r.roleMessages);
     items.push({
       section: r.section,
       enabled: r.enabled,
       displayMode: r.displayMode,
       messageZh: r.messageZh,
       messageEn: r.messageEn,
+      ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
       readOnly: false,
       allowedRoles: r.allowedRoles.filter((role) => role !== "admin"),
       allowUserIds: r.allowUserIds.filter((id) => !staffIds.has(id)),
@@ -337,11 +372,16 @@ export function buildAdminVisibilityView(
   return items;
 }
 
+export type VisibilityRoleMessagePatch = Partial<
+  Record<string, { messageZh?: string | null; messageEn?: string | null } | null>
+>;
+
 export interface VisibilityRulePatch {
   enabled?: boolean;
   displayMode?: VisibilityDisplayMode;
   messageZh?: string;
   messageEn?: string;
+  roleMessages?: VisibilityRoleMessagePatch | null;
   allowedRoles?: string[];
   allowUserIds?: string[];
   denyUserIds?: string[];
@@ -351,6 +391,13 @@ function sameStringSet(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   const setB = new Set(b);
   return a.every((x) => setB.has(x));
+}
+
+function sameRoleMessageOverride(
+  a?: VisibilityRoleMessageOverride,
+  b?: VisibilityRoleMessageOverride
+): boolean {
+  return (a?.messageZh || "") === (b?.messageZh || "") && (a?.messageEn || "") === (b?.messageEn || "");
 }
 
 export async function updateVisibilityRule(
@@ -373,10 +420,8 @@ export async function updateVisibilityRule(
   const isActorOwner = actor.role === "owner";
 
   const staffIds = new Set<string>(["admin"]);
-  const memberIds = new Set<string>();
   for (const u of allUsers) {
     if (u.role === "admin") staffIds.add(u.id);
-    else memberIds.add(u.id);
   }
 
   if (!isActorOwner) {
@@ -393,12 +438,23 @@ export async function updateVisibilityRule(
       };
     }
 
-    // Admin must NEVER touch "admin" role or add/modify any admin/owner in allow/deny lists
+    // Admin must NEVER touch "admin" role, "admin" roleMessages, or add/modify any admin/owner in allow/deny lists
     if (Array.isArray(patch.allowedRoles) && patch.allowedRoles.includes("admin")) {
       return {
         ok: false,
         status: 403,
         error: "權限不足：管理員不可修改 Admin 身份組權限 / Forbidden: admins cannot modify the admin role toggle."
+      };
+    }
+    if (
+      patch.roleMessages &&
+      typeof patch.roleMessages === "object" &&
+      Object.prototype.hasOwnProperty.call(patch.roleMessages, "admin")
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: "權限不足：管理員不可修改 Admin 身份組提示詞 / Forbidden: admins cannot modify admin role notice messages."
       };
     }
     const touchedIds = [
@@ -411,7 +467,7 @@ export async function updateVisibilityRule(
         return {
           ok: false,
           status: 403,
-          error: "權限不足：管理員不可將 Admin 或 Owner 加入黑／白名單 / Forbidden: cannot target admin or owner accounts."
+          error: "權限不足：管理員不可將 Admin 或 Owner 加入成員例外 / Forbidden: cannot target admin or owner accounts."
         };
       }
     }
@@ -430,6 +486,41 @@ export async function updateVisibilityRule(
     patch.messageEn !== undefined
       ? String(patch.messageEn).trim().slice(0, 240) || def.messageEn
       : existing.messageEn;
+
+  let nextRoleMessages: VisibilityRoleMessages | undefined;
+  if (patch.roleMessages === null) {
+    if (isActorOwner) {
+      nextRoleMessages = undefined;
+    } else {
+      // Preserve owner's existing "admin" role message override unconditionally
+      const preservedAdmin = sanitizeRoleMessageOverride(existing.roleMessages?.admin);
+      nextRoleMessages = preservedAdmin ? { admin: preservedAdmin } : undefined;
+    }
+  } else if (patch.roleMessages !== undefined && typeof patch.roleMessages === "object") {
+    const allowedToEditRoles = isActorOwner ? ALL_VISIBILITY_ROLES : ADMIN_MANAGEABLE_ROLES;
+    const merged: VisibilityRoleMessages = {};
+    if (!isActorOwner) {
+      const preservedAdmin = sanitizeRoleMessageOverride(existing.roleMessages?.admin);
+      if (preservedAdmin) merged.admin = preservedAdmin;
+    }
+    for (const role of allowedToEditRoles) {
+      if (Object.prototype.hasOwnProperty.call(patch.roleMessages, role)) {
+        const rawVal = patch.roleMessages[role];
+        const cleaned = rawVal === null ? undefined : sanitizeRoleMessageOverride(rawVal);
+        if (cleaned) {
+          merged[role] = cleaned;
+        }
+      } else {
+        const prev = sanitizeRoleMessageOverride(existing.roleMessages?.[role]);
+        if (prev) {
+          merged[role] = prev;
+        }
+      }
+    }
+    nextRoleMessages = Object.keys(merged).length > 0 ? merged : undefined;
+  } else {
+    nextRoleMessages = sanitizeRoleMessages(existing.roleMessages);
+  }
 
   let nextAllowedRoles: VisibilityRole[];
   if (patch.allowedRoles !== undefined) {
@@ -454,7 +545,7 @@ export async function updateVisibilityRule(
     } else {
       // Preserve any owner-configured staff IDs, replace only regular member IDs
       const preservedStaff = existing.allowUserIds.filter((id) => staffIds.has(id));
-      const cleanMembers = cleaned.filter((id) => !staffIds.has(id) && (memberIds.size === 0 || memberIds.has(id) || true));
+      const cleanMembers = cleaned.filter((id) => !staffIds.has(id));
       nextAllowUserIds = Array.from(new Set([...preservedStaff, ...cleanMembers]));
     }
   } else {
@@ -485,6 +576,7 @@ export async function updateVisibilityRule(
     displayMode: nextDisplayMode,
     messageZh: nextMessageZh,
     messageEn: nextMessageEn,
+    ...(nextRoleMessages ? { roleMessages: nextRoleMessages } : {}),
     allowedRoles: nextAllowedRoles,
     allowUserIds: nextAllowUserIds,
     denyUserIds: nextDenyUserIds,
@@ -499,13 +591,14 @@ export async function updateVisibilityRule(
   await saveVisibilityRules(kv, nextRules);
 
   // Privacy & Anti-Leak Audit Rule:
-  // Mark ownerOnly=true whenever admin-role masking is involved OR any per-user allow/deny list is modified.
+  // Mark ownerOnly=true whenever admin-role masking / admin roleMessages override is involved OR any per-user allow/deny list is modified.
   const prevAdminAllowed = existing.allowedRoles.includes("admin");
   const nextAdminAllowed = updatedRule.allowedRoles.includes("admin");
   const adminRoleAffected =
     prevAdminAllowed !== nextAdminAllowed ||
     (updatedRule.enabled && !nextAdminAllowed) ||
-    (existing.enabled && !prevAdminAllowed);
+    (existing.enabled && !prevAdminAllowed) ||
+    !sameRoleMessageOverride(existing.roleMessages?.admin, updatedRule.roleMessages?.admin);
   const perUserListModified =
     !sameStringSet(existing.allowUserIds, updatedRule.allowUserIds) ||
     !sameStringSet(existing.denyUserIds, updatedRule.denyUserIds);

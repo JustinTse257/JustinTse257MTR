@@ -1,0 +1,123 @@
+name: 網站更新通知 (Portal Deploy Notify)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'portal/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal-deploy-notify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 檢出倉庫
+        uses: actions/checkout@v6
+
+      - name: 發送 Discord 網站更新通知（未設定 Secret 時優雅跳過）
+        env:
+          ADMIN_DISCORD_WEBHOOK_URL: ${{ secrets.ADMIN_DISCORD_WEBHOOK_URL }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          COMMIT_AUTHOR: ${{ github.event.head_commit.author.name || github.actor }}
+          COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${ADMIN_DISCORD_WEBHOOK_URL:-}" ]; then
+            echo "ADMIN_DISCORD_WEBHOOK_URL secret is not configured; skipping Discord notification gracefully."
+            exit 0
+          fi
+
+          python3 - << 'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+          from zoneinfo import ZoneInfo
+
+          webhook_url = os.environ.get("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
+          if not webhook_url:
+              print("Webhook empty; skipping.")
+              sys.exit(0)
+
+          commit_sha = os.environ.get("COMMIT_SHA", "").strip()
+          short_sha = commit_sha[:7] if commit_sha else "unknown"
+          raw_msg = os.environ.get("COMMIT_MESSAGE", "").strip()
+          commit_title = raw_msg.splitlines()[0].strip() if raw_msg else "Portal updated"
+          author = os.environ.get("COMMIT_AUTHOR", "unknown").strip() or "unknown"
+          commit_url = os.environ.get("COMMIT_URL", "").strip()
+          repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+          if not commit_url and repo and commit_sha:
+              commit_url = f"https://github.com/{repo}/commit/{commit_sha}"
+
+          # Read portal version directly from portalChangelog.ts if available
+          portal_version = ""
+          changelog_path = os.path.join("portal", "src", "shared", "portalChangelog.ts")
+          if os.path.isfile(changelog_path):
+              try:
+                  content = open(changelog_path, "r", encoding="utf-8").read()
+                  m = re.search(r'CURRENT_PORTAL_VERSION\s*=\s*["\']([^"\']+)["\']', content)
+                  if m:
+                      portal_version = m.group(1).strip()
+              except OSError:
+                  pass
+
+          # Format timestamp in Hong Kong Time (Asia/Hong_Kong)
+          ts_raw = os.environ.get("COMMIT_TIMESTAMP", "").strip()
+          hk_tz = ZoneInfo("Asia/Hong_Kong")
+          try:
+              if ts_raw:
+                  dt = datetime.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+              else:
+                  dt = datetime.datetime.now(datetime.timezone.utc)
+              hk_time = dt.astimezone(hk_tz).strftime("%Y-%m-%d %H:%M:%S HKT")
+          except ValueError:
+              hk_time = datetime.datetime.now(hk_tz).strftime("%Y-%m-%d %H:%M:%S HKT")
+
+          title_prefix = f"網站已更新 · {portal_version}" if portal_version else "網站已更新"
+          embed = {
+              "title": title_prefix,
+              "description": commit_title[:256],
+              "color": 0x0B3C5D,
+              "fields": [
+                  {"name": "短 SHA", "value": f"`{short_sha}`", "inline": True},
+                  {"name": "提交者", "value": author[:100], "inline": True},
+                  {"name": "香港時間", "value": hk_time, "inline": False},
+              ],
+          }
+          if commit_url:
+              embed["url"] = commit_url
+              embed["fields"].append({"name": "Commit 連結", "value": f"[查看變更]({commit_url})", "inline": False})
+
+          payload = json.dumps({"embeds": [embed]}, ensure_ascii=False).encode("utf-8")
+          req = urllib.request.Request(
+              webhook_url,
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "JustinTse257MTR-Portal-Deploy-Notify/1.0",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print(f"Discord notification sent (HTTP {resp.status}).")
+          except urllib.error.HTTPError as err:
+              print(f"Discord webhook returned HTTP {err.code}: {err.reason}", file=sys.stderr)
+              sys.exit(1)
+          except urllib.error.URLError as err:
+              print(f"Discord webhook network error: {err.reason}", file=sys.stderr)
+              sys.exit(1)
+          PY

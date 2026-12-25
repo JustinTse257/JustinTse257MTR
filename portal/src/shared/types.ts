@@ -31,12 +31,20 @@ export type VisibilitySectionKey =
 export type VisibilityRole = "admin" | "approved" | "pending" | "guest";
 export type VisibilityDisplayMode = "notice" | "hidden";
 
+export interface VisibilityRoleMessageOverride {
+  messageZh?: string;
+  messageEn?: string;
+}
+
+export type VisibilityRoleMessages = Partial<Record<VisibilityRole, VisibilityRoleMessageOverride>>;
+
 export interface VisibilityRuleRecord {
   section: VisibilitySectionKey;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
   messageZh: string;
   messageEn: string;
+  roleMessages?: VisibilityRoleMessages;
   allowedRoles: VisibilityRole[];
   allowUserIds: string[];
   denyUserIds: string[];
@@ -57,6 +65,7 @@ export interface AdminVisibilityItem {
   displayMode: VisibilityDisplayMode;
   messageZh: string;
   messageEn: string;
+  roleMessages?: VisibilityRoleMessages;
   readOnly: boolean;
   lockedNotice?: boolean;
   allowedRoles?: VisibilityRole[];

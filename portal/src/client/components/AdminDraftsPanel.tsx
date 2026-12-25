@@ -124,9 +124,18 @@ export function AdminDraftsPanel({
     setEditOwnerOnly(Boolean(d.ownerOnly));
   };
 
+  const isOfflineNow = () => isOffline || (typeof navigator !== "undefined" && !navigator.onLine);
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
+    if (isOfflineNow()) {
+      onToast(
+        lang === "zh" ? "目前離線，草稿寫入已暫停" : "Currently offline — draft edits are paused",
+        "err"
+      );
+      return;
+    }
     setBusyId(editTarget.id);
     try {
       await api.adminUpdateDraft(editTarget.id, {
@@ -150,6 +159,13 @@ export function AdminDraftsPanel({
 
   const handleToggleOwnerOnly = async (d: PackDraftItem) => {
     if (!isOwner) return;
+    if (isOfflineNow()) {
+      onToast(
+        lang === "zh" ? "目前離線，草稿寫入已暫停" : "Currently offline — draft edits are paused",
+        "err"
+      );
+      return;
+    }
     setBusyId(d.id);
     try {
       await api.adminUpdateDraft(d.id, { ownerOnly: !d.ownerOnly });
@@ -172,6 +188,13 @@ export function AdminDraftsPanel({
   };
 
   const handleDelete = async (d: PackDraftItem) => {
+    if (isOfflineNow()) {
+      onToast(
+        lang === "zh" ? "目前離線，無法刪除草稿" : "Currently offline — cannot delete drafts",
+        "err"
+      );
+      return;
+    }
     setBusyId(d.id);
     try {
       const res = await api.adminDeleteDraft(d.id, false);
@@ -194,6 +217,13 @@ export function AdminDraftsPanel({
     mode: "required" | "optional",
     opts?: { optionDefault?: boolean; optionDescription?: string }
   ) => {
+    if (isOfflineNow()) {
+      onToast(
+        lang === "zh" ? "目前離線，寫入操作已暫停" : "Currently offline — write actions are paused",
+        "err"
+      );
+      return;
+    }
     const op = buildDraftPromotionOp(d, mode, opts);
     if (!op) {
       onToast(
@@ -501,7 +531,7 @@ export function AdminDraftsPanel({
             )}
 
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={busyId === editTarget.id}>
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={busyId === editTarget.id || isOffline}>
                 <CheckIcon size={13} />
                 <span>{lang === "zh" ? "儲存草稿" : "Save Draft"}</span>
               </button>
@@ -575,7 +605,11 @@ export function AdminDraftsPanel({
             </div>
 
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={busyId === promoteOptTarget.id}>
+              <button
+                type="submit"
+                className="btn btn-primary btn-nowrap"
+                disabled={busyId === promoteOptTarget.id || isOffline}
+              >
                 <RocketIcon size={13} />
                 <span>{lang === "zh" ? "確認轉為可選並移入隊列" : "Confirm Optional & Queue"}</span>
               </button>

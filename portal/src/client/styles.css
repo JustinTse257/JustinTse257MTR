@@ -3149,40 +3149,165 @@ dialog.portal-dialog.portal-dialog-wide {
   gap: 0.5rem;
 }
 
-/* v1.4.0: Admin Visibility Management Panel */
+/* v1.4.1: Admin Visibility Accordion Panel */
 .vis-admin-list {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 0.7rem;
 }
 
 .vis-admin-card {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-alt);
-  padding: 0.95rem 1.05rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.8rem;
+  overflow: clip;
 }
 
 .vis-admin-card-active {
   border-color: color-mix(in oklab, var(--rail-red) 35%, var(--border));
-  background: color-mix(in oklab, var(--rail-red-soft) 28%, var(--surface));
+  background: color-mix(in oklab, var(--rail-red-soft) 24%, var(--surface));
 }
 
 .vis-admin-card-locked {
+  padding: 0.85rem 1rem;
   border-style: dashed;
   border-color: color-mix(in oklab, var(--amber) 42%, var(--border));
   background: color-mix(in oklab, var(--amber-soft) 32%, var(--surface));
 }
 
-.vis-admin-card-head {
+.vis-locked-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
-  flex-wrap: wrap;
+}
+
+.vis-accordion-summary,
+.vis-sub-summary {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.vis-accordion-summary::-webkit-details-marker,
+.vis-sub-summary::-webkit-details-marker {
+  display: none;
+}
+
+.vis-accordion-summary {
+  padding: 0.85rem 1rem;
+  min-height: 48px;
+}
+
+.vis-accordion-summary:hover {
+  background: color-mix(in oklab, var(--navy) 4%, transparent);
+}
+
+.vis-accordion-summary:focus-visible,
+.vis-sub-summary:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.vis-accordion-chevron {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  color: var(--ink-muted);
+  rotate: -90deg;
+}
+
+details[open] > .vis-accordion-summary .vis-accordion-chevron,
+details[open] > .vis-sub-summary .vis-accordion-chevron {
+  rotate: 0deg;
+}
+
+.vis-accordion-summary-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.vis-summary-line {
+  margin: 0;
+  font-size: clamp(0.78rem, 0.75rem + 0.15vw, 0.86rem);
+  line-height: 1.4;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Progressive enhancement slide transition for <details> */
+.vis-accordion-card::details-content,
+.vis-sub-accordion::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.vis-accordion-card:not([open])::details-content,
+.vis-sub-accordion:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vis-accordion-chevron {
+    transition: rotate 0.2s ease;
+  }
+
+  .vis-accordion-card::details-content,
+  .vis-sub-accordion::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.24s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+.vis-admin-body {
+  padding: 0 1rem 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.8rem;
+}
+
+.vis-sub-accordion {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.vis-sub-summary {
+  padding: 0.6rem 0.8rem;
+  align-items: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+  min-height: 44px;
+}
+
+.vis-sub-summary:hover {
+  background: color-mix(in oklab, var(--navy) 3%, transparent);
+}
+
+.vis-sub-summary .vis-accordion-chevron {
+  margin-top: 0;
+}
+
+.vis-sub-body {
+  padding: 0.7rem 0.8rem 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.vis-role-msg-accordion {
+  background: var(--surface-alt);
+}
+
+.vis-enable-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
 }
 
 .vis-switch-label {
@@ -3191,9 +3316,9 @@ dialog.portal-dialog.portal-dialog-wide {
   gap: 0.5rem;
   cursor: pointer;
   flex-shrink: 0;
-  padding: 0.25rem 0.5rem;
+  padding: 0.28rem 0.6rem;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-alt);
   border: 1px solid var(--border);
 }
 
@@ -3202,44 +3327,77 @@ dialog.portal-dialog.portal-dialog-wide {
   outline-offset: 2px;
 }
 
-.vis-admin-body {
-  padding-top: 0.65rem;
-  border-top: 1px solid var(--border);
-}
-
 .vis-role-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
 }
 
+.vis-exception-field {
+  gap: 0.4rem;
+}
+
+.vis-exception-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.vis-exception-select {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+
+.vis-exception-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.btn-vis-allow {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid color-mix(in oklab, var(--green) 32%, transparent);
+}
+
+.btn-vis-allow:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--green) 16%, var(--surface));
+}
+
+.btn-vis-allow:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .vis-user-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
-  margin-top: 0.35rem;
+  margin-top: 0.2rem;
 }
 
 .vis-user-tag {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.18rem 0.5rem;
+  padding: 0.2rem 0.55rem;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 600;
 }
 
 .vis-user-tag-allow {
   background: var(--green-soft);
   color: var(--green);
-  border: 1px solid color-mix(in oklab, var(--green) 24%, transparent);
+  border: 1px solid color-mix(in oklab, var(--green) 26%, transparent);
 }
 
 .vis-user-tag-deny {
   background: var(--rail-red-soft);
   color: var(--rail-red);
-  border: 1px solid color-mix(in oklab, var(--rail-red) 24%, transparent);
+  border: 1px solid color-mix(in oklab, var(--rail-red) 26%, transparent);
 }
 
 .vis-user-tag-x {
@@ -3247,15 +3405,52 @@ dialog.portal-dialog.portal-dialog-wide {
   background: transparent;
   color: inherit;
   cursor: pointer;
-  padding: 0 0.15rem;
-  font-size: 0.74rem;
+  padding: 0 0.18rem;
+  font-size: 0.92rem;
   line-height: 1;
   border-radius: 999px;
+  min-width: 22px;
+  min-height: 22px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.vis-user-tag-x:hover {
+  background: color-mix(in oklab, currentColor 14%, transparent);
 }
 
 .vis-user-tag-x:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 1px;
+}
+
+.vis-override-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.vis-role-msg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.vis-role-msg-row {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.vis-role-msg-label {
+  font-size: 0.84rem;
+  color: var(--ink);
 }
 
 .vis-admin-footer {
@@ -3304,5 +3499,14 @@ dialog.portal-dialog.portal-dialog-wide {
     flex-direction: column;
     align-items: stretch;
   }
+
+  .vis-exception-actions {
+    width: 100%;
+  }
+
+  .vis-exception-actions .btn {
+    flex: 1;
+  }
 }
+
 

@@ -459,6 +459,13 @@ export function SuggestionsView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
+    if (isOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      onToast(
+        lang === "zh" ? "目前離線，建議提交已暫停" : "Currently offline — suggestion submission is paused",
+        "err"
+      );
+      return;
+    }
 
     let finalName = targetName.trim();
     let finalModFile: string | undefined;
