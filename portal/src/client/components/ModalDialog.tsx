@@ -5,10 +5,18 @@ interface ModalDialogProps {
   title: string;
   onClose: () => void;
   closeLabel?: string;
+  size?: "default" | "wide";
   children: React.ReactNode;
 }
 
-export function ModalDialog({ open, title, onClose, closeLabel = "Close", children }: ModalDialogProps) {
+export function ModalDialog({
+  open,
+  title,
+  onClose,
+  closeLabel = "Close",
+  size = "default",
+  children
+}: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -62,7 +70,7 @@ export function ModalDialog({ open, title, onClose, closeLabel = "Close", childr
   return (
     <dialog
       ref={dialogRef}
-      className="portal-dialog"
+      className={size === "wide" ? "portal-dialog portal-dialog-wide" : "portal-dialog"}
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, string>)}
     >

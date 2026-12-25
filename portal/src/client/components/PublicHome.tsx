@@ -1,9 +1,18 @@
 import React, { useMemo, useState } from "react";
-import type { ChangelogItem, Lang, PackInventory, PortalConfig, PublicChangelogEntry, PublicUser } from "../../shared/types";
+import type {
+  ChangelogItem,
+  Lang,
+  PackInventory,
+  PortalConfig,
+  PublicChangelogEntry,
+  PublicUser,
+  ServerConnectionResponse
+} from "../../shared/types";
 import { api } from "../api";
 import { getDict } from "../i18n";
 import {
   AppleIcon,
+  BookOpenIcon,
   ChevronDownIcon,
   ClockIcon,
   CopyIcon,
@@ -12,18 +21,22 @@ import {
   InfoTipIcon,
   LockIcon,
   RefreshIcon,
+  ServerIcon,
   WindowsIcon
 } from "./Icons";
+import { LauncherGuideModal } from "./LauncherGuideModal";
 
 interface PublicHomeProps {
   lang: Lang;
   user: PublicUser | null;
   config: PortalConfig;
   pack: PackInventory | null;
+  serverInfo: ServerConnectionResponse | null;
   loading: boolean;
   isOffline?: boolean;
   onRefresh: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
+  onGoSuggestions: () => void;
   onCopy: (text: string, label?: string) => void;
 }
 
@@ -32,16 +45,19 @@ export function PublicHome({
   user,
   config,
   pack,
+  serverInfo,
   loading,
   isOffline = false,
   onRefresh,
   onOpenAuth,
+  onGoSuggestions,
   onCopy
 }: PublicHomeProps) {
   const t = getDict(lang);
   const [tab, setTab] = useState<"mods" | "rps">("mods");
   const [filter, setFilter] = useState("");
   const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
+  const [launcherGuideOpen, setLauncherGuideOpen] = useState(false);
   const isDevMode = user?.role === "owner" && Boolean(user.devMode);
   const [changelogMode, setChangelogMode] = useState<"summary" | "git">("summary");
   const effectiveChangelogMode: "summary" | "git" = isDevMode ? changelogMode : "summary";
@@ -127,8 +143,138 @@ export function PublicHome({
     { q: t.faqQ4, a: t.faqA4 }
   ];
 
+  const isVerified = Boolean(user && (user.role === "owner" || user.role === "admin" || user.status === "approved"));
+  const serverNote =
+    lang === "zh"
+      ? serverInfo?.noteZh || serverInfo?.noteEn || ""
+      : serverInfo?.noteEn || serverInfo?.noteZh || "";
+
   return (
     <div className="stack-lg">
+      {/* Server Connection Address Card (RBAC-filtered on backend) */}
+      <section className="card server-addr-card">
+        <div className="server-addr-head">
+          <div className="server-addr-title-row">
+            <ServerIcon size={18} className="server-addr-icon" />
+            <h2 className="server-addr-title">
+              {lang === "zh" ? "伺服器連線位址" : "Server Connection Address"}
+            </h2>
+          </div>
+          <span className="server-ver-badge">
+            MC {config.mcVersion} · Fabric ≥ {config.fabricLoaderMin} · MTR {config.mtrVersion}
+          </span>
+        </div>
+
+        {!user ? (
+          <div className="server-addr-locked">
+            <div className="server-addr-locked-copy">
+              <LockIcon size={15} />
+              <span>
+                {lang === "zh"
+                  ? "登入並通過審核後即可查看伺服器連線位址"
+                  : "Sign in and get approved to view the server connection address."}
+              </span>
+            </div>
+            <div className="row-gap wrap-row">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary btn-nowrap"
+                onClick={() => onOpenAuth("login")}
+              >
+                {t.authTabLogin}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary btn-nowrap"
+                onClick={() => onOpenAuth("register")}
+              >
+                {t.authTabRegister}
+              </button>
+            </div>
+          </div>
+        ) : !isVerified ? (
+          <div className="server-addr-pending">
+            <ClockIcon size={15} />
+            <span>
+              {lang === "zh"
+                ? "待管理員批核後顯示連線位址（你現已可先於下方安裝及同步模組）"
+                : "Server address will appear once an admin approves your account (you can already install & sync mods below)."}
+            </span>
+          </div>
+        ) : (
+          <div className="stack-sm">
+            {serverInfo?.authorized && serverInfo.address ? (
+              <div className="server-addr-row">
+                <div className="server-addr-value-wrap">
+                  <span className="server-addr-label">{lang === "zh" ? "主連線位址" : "Primary Address"}</span>
+                  <code className="server-addr-code">{serverInfo.address}</code>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary btn-nowrap"
+                  onClick={() => onCopy(serverInfo.address!, lang === "zh" ? "伺服器位址" : "Server Address")}
+                >
+                  <CopyIcon size={13} />
+                  <span>{t.copy}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="server-addr-maintenance">
+                <InfoTipIcon size={15} />
+                <span>
+                  {lang === "zh"
+                    ? "連線位址維護中／暫未開放"
+                    : "Server address is currently under maintenance / unavailable."}
+                </span>
+              </div>
+            )}
+
+            {serverInfo?.authorized && serverInfo.backupAddress && (
+              <div className="server-addr-row server-addr-row-backup">
+                <div className="server-addr-value-wrap">
+                  <span className="server-addr-label">
+                    {lang === "zh" ? "備用／動態位址" : "Backup / Dynamic Address"}
+                  </span>
+                  <code className="server-addr-code server-addr-code-sm">{serverInfo.backupAddress}</code>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap"
+                  onClick={() =>
+                    onCopy(serverInfo.backupAddress!, lang === "zh" ? "備用位址" : "Backup Address")
+                  }
+                >
+                  <CopyIcon size={13} />
+                  <span>{t.copy}</span>
+                </button>
+              </div>
+            )}
+
+            {(serverNote || (serverInfo?.authorized && serverInfo.helperUrl)) && (
+              <div className="server-addr-meta">
+                {serverNote && (
+                  <p className="tip-row muted-note">
+                    <InfoTipIcon size={14} className="tip-icon" />
+                    <span>{serverNote}</span>
+                  </p>
+                )}
+                {serverInfo?.authorized && serverInfo.helperUrl && (
+                  <a
+                    href={serverInfo.helperUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="chip-link"
+                  >
+                    <span>{lang === "zh" ? "開啟伺服器狀態／輔助連結" : "Open Server Helper Link"}</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Hero & One-Line Install (login-gated for guests; visible to pending, approved, admin & owner) */}
       <section className="card hero-card">
         <div className="hero-top">
@@ -254,10 +400,20 @@ export function PublicHome({
         )}
 
         <div className="hero-footer">
-          <p className="tip-row muted-note">
-            <InfoTipIcon size={15} className="tip-icon" />
-            <span>{t.closeLauncherTip}</span>
-          </p>
+          <div className="hero-guide-bar">
+            <p className="tip-row muted-note">
+              <InfoTipIcon size={15} className="tip-icon" />
+              <span>{t.closeLauncherTip}</span>
+            </p>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary btn-nowrap launcher-guide-trigger"
+              onClick={() => setLauncherGuideOpen(true)}
+            >
+              <BookOpenIcon size={14} />
+              <span>{t.launcherGuideBtn}</span>
+            </button>
+          </div>
           <div className="launcher-links-groups">
             <div className="launcher-links">
               <span className="muted-note">{t.officialLauncherRequired}</span>
@@ -272,14 +428,23 @@ export function PublicHome({
                 <span>Prism Launcher</span>
                 <ExternalLinkIcon size={12} />
               </a>
-              <a href="https://modrinth.com/app" target="_blank" rel="noreferrer" className="chip-link">
-                <span>Modrinth App</span>
+              <a href="https://hmcl.huangyuhui.net/" target="_blank" rel="noreferrer" className="chip-link">
+                <span>HMCL</span>
                 <ExternalLinkIcon size={12} />
               </a>
             </div>
           </div>
         </div>
       </section>
+
+      <LauncherGuideModal
+        open={launcherGuideOpen}
+        lang={lang}
+        config={config}
+        onClose={() => setLauncherGuideOpen(false)}
+        onCopy={onCopy}
+        onGoSuggestions={onGoSuggestions}
+      />
 
       {/* Collapsible FAQ (collapsed by default to keep home clean) */}
       <details className="card faq-card">

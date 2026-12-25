@@ -273,6 +273,28 @@ export function SparklesIcon({ size = 14, className }: IconProps) {
   );
 }
 
+export function ServerIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="6.5" rx="1.8" />
+      <rect x="3" y="13.5" width="18" height="6.5" rx="1.8" />
+      <circle cx="7" cy="7.25" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7" cy="16.75" r="0.9" fill="currentColor" stroke="none" />
+      <path d="M11 7.25h6M11 16.75h6" />
+    </svg>
+  );
+}
+
+export function BookOpenIcon({ size = 15, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 0 2 20.5v-15z" />
+      <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h5.5a2.5 2.5 0 0 1 2.5 2.5v-15z" />
+    </svg>
+  );
+}
+
+
 
 
 export function WifiOffIcon({ size = 15, className }: IconProps) {

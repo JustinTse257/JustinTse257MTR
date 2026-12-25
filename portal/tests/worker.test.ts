@@ -3,10 +3,17 @@ import indexHtml from "../index.html?raw";
 import wranglerPages from "../wrangler.toml?raw";
 import { onRequest as pagesOnRequest } from "../functions/[[path]]";
 import { getDict, SITE_NAMES } from "../src/client/i18n";
+import { filterLaunchers, LAUNCHER_GUIDES } from "../src/shared/launchers";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "../src/worker/crypto";
 import { buildAternosTodos, extractVersionFromFilename, parsePwToml } from "../src/worker/github";
 import { handleApiRequest, injectDynamicOriginMeta } from "../src/worker/index";
-import { clampKvTtl, MIN_KV_TTL_SECONDS, putKvWithTtl } from "../src/worker/kv";
+import {
+  clampKvTtl,
+  DEFAULT_SERVER_NOTE_EN,
+  DEFAULT_SERVER_NOTE_ZH,
+  MIN_KV_TTL_SECONDS,
+  putKvWithTtl
+} from "../src/worker/kv";
 import { compareLocalVsModrinth, detectMtr4Risk, extractEmbeddedBuildDate, parseComparableVersion } from "../src/worker/modrinth";
 import type { Env } from "../src/worker/types";
 
@@ -2339,6 +2346,290 @@ hash = "${customSha}"
     expect(wranglerPages).not.toMatch(/^\s*main\s*=/m);
   });
 });
+
+describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () => {
+  let kv: MemoryKV;
+  let env: Env;
+  let webhookCalls: Array<{ url: string; body: unknown }>;
+
+  beforeEach(() => {
+    kv = new MemoryKV();
+    env = makeEnv(kv);
+    webhookCalls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.startsWith("https://discord.example/")) {
+          webhookCalls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+          return new Response("ok", { status: 204 });
+        }
+        return new Response("{}", { status: 404 });
+      })
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("strictly filters real server IP & helper URL by RBAC, writes Audit Log + private webhook, and enforces rate limits", async () => {
+    // 1. Owner logs in and updates server connection info
+    const ownerLogin = await handleApiRequest(
+      new Request("https://portal.example/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: "Admin", password: env.ADMIN_PASSWORD })
+      }),
+      env
+    );
+    expect(ownerLogin.status).toBe(200);
+    const ownerCookie = extractCookie(ownerLogin);
+
+    // Before first write, owner sees default bilingual notes and empty address
+    const initialRes = await handleApiRequest(
+      new Request("https://portal.example/api/server-info", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    expect(initialRes.status).toBe(200);
+    const initialData = (await initialRes.json()) as Record<string, unknown>;
+    expect(initialData.authorized).toBe(true);
+    expect(initialData.hasAddress).toBe(false);
+    expect(initialData.address).toBe("");
+    expect(initialData.noteZh).toBe(DEFAULT_SERVER_NOTE_ZH);
+    expect(initialData.noteEn).toBe(DEFAULT_SERVER_NOTE_EN);
+
+    // Reject invalid helperUrl scheme
+    const badUrlRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          address: "play.secret-mtr.example",
+          helperUrl: "javascript:alert(1)"
+        })
+      }),
+      env
+    );
+    expect(badUrlRes.status).toBe(400);
+
+    // Clear rate-limit key after invalid attempt so valid write proceeds cleanly
+    await kv.delete("ratelimit:server-info:admin");
+
+    // Owner saves real server IP, backup address, custom notes, and helper URL
+    const updateRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({
+          address: "play.secret-mtr.example",
+          backupAddress: "dyn.secret-mtr.example:25565",
+          noteZh: "晚間開放測試",
+          noteEn: "Open in the evening",
+          helperUrl: "https://status.secret-mtr.example/start"
+        })
+      }),
+      env
+    );
+    expect(updateRes.status).toBe(200);
+    const updateData = (await updateRes.json()) as { ok: boolean; serverInfo: Record<string, unknown> };
+    expect(updateData.ok).toBe(true);
+    expect(updateData.serverInfo.address).toBe("play.secret-mtr.example");
+    expect(updateData.serverInfo.backupAddress).toBe("dyn.secret-mtr.example:25565");
+    expect(updateData.serverInfo.helperUrl).toBe("https://status.secret-mtr.example/start");
+    expect(kv.store.has("server_connection")).toBe(true);
+
+    // Verify immediate second write hits KV rate limit (min interval 2s)
+    const rateLimitedRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ address: "rapid.example" })
+      }),
+      env
+    );
+    expect(rateLimitedRes.status).toBe(429);
+
+    // Verify Audit Log entry & private admin Discord webhook (never public webhook)
+    const auditRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/audit-logs?offset=0&limit=5", { headers: { Cookie: ownerCookie } }),
+      env
+    );
+    const auditData = (await auditRes.json()) as { items: Array<{ action: string; actorName: string; summaryZh: string }> };
+    expect(auditData.items.some((x) => x.action === "server_connection_update" && x.actorName === "Admin")).toBe(true);
+    expect(webhookCalls.length).toBe(1);
+    expect(webhookCalls[0].url).toBe("https://discord.example/admin-private-hook");
+
+    // 2. Guest MUST NEVER receive real IP, backupAddress, or helperUrl
+    const guestRes = await handleApiRequest(new Request("https://portal.example/api/server-info"), env);
+    expect(guestRes.status).toBe(200);
+    const guestText = await guestRes.text();
+    expect(guestText).not.toContain("secret-mtr.example");
+    expect(guestText).not.toContain("status.secret-mtr.example");
+    const guestJson = JSON.parse(guestText) as Record<string, unknown>;
+    expect(guestJson).toEqual({ authorized: false, hasAddress: true });
+
+    // Guest cannot PATCH /api/admin/server-info
+    const guestPatch = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: "hacked.example" })
+      }),
+      env
+    );
+    expect(guestPatch.status).toBe(401);
+
+    // 3. Register a new member (pending) -> MUST NEVER receive real IP or helperUrl
+    const regRes = await handleApiRequest(
+      new Request("https://portal.example/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: "RiderOne", password: "password123", inviteCode: env.INVITE_CODE })
+      }),
+      env
+    );
+    expect(regRes.status).toBe(201);
+    const memberCookie = extractCookie(regRes);
+    const regBody = (await regRes.json()) as { user: { id: string } };
+
+    const pendingRes = await handleApiRequest(
+      new Request("https://portal.example/api/server-info", { headers: { Cookie: memberCookie } }),
+      env
+    );
+    expect(pendingRes.status).toBe(200);
+    const pendingText = await pendingRes.text();
+    expect(pendingText).not.toContain("secret-mtr.example");
+    expect(pendingText).not.toContain("status.secret-mtr.example");
+    expect(JSON.parse(pendingText)).toEqual({ authorized: false, hasAddress: true });
+
+    // Pending member cannot PATCH /api/admin/server-info
+    const pendingPatch = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({ address: "hacked.example" })
+      }),
+      env
+    );
+    expect(pendingPatch.status).toBe(403);
+
+    // 4. Approve member -> CAN read real IP, backupAddress, notes & helperUrl, still CANNOT write
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${regBody.user.id}/approve`, {
+        method: "POST",
+        headers: { Cookie: ownerCookie }
+      }),
+      env
+    );
+
+    const approvedRes = await handleApiRequest(
+      new Request("https://portal.example/api/server-info", { headers: { Cookie: memberCookie } }),
+      env
+    );
+    expect(approvedRes.status).toBe(200);
+    const approvedData = (await approvedRes.json()) as Record<string, unknown>;
+    expect(approvedData.authorized).toBe(true);
+    expect(approvedData.hasAddress).toBe(true);
+    expect(approvedData.address).toBe("play.secret-mtr.example");
+    expect(approvedData.backupAddress).toBe("dyn.secret-mtr.example:25565");
+    expect(approvedData.helperUrl).toBe("https://status.secret-mtr.example/start");
+
+    const approvedPatch = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({ address: "hacked.example" })
+      }),
+      env
+    );
+    expect(approvedPatch.status).toBe(403);
+
+    // 5. Promote member to delegated admin -> CAN write & clear optional fields / notes
+    await handleApiRequest(
+      new Request(`https://portal.example/api/admin/users/${regBody.user.id}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+        body: JSON.stringify({ role: "admin" })
+      }),
+      env
+    );
+
+    const adminPatch = await handleApiRequest(
+      new Request("https://portal.example/api/admin/server-info", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: memberCookie },
+        body: JSON.stringify({
+          address: "",
+          backupAddress: "",
+          noteZh: "",
+          noteEn: "",
+          helperUrl: ""
+        })
+      }),
+      env
+    );
+    expect(adminPatch.status).toBe(200);
+    const cleared = (await adminPatch.json()) as { serverInfo: Record<string, unknown> };
+    expect(cleared.serverInfo.hasAddress).toBe(false);
+    expect(cleared.serverInfo.address).toBe("");
+    expect(cleared.serverInfo.backupAddress).toBe("");
+    expect(cleared.serverInfo.noteZh).toBe("");
+    expect(cleared.serverInfo.noteEn).toBe("");
+    expect(cleared.serverInfo.helperUrl).toBe("");
+  });
+});
+
+describe("Launcher Guide Dataset & Instant Search", () => {
+  it("contains all 12 launchers split into 4 auto-integrated and 8 multi-instance entries with bilingual steps", () => {
+    expect(LAUNCHER_GUIDES.length).toBe(12);
+    const autoIds = LAUNCHER_GUIDES.filter((l) => l.category === "auto").map((l) => l.id);
+    const multiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance").map((l) => l.id);
+    expect(autoIds).toEqual(["official", "prism", "sklauncher", "tlauncher"]);
+    expect(multiIds).toEqual([
+      "modrinth",
+      "multimc",
+      "atlauncher",
+      "hmcl",
+      "pcl2",
+      "bakaxl",
+      "curseforge",
+      "gdlauncher"
+    ]);
+
+    for (const item of LAUNCHER_GUIDES) {
+      expect(item.name.trim().length).toBeGreaterThan(0);
+      expect(item.nameZh.trim().length).toBeGreaterThan(0);
+      expect(["microsoft", "offline-or-microsoft"]).toContain(item.accountType);
+      expect(item.stepsZh.length).toBeGreaterThanOrEqual(2);
+      expect(item.stepsZh.length).toBeLessThanOrEqual(4);
+      expect(item.stepsEn.length).toBeGreaterThanOrEqual(2);
+      expect(item.stepsEn.length).toBeLessThanOrEqual(4);
+    }
+
+    const sk = LAUNCHER_GUIDES.find((l) => l.id === "sklauncher")!;
+    expect(sk.officialUrl).toBe("https://skmedix.pl/");
+    expect(sk.accountType).toBe("offline-or-microsoft");
+    expect(sk.warningZh).toContain("https://skmedix.pl/");
+    expect(sk.warningZh).toContain("-javaagent:unsup.jar");
+
+    const tl = LAUNCHER_GUIDES.find((l) => l.id === "tlauncher")!;
+    expect(tl.accountType).toBe("offline-or-microsoft");
+    expect(tl.warningZh).toContain(".minecraft/versions/");
+  });
+
+  it("filters launchers locally by name, alias, or account keyword", () => {
+    expect(filterLaunchers("").length).toBe(12);
+    expect(filterLaunchers("prism").map((l) => l.id)).toEqual(["prism"]);
+    expect(filterLaunchers("skmedix").map((l) => l.id)).toEqual(["sklauncher"]);
+    expect(filterLaunchers("PCL2").map((l) => l.id)).toEqual(["pcl2"]);
+    expect(filterLaunchers("hmcl").map((l) => l.id)).toEqual(["hmcl"]);
+    const offlineMatches = filterLaunchers("離線").map((l) => l.id);
+    expect(offlineMatches).toEqual(expect.arrayContaining(["sklauncher", "tlauncher", "hmcl", "pcl2", "bakaxl"]));
+    expect(filterLaunchers("nonexistent-launcher-xyz")).toEqual([]);
+  });
+});
+
 
 
 

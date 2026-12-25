@@ -888,3 +888,120 @@ export async function listPublicChangelogs(
     hasMore: start + items.length < all.length
   };
 }
+
+const SERVER_CONNECTION_KEY = "server_connection";
+
+export const DEFAULT_SERVER_NOTE_ZH = "伺服器按需開啟，如顯示離線請於 Discord 通知管理員開服";
+export const DEFAULT_SERVER_NOTE_EN = "Server starts on demand. If offline, ping an admin on Discord.";
+
+export async function getServerConnection(kv: KVNamespace): Promise<import("../shared/types").ServerConnectionRecord> {
+  const raw = await kv.get(SERVER_CONNECTION_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<import("../shared/types").ServerConnectionRecord>;
+      if (parsed && typeof parsed === "object") {
+        return {
+          address: typeof parsed.address === "string" ? parsed.address : "",
+          backupAddress: typeof parsed.backupAddress === "string" ? parsed.backupAddress : "",
+          noteZh: typeof parsed.noteZh === "string" ? parsed.noteZh : DEFAULT_SERVER_NOTE_ZH,
+          noteEn: typeof parsed.noteEn === "string" ? parsed.noteEn : DEFAULT_SERVER_NOTE_EN,
+          helperUrl: typeof parsed.helperUrl === "string" ? parsed.helperUrl : "",
+          updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+          updatedBy: typeof parsed.updatedBy === "string" ? parsed.updatedBy : ""
+        };
+      }
+    } catch {
+      // fall through to defaults
+    }
+  }
+  return {
+    address: "",
+    backupAddress: "",
+    noteZh: DEFAULT_SERVER_NOTE_ZH,
+    noteEn: DEFAULT_SERVER_NOTE_EN,
+    helperUrl: "",
+    updatedAt: "",
+    updatedBy: ""
+  };
+}
+
+export async function updateServerConnection(
+  kv: KVNamespace,
+  patch: {
+    address?: string;
+    backupAddress?: string;
+    noteZh?: string;
+    noteEn?: string;
+    helperUrl?: string;
+  },
+  updatedBy: string
+): Promise<
+  | { ok: true; record: import("../shared/types").ServerConnectionRecord }
+  | { ok: false; status: number; error: string }
+> {
+  const existing = await getServerConnection(kv);
+
+  const address = patch.address !== undefined ? String(patch.address).trim() : existing.address;
+  const backupAddress = patch.backupAddress !== undefined ? String(patch.backupAddress).trim() : existing.backupAddress;
+  const noteZh = patch.noteZh !== undefined ? String(patch.noteZh).trim() : existing.noteZh;
+  const noteEn = patch.noteEn !== undefined ? String(patch.noteEn).trim() : existing.noteEn;
+  const helperUrl = patch.helperUrl !== undefined ? String(patch.helperUrl).trim() : existing.helperUrl;
+
+  if (address.length > 200 || /[\r\n\t<>]/.test(address)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "主連線位址格式無效（最多 200 字元且不可含控制字元） / Invalid primary server address."
+    };
+  }
+  if (backupAddress.length > 200 || /[\r\n\t<>]/.test(backupAddress)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "備用連線位址格式無效（最多 200 字元且不可含控制字元） / Invalid backup server address."
+    };
+  }
+  if (noteZh.length > 400 || noteEn.length > 400) {
+    return {
+      ok: false,
+      status: 400,
+      error: "連線備註不可超過 400 字元 / Connection note must be 400 characters or fewer."
+    };
+  }
+  if (helperUrl) {
+    if (helperUrl.length > 500) {
+      return {
+        ok: false,
+        status: 400,
+        error: "輔助連結過長（最多 500 字元） / Helper URL exceeds 500 characters."
+      };
+    }
+    let validUrl = false;
+    try {
+      const u = new URL(helperUrl);
+      validUrl = u.protocol === "https:" || u.protocol === "http:";
+    } catch {
+      validUrl = false;
+    }
+    if (!validUrl) {
+      return {
+        ok: false,
+        status: 400,
+        error: "輔助連結必須為有效的 http(s) 網址 / Helper URL must be a valid http(s) URL."
+      };
+    }
+  }
+
+  const record: import("../shared/types").ServerConnectionRecord = {
+    address,
+    backupAddress,
+    noteZh,
+    noteEn,
+    helperUrl,
+    updatedAt: new Date().toISOString(),
+    updatedBy
+  };
+
+  await kv.put(SERVER_CONNECTION_KEY, JSON.stringify(record));
+  return { ok: true, record };
+}

@@ -33,6 +33,28 @@ export interface PortalConfig {
   aternosModsUrl: string;
 }
 
+export interface ServerConnectionRecord {
+  address: string;
+  backupAddress: string;
+  noteZh: string;
+  noteEn: string;
+  helperUrl: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface ServerConnectionResponse {
+  authorized: boolean;
+  hasAddress: boolean;
+  address?: string;
+  backupAddress?: string;
+  noteZh?: string;
+  noteEn?: string;
+  helperUrl?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface PackModItem {
   path: string;
   slug: string;

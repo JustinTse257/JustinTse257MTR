@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { Lang, PackInventory, PortalConfig, PublicUser, SuggestionItem } from "../shared/types";
+import type {
+  Lang,
+  PackInventory,
+  PortalConfig,
+  PublicUser,
+  ServerConnectionResponse,
+  SuggestionItem
+} from "../shared/types";
 import { api, ApiError } from "./api";
 import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
@@ -58,6 +65,7 @@ export function App() {
   const [config, setConfig] = useState<PortalConfig>(DEFAULT_CONFIG);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [pack, setPack] = useState<PackInventory | null>(null);
+  const [serverInfo, setServerInfo] = useState<ServerConnectionResponse | null>(null);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
   const [loadingPack, setLoadingPack] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
@@ -144,6 +152,15 @@ export function App() {
     },
     [showToast]
   );
+
+  const loadServerInfo = useCallback(async () => {
+    try {
+      const info = await api.getServerInfo();
+      setServerInfo(info);
+    } catch {
+      // keep existing state on transient error
+    }
+  }, []);
 
   const loadSuggestions = useCallback(
     async (force = false) => {
@@ -252,6 +269,7 @@ export function App() {
       .then(setConfig)
       .catch(() => {});
     loadPack(false);
+    loadServerInfo();
     loadSuggestions(false);
     loadSession().then((u) => {
       if (window.location.hash === "#admin-members") {
@@ -264,7 +282,7 @@ export function App() {
         }
       }
     });
-  }, [loadPack, loadSession, loadSuggestions]);
+  }, [loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   const handleBrandClick = () => {
     setPage("home");
@@ -397,6 +415,7 @@ export function App() {
         });
         setPassword("");
         setInviteCode("");
+        loadServerInfo();
         loadSuggestions(false);
       } else {
         const res = await api.login({ displayName: displayName.trim(), password });
@@ -406,6 +425,7 @@ export function App() {
         saveCachedDisplayUser(res.user);
         setAuthModalOpen(false);
         setPassword("");
+        loadServerInfo();
         loadSuggestions(false);
         if (isStaffUser(res.user)) {
           showToast(
@@ -440,9 +460,9 @@ export function App() {
     setPendingMemberCount(0);
     setProfileModalOpen(false);
     if (page === "admin") setPage("home");
-
     if (isOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setPendingLogout(true);
+      setServerInfo((prev) => (prev ? { authorized: false, hasAddress: prev.hasAddress } : null));
       showToast(lang === "zh" ? "已離線登出（恢復連線後將自動同步）" : "Signed out offline (will sync when online)", "ok");
       return;
     }
@@ -453,6 +473,7 @@ export function App() {
     } catch {
       setPendingLogout(true);
     }
+    loadServerInfo();
     loadSuggestions(false);
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
   };
@@ -570,10 +591,15 @@ export function App() {
             user={user}
             config={config}
             pack={pack}
+            serverInfo={serverInfo}
             loading={loadingPack}
             isOffline={isOffline}
-            onRefresh={() => loadPack(isStaff)}
+            onRefresh={() => {
+              loadPack(isStaff);
+              loadServerInfo();
+            }}
             onOpenAuth={openAuthModal}
+            onGoSuggestions={() => setPage("suggestions")}
             onCopy={handleCopy}
           />
         )}
@@ -599,13 +625,16 @@ export function App() {
             currentUser={user}
             config={config}
             pack={pack}
+            serverInfo={serverInfo}
             suggestions={suggestions}
             initialTab={adminInitialTab}
             isOffline={isOffline}
             onRefreshAll={() => {
               loadPack(true);
               loadSuggestions(true);
+              loadServerInfo();
             }}
+            onServerInfoChange={setServerInfo}
             onToggleDevMode={handleToggleDevMode}
             onToast={showToast}
             onCopy={handleCopy}

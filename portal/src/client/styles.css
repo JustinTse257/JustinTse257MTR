@@ -2268,7 +2268,6 @@ dialog.portal-dialog::backdrop {
   }
 }
 
-
 /* Offline Read-Only Banner */
 .offline-banner {
   background: #fef3c7;
@@ -2300,4 +2299,389 @@ dialog.portal-dialog::backdrop {
   border-top: 1px dashed rgba(148, 163, 184, 0.4);
   display: flex;
   justify-content: flex-start;
+}
+
+/* Wide native <dialog> for Launcher Guide Modal */
+dialog.portal-dialog.portal-dialog-wide {
+  width: min(860px, calc(100vw - 1.5rem));
+}
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+/* Server Connection Address Card */
+.server-addr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  border-left: 4px solid var(--navy);
+}
+
+.server-addr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.server-addr-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--navy);
+}
+
+.server-addr-icon {
+  flex-shrink: 0;
+  color: var(--crimson);
+}
+
+.server-addr-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.server-ver-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--navy);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.server-addr-locked,
+.server-addr-pending,
+.server-addr-maintenance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-alt);
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.server-addr-locked-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.server-addr-pending {
+  justify-content: flex-start;
+  border-style: solid;
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.08);
+  color: #92400e;
+}
+
+.server-addr-maintenance {
+  justify-content: flex-start;
+}
+
+.server-addr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.server-addr-row-backup {
+  padding: 0.55rem 0.95rem;
+  background: transparent;
+}
+
+.server-addr-value-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.server-addr-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.server-addr-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--navy);
+  word-break: break-all;
+}
+
+.server-addr-code-sm {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.server-addr-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding-top: 0.15rem;
+}
+
+/* Hero footer launcher guide trigger */
+.hero-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.launcher-guide-trigger {
+  border-color: var(--navy);
+  color: var(--navy);
+  font-weight: 600;
+}
+
+/* Launcher Guide Modal */
+.launcher-modal-body {
+  font-size: 0.9rem;
+}
+
+.launcher-onboarding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(11, 60, 93, 0.22);
+  background: linear-gradient(135deg, rgba(11, 60, 93, 0.05), rgba(189, 1, 60, 0.04));
+}
+
+.launcher-section-head,
+.launcher-group-header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--navy);
+}
+
+.launcher-section-head h3,
+.launcher-group-header h3,
+.launcher-universal-card h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.launcher-onboarding-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--text);
+}
+
+.launcher-onboarding-steps code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  padding: 0.08rem 0.35rem;
+  border-radius: 5px;
+  background: rgba(11, 60, 93, 0.08);
+  color: var(--navy);
+}
+
+.launcher-account-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.launcher-account-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.launcher-account-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chip-static {
+  cursor: default;
+  pointer-events: none;
+}
+
+.launcher-search-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.launcher-search-box {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+}
+
+.launcher-search-icon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.launcher-search-input {
+  width: 100%;
+  padding-left: 2.1rem;
+}
+
+.launcher-isolation-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.launcher-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.launcher-guide-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.launcher-guide-name-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.launcher-guide-name {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.launcher-official-link {
+  font-size: 0.78rem;
+}
+
+.badge-ms-account {
+  background: rgba(11, 60, 93, 0.1);
+  color: var(--navy);
+  border: 1px solid rgba(11, 60, 93, 0.22);
+  width: fit-content;
+}
+
+.badge-offline-account {
+  background: rgba(15, 157, 88, 0.12);
+  color: #0b6e3e;
+  border: 1px solid rgba(15, 157, 88, 0.28);
+  width: fit-content;
+}
+
+.launcher-warn-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  color: #92400e;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.launcher-warn-icon {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.launcher-steps-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.launcher-universal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-alt);
+}
+
+.launcher-unsupported-box p {
+  margin: 0.3rem 0 0;
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .two-col-grid,
+  .launcher-account-split,
+  .launcher-grid {
+    grid-template-columns: 1fr;
+  }
 }

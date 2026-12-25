@@ -4,6 +4,7 @@ import type {
   CustomFilesScanResponse,
   PortalConfig,
   PublicUser,
+  ServerConnectionResponse,
   SessionResponse,
   SuggestionStatus,
   SuggestionType
@@ -46,6 +47,7 @@ import {
   getAdminProfile,
   getCustomDescriptions,
   getDismissedCustomScans,
+  getServerConnection,
   getUserByDisplayName,
   getUserById,
   listAllUsers,
@@ -60,7 +62,8 @@ import {
   updateAdminProfile,
   updateMemberProfile,
   updateMemberRole,
-  updateMemberStatus
+  updateMemberStatus,
+  updateServerConnection
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, lookupCustomFileOnModrinth, searchModrinth } from "./modrinth";
 import type { Env } from "./types";
@@ -540,6 +543,31 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       return json(inventory);
     }
 
+    // 3b. RBAC-filtered Server Connection Info (ONLY approved / admin / owner receive real address & helperUrl)
+    if (path === "/api/server-info" && method === "GET") {
+      const user = await resolveSessionUser(request, env);
+      const conn = await getServerConnection(env.PORTAL_KV);
+      if (!isVerifiedMember(user)) {
+        const redacted: ServerConnectionResponse = {
+          authorized: false,
+          hasAddress: Boolean(conn.address)
+        };
+        return json(redacted);
+      }
+      const full: ServerConnectionResponse = {
+        authorized: true,
+        hasAddress: Boolean(conn.address),
+        address: conn.address,
+        backupAddress: conn.backupAddress,
+        noteZh: conn.noteZh,
+        noteEn: conn.noteEn,
+        helperUrl: conn.helperUrl,
+        updatedAt: conn.updatedAt,
+        updatedBy: conn.updatedBy
+      };
+      return json(full);
+    }
+
     // 4. Modrinth Search & Versions (public read-only helper with offset pagination)
     if (path === "/api/modrinth/search" && method === "GET") {
       const query = (url.searchParams.get("q") || "").trim();
@@ -746,6 +774,60 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         const limit = Number(url.searchParams.get("limit") || "20");
         const logs = await listAuditLogs(env.PORTAL_KV, offset, limit);
         return json(logs);
+      }
+
+      // Admin/Owner: update server connection info (rate-limited + Audit Log + private admin Discord webhook)
+      if (path === "/api/admin/server-info" && (method === "PATCH" || method === "PUT")) {
+        const rl = await checkRateLimit(env.PORTAL_KV, `server-info:${user.id}`, 10, 600, 2);
+        if (!rl.allowed) {
+          return json(
+            {
+              error: `修改過於頻繁，請於 ${rl.retryAfter} 秒後再試 / Too many updates, retry in ${rl.retryAfter}s.`
+            },
+            429
+          );
+        }
+
+        const body = await readJsonBody<{
+          address?: string;
+          backupAddress?: string;
+          noteZh?: string;
+          noteEn?: string;
+          helperUrl?: string;
+        }>(request);
+        if (!body) {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+
+        const res = await updateServerConnection(env.PORTAL_KV, body, user.displayName);
+        if (!res.ok) return json({ error: res.error }, res.status);
+
+        const rec = res.record;
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "server_connection_update",
+          summaryZh: `更新伺服器連線位址：主位址「${rec.address || "(留空)"}」${rec.backupAddress ? `，備用「${rec.backupAddress}」` : ""}${rec.helperUrl ? "（含輔助連結）" : ""}`,
+          summaryEn: `Updated server connection: primary "${rec.address || "(empty)"}"${rec.backupAddress ? `, backup "${rec.backupAddress}"` : ""}${rec.helperUrl ? " (with helper URL)" : ""}`,
+          details: {
+            address: rec.address,
+            backupAddress: rec.backupAddress,
+            noteZh: rec.noteZh,
+            noteEn: rec.noteEn,
+            helperUrl: rec.helperUrl
+          }
+        });
+
+        const response: ServerConnectionResponse = {
+          authorized: true,
+          hasAddress: Boolean(rec.address),
+          address: rec.address,
+          backupAddress: rec.backupAddress,
+          noteZh: rec.noteZh,
+          noteEn: rec.noteEn,
+          helperUrl: rec.helperUrl,
+          updatedAt: rec.updatedAt,
+          updatedBy: rec.updatedBy
+        };
+        return json({ ok: true, serverInfo: response });
       }
 
       // Admin/Owner: list users

@@ -66,6 +66,7 @@ export const api = {
   logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   getPack: (refresh = false) => req<PackInventory>(`/api/pack${refresh ? "?refresh=1" : ""}`),
+  getServerInfo: () => req<import("../shared/types").ServerConnectionResponse>("/api/server-info"),
 
   searchModrinth: (params: {
     q: string;
@@ -124,6 +125,17 @@ export const api = {
     ),
 
   // Admin / Owner
+  adminUpdateServerInfo: (payload: {
+    address?: string;
+    backupAddress?: string;
+    noteZh?: string;
+    noteEn?: string;
+    helperUrl?: string;
+  }) =>
+    req<{ ok: boolean; serverInfo: import("../shared/types").ServerConnectionResponse }>("/api/admin/server-info", {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
   adminListAuditLogs: (offset = 0, limit = 20) =>
     req<import("../shared/types").AuditLogPageResponse>(`/api/admin/audit-logs?offset=${offset}&limit=${limit}`),
   adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),

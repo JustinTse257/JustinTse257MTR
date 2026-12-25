@@ -12,6 +12,7 @@ import type {
   PackInventory,
   PortalConfig,
   PublicUser,
+  ServerConnectionResponse,
   SuggestionItem
 } from "../../shared/types";
 import { api } from "../api";
@@ -32,6 +33,7 @@ import {
   RefreshIcon,
   RocketIcon,
   SearchIcon,
+  ServerIcon,
   ShieldIcon,
   SlidersIcon,
   SparklesIcon,
@@ -56,10 +58,12 @@ interface AdminDashboardProps {
   currentUser: PublicUser;
   config: PortalConfig;
   pack: PackInventory | null;
+  serverInfo: ServerConnectionResponse | null;
   suggestions: SuggestionItem[];
-  initialTab?: "members" | "modrinth" | "external" | "manage" | "review";
+  initialTab?: "members" | "modrinth" | "external" | "manage" | "review" | "server";
   isOffline?: boolean;
   onRefreshAll: () => void;
+  onServerInfoChange: (info: ServerConnectionResponse) => void;
   onToggleDevMode: (next: boolean) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onCopy: (text: string, label?: string) => void;
@@ -71,10 +75,12 @@ export function AdminDashboard({
   currentUser,
   config,
   pack,
+  serverInfo,
   suggestions,
   initialTab = "members",
   isOffline = false,
   onRefreshAll,
+  onServerInfoChange,
   onToggleDevMode,
   onToast,
   onCopy,
@@ -83,7 +89,77 @@ export function AdminDashboard({
   const t = getDict(lang);
   const isOwner = currentUser.role === "owner";
   const isDevMode = isOwner && Boolean(currentUser.devMode);
-  const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review" | "audit">(initialTab);
+  const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review" | "server" | "audit">(
+    initialTab
+  );
+
+  // Server connection info editor state + offline detection
+  const [srvAddress, setSrvAddress] = useState(serverInfo?.address ?? "");
+  const [srvBackupAddress, setSrvBackupAddress] = useState(serverInfo?.backupAddress ?? "");
+  const [srvNoteZh, setSrvNoteZh] = useState(serverInfo?.noteZh ?? "");
+  const [srvNoteEn, setSrvNoteEn] = useState(serverInfo?.noteEn ?? "");
+  const [srvHelperUrl, setSrvHelperUrl] = useState(serverInfo?.helperUrl ?? "");
+  const [srvSaving, setSrvSaving] = useState(false);
+  const [srvError, setSrvError] = useState("");
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+
+  useEffect(() => {
+    if (serverInfo?.authorized) {
+      setSrvAddress(serverInfo.address ?? "");
+      setSrvBackupAddress(serverInfo.backupAddress ?? "");
+      setSrvNoteZh(serverInfo.noteZh ?? "");
+      setSrvNoteEn(serverInfo.noteEn ?? "");
+      setSrvHelperUrl(serverInfo.helperUrl ?? "");
+    }
+  }, [serverInfo]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  const handleSaveServerInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) {
+      const msg =
+        lang === "zh"
+          ? "目前處於離線狀態，無法儲存伺服器連線設定，請恢復網絡後再試。"
+          : "You are currently offline. Reconnect to save server connection settings.";
+      setSrvError(msg);
+      onToast(msg, "err");
+      return;
+    }
+    setSrvError("");
+    setSrvSaving(true);
+    try {
+      const res = await api.adminUpdateServerInfo({
+        address: srvAddress.trim(),
+        backupAddress: srvBackupAddress.trim(),
+        noteZh: srvNoteZh.trim(),
+        noteEn: srvNoteEn.trim(),
+        helperUrl: srvHelperUrl.trim()
+      });
+      onServerInfoChange(res.serverInfo);
+      onToast(
+        lang === "zh"
+          ? "伺服器連線設定已儲存，並已寫入操作審計紀錄！"
+          : "Server connection settings saved and logged to Audit Log!",
+        "ok"
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save server info";
+      setSrvError(msg);
+      onToast(msg, "err");
+    } finally {
+      setSrvSaving(false);
+    }
+  };
 
   const [auditLogs, setAuditLogs] = useState<import("../../shared/types").AuditLogEntry[]>([]);
   const [auditTotal, setAuditTotal] = useState(0);
@@ -1300,6 +1376,16 @@ export function AdminDashboard({
               <InboxIcon size={15} />
               <span>{t.adminTabReview}</span>
               {pendingSuggestions.length > 0 && <span className="count-pill">{pendingSuggestions.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "server"}
+              className={`tab-btn ${subTab === "server" ? "active" : ""}`}
+              onClick={() => setSubTab("server")}
+            >
+              <ServerIcon size={15} />
+              <span>{lang === "zh" ? "伺服器連線" : "Server Info"}</span>
             </button>
             <button
               type="button"
@@ -2621,6 +2707,161 @@ export function AdminDashboard({
                 ))}
               </div>
             )}
+          </section>
+        )}
+
+        {/* 5b. Server Connection Settings */}
+        {subTab === "server" && (
+          <section className="card stack-md">
+            <div className="section-toolbar">
+              <h2 className="section-title icon-heading">
+                <ServerIcon size={17} />
+                <span>{lang === "zh" ? "伺服器連線設定 (Server IP)" : "Server Connection Settings"}</span>
+              </h2>
+              {serverInfo?.updatedAt && (
+                <span className="muted-sm">
+                  {lang === "zh" ? "最後更新：" : "Last updated: "}
+                  {new Date(serverInfo.updatedAt).toLocaleString(lang === "zh" ? "zh-HK" : "en-US")}
+                  {serverInfo.updatedBy ? ` · ${serverInfo.updatedBy}` : ""}
+                </span>
+              )}
+            </div>
+            <p className="muted-sm">
+              {lang === "zh"
+                ? "此處設定僅會於後端嚴格開放予「已批核會員」與管理員查看；訪客與待批核帳號絕不會收到任何真實 IP 或輔助連結。每次儲存均會寫入操作審計紀錄並通知私人管理員 Discord。"
+                : "Strictly restricted on the backend to approved members and staff. Guests and pending accounts never receive any real IP or helper URL. Every save is recorded in the immutable Audit Log and sent to the private admin Discord webhook."}
+            </p>
+
+            {!isOnline && (
+              <div className="alert alert-warn" role="alert">
+                <div className="alert-title-row">
+                  <AlertIcon size={15} />
+                  <strong>
+                    {lang === "zh"
+                      ? "目前處於離線狀態，暫不可儲存設定"
+                      : "You are offline — saving is currently disabled"}
+                  </strong>
+                </div>
+                <p>
+                  {lang === "zh"
+                    ? "請確認網絡連線恢復後再點擊儲存。"
+                    : "Please reconnect to the internet before saving changes."}
+                </p>
+              </div>
+            )}
+
+            {srvError && (
+              <div className="alert alert-danger" role="alert">
+                {srvError}
+              </div>
+            )}
+
+            <form className="stack-md" onSubmit={handleSaveServerInfo}>
+              <label className="field">
+                <span>
+                  {lang === "zh"
+                    ? "主連線位址（可留空；留空時首頁顯示「連線位址維護中／暫未開放」）"
+                    : 'Primary Server Address (optional; leave blank to show "Under Maintenance / Unavailable")'}
+                </span>
+                <input
+                  className="input mono"
+                  type="text"
+                  maxLength={200}
+                  value={srvAddress}
+                  onChange={(e) => setSrvAddress(e.target.value)}
+                  placeholder="play.example.com"
+                />
+              </label>
+
+              <label className="field">
+                <span>
+                  {lang === "zh"
+                    ? "備用／動態位址含 Port（可選，留空時前端完全隱藏）"
+                    : "Backup / Dynamic Address with Port (optional; hidden when empty)"}
+                </span>
+                <input
+                  className="input mono"
+                  type="text"
+                  maxLength={200}
+                  value={srvBackupAddress}
+                  onChange={(e) => setSrvBackupAddress(e.target.value)}
+                  placeholder="node.example.com:25565"
+                />
+              </label>
+
+              <div className="two-col-grid">
+                <label className="field">
+                  <span>
+                    {lang === "zh"
+                      ? "中文連線備註／開服提示（可清空）"
+                      : "Chinese Connection Note (optional, clear to hide)"}
+                  </span>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    maxLength={400}
+                    value={srvNoteZh}
+                    onChange={(e) => setSrvNoteZh(e.target.value)}
+                    placeholder="伺服器按需開啟，如顯示離線請於 Discord 通知管理員開服"
+                  />
+                </label>
+
+                <label className="field">
+                  <span>
+                    {lang === "zh"
+                      ? "英文連線備註／開服提示（可清空）"
+                      : "English Connection Note (optional, clear to hide)"}
+                  </span>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    maxLength={400}
+                    value={srvNoteEn}
+                    onChange={(e) => setSrvNoteEn(e.target.value)}
+                    placeholder="Server starts on demand. If offline, ping an admin on Discord."
+                  />
+                </label>
+              </div>
+
+              <label className="field">
+                <span>
+                  {lang === "zh"
+                    ? "輔助開服／狀態連結（可選 https:// 網址，留空時前端完全隱藏）"
+                    : "Optional Status / Start Helper URL (https://..., hidden when empty)"}
+                </span>
+                <input
+                  className="input mono"
+                  type="url"
+                  maxLength={500}
+                  value={srvHelperUrl}
+                  onChange={(e) => setSrvHelperUrl(e.target.value)}
+                  placeholder="https://..."
+                />
+              </label>
+
+              <div className="row-gap wrap-row">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-nowrap"
+                  disabled={srvSaving || !isOnline}
+                >
+                  <CheckIcon size={14} />
+                  <span>
+                    {srvSaving
+                      ? lang === "zh"
+                        ? "儲存中..."
+                        : "Saving..."
+                      : !isOnline
+                        ? lang === "zh"
+                          ? "離線中（不可儲存）"
+                          : "Offline (Cannot Save)"
+                        : lang === "zh"
+                          ? "儲存伺服器連線設定"
+                          : "Save Server Connection"}
+                  </span>
+                </button>
+              </div>
+            </form>
           </section>
         )}
 
