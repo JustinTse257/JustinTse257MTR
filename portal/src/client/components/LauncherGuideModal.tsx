@@ -16,6 +16,7 @@ interface LauncherGuideModalProps {
   open: boolean;
   lang: Lang;
   config: PortalConfig;
+  hideSuggestionsLink?: boolean;
   onClose: () => void;
   onCopy: (text: string, label?: string) => void;
   onGoSuggestions: () => void;
@@ -25,6 +26,7 @@ export function LauncherGuideModal({
   open,
   lang,
   config,
+  hideSuggestionsLink = false,
   onClose,
   onCopy,
   onGoSuggestions
@@ -178,6 +180,14 @@ export function LauncherGuideModal({
               </div>
             </div>
           </div>
+          <div className="launcher-isolation-note">
+            <InfoTipIcon size={15} className="tip-icon" />
+            <span>
+              {lang === "zh"
+                ? "防衝突小貼士：整合包已內建或標記為「可選」的優化模組（如 Sodium 等），請直接於開遊戲時的 unsup 彈窗勾選，勿手動重複放入同名 .jar 至 mods/ 以免重複模組衝突。"
+                : 'Conflict Tip: Optimization mods bundled or marked as "Optional" in the modpack (such as Sodium) can be toggled directly in the unsup launch popup — do not manually drop duplicate .jar files into mods/ to avoid duplicate mod conflicts.'}
+            </span>
+          </div>
         </section>
 
         {/* Instant Local Search Bar + Quick Copy JVM Arg */}
@@ -295,22 +305,24 @@ export function LauncherGuideModal({
                 : "Add -javaagent:unsup.jar to the instance's JVM arguments, then launch to auto-sync."}
             </li>
           </ol>
-          <div className="row-gap wrap-row">
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary btn-nowrap"
-              onClick={() => {
-                onClose();
-                onGoSuggestions();
-              }}
-            >
-              <span>
-                {lang === "zh"
-                  ? "沒有你的啟動器？前往建議區回報補充"
-                  : "Missing your launcher? Request it on the Board"}
-              </span>
-            </button>
-          </div>
+          {!hideSuggestionsLink && (
+            <div className="row-gap wrap-row">
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary btn-nowrap"
+                onClick={() => {
+                  onClose();
+                  onGoSuggestions();
+                }}
+              >
+                <span>
+                  {lang === "zh"
+                    ? "沒有你的啟動器？前往建議區回報補充"
+                    : "Missing your launcher? Request it on the Board"}
+                </span>
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Unsupported Clients Notice */}

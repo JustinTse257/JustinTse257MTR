@@ -26,6 +26,7 @@ import {
 import { ModalDialog } from "./components/ModalDialog";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
+import { VisibilityNoticeOverlay } from "./components/VisibilityNoticeOverlay";
 import { getDict, loadSavedLang, saveLang, SITE_NAMES } from "./i18n";
 import {
   clearCachedDisplayUser,
@@ -166,6 +167,15 @@ export function App() {
     [lang, showToast, t.copied]
   );
 
+  const loadConfig = useCallback(async () => {
+    try {
+      const cfg = await api.getConfig();
+      setConfig(cfg);
+    } catch {
+      // keep existing config on transient error
+    }
+  }, []);
+
   const loadPack = useCallback(
     async (force = false) => {
       setLoadingPack(true);
@@ -197,7 +207,7 @@ export function App() {
       setLoadingSuggestions(true);
       try {
         const res = await api.listSuggestions(force);
-        setSuggestions(res.items);
+        setSuggestions(res.items || []);
       } catch (err) {
         if (typeof navigator === "undefined" || navigator.onLine) {
           showToast(err instanceof Error ? err.message : "Failed to load suggestions", "err");
@@ -281,6 +291,7 @@ export function App() {
   useEffect(() => {
     const handleOnline = () => {
       setIsOffline(false);
+      void loadConfig();
       void loadSession();
       void loadPack(false);
     };
@@ -291,13 +302,10 @@ export function App() {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [loadPack, loadSession]);
+  }, [loadConfig, loadPack, loadSession]);
 
   useEffect(() => {
-    api
-      .getConfig()
-      .then(setConfig)
-      .catch(() => {});
+    loadConfig();
     loadPack(false);
     loadServerInfo();
     loadSuggestions(false);
@@ -312,7 +320,21 @@ export function App() {
         }
       }
     });
-  }, [loadPack, loadServerInfo, loadSession, loadSuggestions]);
+  }, [loadConfig, loadPack, loadServerInfo, loadSession, loadSuggestions]);
+
+  const maintVis = config.visibility?.site_maintenance;
+  const suggestionsVis = config.visibility?.suggestions;
+  const isMaintenanceMasked = Boolean(maintVis && !maintVis.visible);
+  const isSuggestionsHidden = Boolean(
+    isMaintenanceMasked || (suggestionsVis && !suggestionsVis.visible && suggestionsVis.displayMode === "hidden")
+  );
+
+  // Redirect away from hidden suggestions page immediately so its existence is not exposed
+  useEffect(() => {
+    if (page === "suggestions" && isSuggestionsHidden) {
+      setPage("home");
+    }
+  }, [page, isSuggestionsHidden]);
 
   const handleBrandClick = () => {
     setPage("home");
@@ -445,6 +467,8 @@ export function App() {
         });
         setPassword("");
         setInviteCode("");
+        loadConfig();
+        loadPack(false);
         loadServerInfo();
         loadSuggestions(false);
       } else {
@@ -455,6 +479,8 @@ export function App() {
         saveCachedDisplayUser(res.user);
         setAuthModalOpen(false);
         setPassword("");
+        loadConfig();
+        loadPack(false);
         loadServerInfo();
         loadSuggestions(false);
         if (isStaffUser(res.user)) {
@@ -503,6 +529,8 @@ export function App() {
     } catch {
       setPendingLogout(true);
     }
+    loadConfig();
+    loadPack(false);
     loadServerInfo();
     loadSuggestions(false);
     showToast(lang === "zh" ? "已登出" : "Signed out", "ok");
@@ -670,13 +698,15 @@ export function App() {
             >
               <span>{t.navHome}</span>
             </button>
-            <button
-              type="button"
-              className={`nav-btn ${page === "suggestions" ? "active" : ""}`}
-              onClick={() => setPage("suggestions")}
-            >
-              <span>{t.navSuggestions}</span>
-            </button>
+            {!isSuggestionsHidden && (
+              <button
+                type="button"
+                className={`nav-btn ${page === "suggestions" ? "active" : ""}`}
+                onClick={() => setPage("suggestions")}
+              >
+                <span>{t.navSuggestions}</span>
+              </button>
+            )}
             {isStaff && (
               <button
                 type="button"
@@ -700,61 +730,129 @@ export function App() {
 
       {/* Main Content */}
       <main className="container">
-        {page === "home" && (
-          <PublicHome
-            lang={lang}
-            user={user}
-            config={config}
-            pack={pack}
-            serverInfo={serverInfo}
-            loading={loadingPack}
-            isOffline={isOffline}
-            onRefresh={() => {
-              loadPack(isStaff);
-              loadServerInfo();
-            }}
-            onOpenAuth={openAuthModal}
-            onGoSuggestions={() => setPage("suggestions")}
-            onCopy={handleCopy}
-          />
-        )}
+        {isMaintenanceMasked && !(page === "admin" && isStaff && user) ? (
+          maintVis && !maintVis.visible && maintVis.displayMode === "notice" ? (
+            <section className="card">
+              <VisibilityNoticeOverlay
+                lang={lang}
+                title={t.siteName}
+                messageZh={maintVis.messageZh}
+                messageEn={maintVis.messageEn}
+                variant="maintenance"
+                action={
+                  !user ? (
+                    <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary btn-nowrap"
+                        disabled={isOffline}
+                        onClick={() => openAuthModal("login")}
+                      >
+                        {t.authTabLogin}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary btn-nowrap"
+                        disabled={isOffline}
+                        onClick={() => openAuthModal("register")}
+                      >
+                        {t.authTabRegister}
+                      </button>
+                    </div>
+                  ) : undefined
+                }
+              />
+            </section>
+          ) : (
+            <section className="card empty-state stack-sm">
+              <p className="muted-note" style={{ margin: 0 }}>
+                {lang === "zh" ? "目前暫無可顯示內容。" : "No content is currently available."}
+              </p>
+              {!user && (
+                <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary btn-nowrap"
+                    disabled={isOffline}
+                    onClick={() => openAuthModal("login")}
+                  >
+                    {t.authTabLogin}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    disabled={isOffline}
+                    onClick={() => openAuthModal("register")}
+                  >
+                    {t.authTabRegister}
+                  </button>
+                </div>
+              )}
+            </section>
+          )
+        ) : (
+          <>
+            {page === "home" && (
+              <PublicHome
+                lang={lang}
+                user={user}
+                config={config}
+                pack={pack}
+                serverInfo={serverInfo}
+                visibility={config.visibility}
+                loading={loadingPack}
+                isOffline={isOffline}
+                onRefresh={() => {
+                  loadConfig();
+                  loadPack(isStaff);
+                  loadServerInfo();
+                }}
+                onOpenAuth={openAuthModal}
+                onGoSuggestions={() => setPage("suggestions")}
+                onCopy={handleCopy}
+              />
+            )}
 
-        {page === "suggestions" && (
-          <SuggestionsView
-            lang={lang}
-            user={user}
-            pack={pack}
-            suggestions={suggestions}
-            loading={loadingSuggestions}
-            isOffline={isOffline}
-            onRefreshSuggestions={() => loadSuggestions(isStaff)}
-            onOpenAuth={openAuthModal}
-            onToast={showToast}
-            onCopy={handleCopy}
-          />
-        )}
+            {page === "suggestions" && !isSuggestionsHidden && (
+              <SuggestionsView
+                lang={lang}
+                user={user}
+                pack={pack}
+                suggestions={suggestions}
+                visibility={suggestionsVis}
+                loading={loadingSuggestions}
+                isOffline={isOffline}
+                onRefreshSuggestions={() => loadSuggestions(isStaff)}
+                onOpenAuth={openAuthModal}
+                onToast={showToast}
+                onCopy={handleCopy}
+              />
+            )}
 
-        {page === "admin" && isStaff && user && (
-          <AdminDashboard
-            lang={lang}
-            currentUser={user}
-            config={config}
-            pack={pack}
-            serverInfo={serverInfo}
-            suggestions={suggestions}
-            initialTab={adminInitialTab}
-            isOffline={isOffline}
-            onRefreshAll={() => {
-              loadPack(true);
-              loadSuggestions(true);
-              loadServerInfo();
-            }}
-            onServerInfoChange={setServerInfo}
-            onToggleDevMode={handleToggleDevMode}
-            onToast={showToast}
-            onCopy={handleCopy}
-            onPendingCountChange={setPendingMemberCount}
-          />
+            {page === "admin" && isStaff && user && (
+              <AdminDashboard
+                lang={lang}
+                currentUser={user}
+                config={config}
+                pack={pack}
+                serverInfo={serverInfo}
+                suggestions={suggestions}
+                initialTab={adminInitialTab}
+                isOffline={isOffline}
+                onRefreshAll={() => {
+                  loadConfig();
+                  loadPack(true);
+                  loadSuggestions(true);
+                  loadServerInfo();
+                }}
+                onServerInfoChange={setServerInfo}
+                onToggleDevMode={handleToggleDevMode}
+                onToast={showToast}
+                onCopy={handleCopy}
+                onPendingCountChange={setPendingMemberCount}
+              />
+            )}
+          </>
         )}
       </main>
 

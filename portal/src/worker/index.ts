@@ -2,6 +2,7 @@ import type {
   BatchOperation,
   CustomFileScanFinding,
   CustomFilesScanResponse,
+  DraftSourceType,
   PortalConfig,
   PublicUser,
   ServerConnectionResponse,
@@ -46,13 +47,15 @@ import {
   buildUserAvatarLookup,
   checkDailySuggestionUploadLimit,
   checkRateLimit,
-  listPublicChangelogs,
   createMemberUser,
+  createPackDraft,
   deleteMemberUser,
+  deletePackDraft,
   dismissCustomScan,
   getAdminProfile,
   getCustomDescriptions,
   getDismissedCustomScans,
+  getPackDraftById,
   getServerConnection,
   getTrashedSuggestion,
   getUserByDisplayName,
@@ -60,6 +63,8 @@ import {
   listAllUsers,
   listAuditLogs,
   listDismissedCustomScans,
+  listPackDrafts,
+  listPublicChangelogs,
   listTrashedSuggestions,
   normalizeDisplayName,
   removeTrashedSuggestion,
@@ -73,11 +78,22 @@ import {
   updateMemberProfile,
   updateMemberRole,
   updateMemberStatus,
+  updatePackDraft,
   updateServerConnection,
   upsertTrashedSuggestion
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, lookupCustomFileOnModrinth, searchModrinth } from "./modrinth";
 import type { Env } from "./types";
+import {
+  buildAdminVisibilityView,
+  evaluateAllVisibility,
+  evaluateSectionVisibility,
+  getEffectiveSectionVisibility,
+  getVisibilityRules,
+  isVisibilitySectionKey,
+  updateVisibilityRule,
+  type VisibilityRulePatch
+} from "./visibility";
 
 const MAX_UPLOAD_BYTES = 95 * 1024 * 1024; // 95 MB streaming upload cap (below Cloudflare 100 MB limit)
 
@@ -189,6 +205,7 @@ async function recordAuditAndNotify(
     summaryZh: string;
     summaryEn: string;
     details?: Record<string, unknown>;
+    ownerOnly?: boolean;
   }
 ): Promise<void> {
   const entry = await appendAuditLog(env.PORTAL_KV, {
@@ -197,7 +214,8 @@ async function recordAuditAndNotify(
     action: input.action,
     summaryZh: input.summaryZh,
     summaryEn: input.summaryEn,
-    details: input.details
+    details: input.details,
+    ownerOnly: input.ownerOnly
   });
   const notifyTask = notifyAdminAuditLog(env, entry);
   if (ctx) ctx.waitUntil(notifyTask);
@@ -285,12 +303,14 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
     }
     if (op === "set_optional") {
       const path = String(rec.path || "").trim();
-      if (!/^mods\/[^/\\]+\.pw\.toml$/.test(path) || path.includes("..")) {
-        return { ok: false, error: `非法模組路徑：${path} / Invalid mod path.` };
+      const isModPath = /^mods\/[^/\\]+\.pw\.toml$/.test(path);
+      const isRpPath = /^(config\/paxi\/resourcepacks|resourcepacks)\/[^/\\]+\.pw\.toml$/.test(path);
+      if ((!isModPath && !isRpPath) || path.includes("..")) {
+        return { ok: false, error: `非法項目路徑：${path} / Invalid item path.` };
       }
       const optional = Boolean(rec.optional);
       const side = rec.side === "client" || rec.side === "both" || rec.side === "server" ? rec.side : undefined;
-      if (optional && side && side !== "client") {
+      if (isModPath && optional && side && side !== "client") {
         return {
           ok: false,
           error: "雙端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side mods cannot be marked optional (client-only mods only)."
@@ -302,6 +322,7 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
         op: "set_optional",
         path,
         name: typeof rec.name === "string" ? rec.name : undefined,
+        kind: isRpPath ? "resourcepack" : "mod",
         side,
         optional,
         default: defaultVal,
@@ -340,7 +361,16 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       }
       const side = rec.side === "client" ? "client" : "both";
       const optional = rec.optional === true;
-      if (optional && side !== "client") {
+      const mf =
+        rec.meta_folder === "config/paxi/resourcepacks" || rec.meta_folder === "resourcepacks" || rec.meta_folder === "mods"
+          ? rec.meta_folder
+          : undefined;
+      const isResourcePackOp =
+        op === "url_add_rp_auto" ||
+        op === "url_add_rp_optional" ||
+        (op === "modrinth_add" && (mf === "config/paxi/resourcepacks" || mf === "resourcepacks"));
+
+      if (!isResourcePackOp && optional && side !== "client") {
         return {
           ok: false,
           error: "雙端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side mods cannot be marked optional."
@@ -350,15 +380,11 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       const optDesc = typeof rec.optional_description === "string" ? rec.optional_description.trim().slice(0, 200) : undefined;
 
       if (op === "modrinth_add") {
-        const mf =
-          rec.meta_folder === "config/paxi/resourcepacks" || rec.meta_folder === "resourcepacks" || rec.meta_folder === "mods"
-            ? rec.meta_folder
-            : undefined;
         out.push({
           op: "modrinth_add",
           url,
           name: typeof rec.name === "string" ? rec.name : undefined,
-          side,
+          side: isResourcePackOp ? undefined : side,
           meta_folder: mf,
           ...(optional ? { optional: true, optional_default: optDefault, optional_description: optDesc } : {})
         });
@@ -388,7 +414,8 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
         out.push({
           op,
           url,
-          name: typeof rec.name === "string" ? rec.name : undefined
+          name: typeof rec.name === "string" ? rec.name : undefined,
+          ...(optional ? { optional: true, optional_default: optDefault, optional_description: optDesc } : {})
         });
       }
     }
@@ -402,8 +429,15 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
   const method = request.method.toUpperCase();
 
   try {
-    // 1. Public Portal Config (zero secrets exposed)
-    if (path === "/api/config" && method === "GET") {
+    // 1. Public Portal Config & Bootstrap (zero secrets exposed; enforces visibility masking)
+    if ((path === "/api/config" || path === "/api/bootstrap") && method === "GET") {
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
+      const visibility = evaluateAllVisibility(rules, user);
+      const installVisible = visibility.site_maintenance.visible && visibility.install_sync.visible;
+
       const owner = env.GITHUB_OWNER || "JustinTse257";
       const repo = env.GITHUB_REPO || "JustinTse257MTR";
       const config: PortalConfig = {
@@ -412,12 +446,25 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         mcVersion: "1.19.4",
         fabricLoaderMin: "0.18.4",
         mtrVersion: "3.2.2-hotfix-1",
-        macInstallCmd: "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash",
-        winInstallCmd: "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex",
+        macInstallCmd: installVisible
+          ? "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash"
+          : "",
+        winInstallCmd: installVisible
+          ? "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex"
+          : "",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
         repoUrl: `https://github.com/${owner}/${repo}`,
-        aternosModsUrl: "https://aternos.org/addons/"
+        aternosModsUrl: "https://aternos.org/addons/",
+        visibility
       };
+      if (path === "/api/bootstrap") {
+        return json({
+          authenticated: Boolean(user),
+          user,
+          config,
+          visibility
+        });
+      }
       return json(config);
     }
 
@@ -627,21 +674,61 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       return json({ ok: true }, 200, { "Set-Cookie": buildClearSessionCookie(request) });
     }
 
-    // 3. Public Pack Inventory
+    // 3. Public Pack Inventory (enforces site_maintenance, mods & resourcepacks visibility with zero data leakage)
     if (path === "/api/pack" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
-      let allowForce = false;
-      if (force) {
-        const user = await resolveSessionUser(request, env);
-        allowForce = isStaff(user);
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
+      const maintVis = evaluateSectionVisibility(rules.site_maintenance, user);
+      if (!maintVis.visible) {
+        return json({
+          ...maintVis,
+          visibility: { mods: maintVis, resourcepacks: maintVis },
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          mods: [],
+          resourcePacks: []
+        });
       }
+
+      const modsVis = evaluateSectionVisibility(rules.mods, user);
+      const rpVis = evaluateSectionVisibility(rules.resourcepacks, user);
+      if (!modsVis.visible && !rpVis.visible) {
+        return json({
+          ...modsVis,
+          visibility: { mods: modsVis, resourcepacks: rpVis },
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          mods: [],
+          resourcePacks: []
+        });
+      }
+
+      const allowForce = force && isStaff(user);
       const inventory = await getPackInventory(env, allowForce);
-      return json(inventory);
+      return json({
+        visible: true,
+        visibility: { mods: modsVis, resourcepacks: rpVis },
+        fetchedAt: inventory.fetchedAt,
+        cached: inventory.cached,
+        mods: modsVis.visible ? inventory.mods : [],
+        resourcePacks: rpVis.visible ? inventory.resourcePacks : []
+      });
     }
 
-    // 3b. RBAC-filtered Server Connection Info (ONLY approved / admin / owner receive real address & helperUrl)
+    // 3b. RBAC + Visibility-filtered Server Connection Info (zero real address/note/helperUrl if masked or unauthorized)
     if (path === "/api/server-info" && method === "GET") {
-      const user = await resolveSessionUser(request, env);
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
+      const vis = getEffectiveSectionVisibility(rules, "server_connection", user);
+      if (!vis.visible) {
+        return json(vis);
+      }
+
       const conn = await getServerConnection(env.PORTAL_KV);
       if (!isVerifiedMember(user)) {
         const redacted: ServerConnectionResponse = {
@@ -701,10 +788,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       return json({ projectId: idOrSlug, slug: slug || idOrSlug, type, versions });
     }
 
-    // 5. Public Suggestions Board (Privacy-redacted for guests & pending members) + Authenticated Member Submission
+    // 5. Public Suggestions Board (Visibility + Privacy-redacted) + Authenticated Member Submission
     if (path === "/api/suggestions" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
-      const user = await resolveSessionUser(request, env);
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
+      const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
+      if (!vis.visible) {
+        return json({ ...vis, items: [] });
+      }
+
       const allowForce = force && isStaff(user);
       const canSeeIdentities = isVerifiedMember(user);
 
@@ -720,7 +815,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           isAnonymous: true,
           upvoters: []
         }));
-        return json({ items: redacted });
+        return json({ visible: true, items: redacted });
       }
 
       const avatarLookup = await buildUserAvatarLookup(env.PORTAL_KV);
@@ -737,14 +832,27 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           isAnonymous: false
         };
       });
-      return json({ items });
+      return json({ visible: true, items });
     }
 
     // 5a. Authenticated Approved Member / Admin / Owner: streaming suggestion attachment upload (95 MB cap, 5/day KV limit)
     if (path === "/api/suggestions/upload" && method === "POST") {
-      const user = await resolveSessionUser(request, env);
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
       if (!user) {
         return json({ error: "請先登入已批核會員帳號才能上傳檔案 / Please sign in with an approved member account." }, 401);
+      }
+      const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
+      if (!vis.visible) {
+        return json(
+          {
+            ...vis,
+            error: vis.displayMode === "notice" ? vis.messageZh : "Not available"
+          },
+          403
+        );
       }
       if (!isVerifiedMember(user)) {
         return json(
@@ -791,9 +899,22 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
     }
 
     if (path === "/api/suggestions" && method === "POST") {
-      const user = await resolveSessionUser(request, env);
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
       if (!user) {
         return json({ error: "請先登入已批核會員帳號 / Please sign in with an approved member account." }, 401);
+      }
+      const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
+      if (!vis.visible) {
+        return json(
+          {
+            ...vis,
+            error: vis.displayMode === "notice" ? vis.messageZh : "Not available"
+          },
+          403
+        );
       }
       if (!isVerifiedMember(user)) {
         return json(
@@ -907,8 +1028,26 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       const page = Number(url.searchParams.get("page") || "1");
       const perPage = Number(url.searchParams.get("per_page") || "20");
       const mode = url.searchParams.get("mode") || "summary";
+      const [user, rules] = await Promise.all([
+        resolveSessionUser(request, env),
+        getVisibilityRules(env.PORTAL_KV)
+      ]);
+      const maintVis = evaluateSectionVisibility(rules.site_maintenance, user);
+      const modsVis = evaluateSectionVisibility(rules.mods, user);
+      const rpVis = evaluateSectionVisibility(rules.resourcepacks, user);
+      if (!maintVis.visible || (!modsVis.visible && !rpVis.visible)) {
+        const mask = !maintVis.visible ? maintVis : modsVis;
+        return json({
+          ...mask,
+          mode: "summary",
+          items: [],
+          total: 0,
+          page: 1,
+          perPage: 20,
+          hasMore: false
+        });
+      }
       if (mode === "git") {
-        const user = await resolveSessionUser(request, env);
         if (!user || user.role !== "owner" || !user.devMode) {
           return json(
             { error: "僅限主管理員開啟開發者模式檢視 Git 提交紀錄 / Git commit history requires owner Developer Mode." },
@@ -932,11 +1071,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ error: "權限不足，僅限管理員操作 / Forbidden: admin role required." }, 403);
       }
 
-      // Admin/Owner: immutable Audit Log (read-only paginated, NO delete endpoint)
+      // Admin/Owner: immutable Audit Log (read-only paginated, strictly filters ownerOnly entries for non-owners)
       if (path === "/api/admin/audit-logs" && method === "GET") {
         const offset = Number(url.searchParams.get("offset") || "0");
         const limit = Number(url.searchParams.get("limit") || "20");
-        const logs = await listAuditLogs(env.PORTAL_KV, offset, limit);
+        const logs = await listAuditLogs(env.PORTAL_KV, offset, limit, { includeOwnerOnly: isOwner(user) });
         return json(logs);
       }
 
@@ -1610,6 +1749,259 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, deletedAsset, alreadyMissing });
       }
 
+      // Admin/Owner: Page & Section Visibility Management (strict Owner vs Admin isolation & anti-leakage)
+      if (path === "/api/admin/visibility" && method === "GET") {
+        const [rules, allUsers] = await Promise.all([
+          getVisibilityRules(env.PORTAL_KV),
+          listAllUsers(env.PORTAL_KV)
+        ]);
+        return json({
+          sections: buildAdminVisibilityView(rules, user, allUsers),
+          isOwner: isOwner(user)
+        });
+      }
+
+      const visSectionMatch = path.match(/^\/api\/admin\/visibility\/([^/]+)$/);
+      if (visSectionMatch && (method === "PUT" || method === "PATCH")) {
+        const rawSection = decodeURIComponent(visSectionMatch[1]).trim();
+        if (!isVisibilitySectionKey(rawSection)) {
+          return json({ error: "無效的可見度版塊代號 / Invalid visibility section key." }, 400);
+        }
+        const body = await readJsonBody<VisibilityRulePatch>(request);
+        if (!body || typeof body !== "object") {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+
+        const allUsers = await listAllUsers(env.PORTAL_KV);
+        const res = await updateVisibilityRule(env.PORTAL_KV, rawSection, body, user, allUsers);
+        if (!res.ok) {
+          return json({ error: res.error }, res.status);
+        }
+
+        // Write audit log (marked ownerOnly if admin-role masking or per-user lists are touched).
+        // Discord notification layer (notifyAdminAuditLog) further enforces a generalized summary with zero user/list details.
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "visibility_update",
+          summaryZh: res.ownerOnlyAudit
+            ? `更新頁面可見度設定（${rawSection}，含權限細項）`
+            : `更新頁面可見度設定（${rawSection}：${res.rule.enabled ? (res.rule.displayMode === "hidden" ? "直接隱藏" : "提示鎖定") : "關閉遮蓋"}）`,
+          summaryEn: res.ownerOnlyAudit
+            ? `Updated visibility settings (${rawSection}, restricted scope)`
+            : `Updated visibility settings (${rawSection}: ${res.rule.enabled ? res.rule.displayMode : "disabled"})`,
+          details: {
+            section: rawSection,
+            enabled: res.rule.enabled,
+            displayMode: res.rule.displayMode
+          },
+          ownerOnly: res.ownerOnlyAudit
+        });
+
+        return json({
+          ok: true,
+          sections: buildAdminVisibilityView(res.rules, user, allUsers)
+        });
+      }
+
+      // Admin/Owner: Undecided / Draft Mods & Resource Packs (strictly isolated in PORTAL_KV, never written to repo/index.toml)
+      if (path === "/api/admin/drafts" && method === "GET") {
+        const items = await listPackDrafts(env.PORTAL_KV, { includeOwnerOnly: isOwner(user) });
+        return json({ items });
+      }
+
+      if (path === "/api/admin/drafts/upload" && method === "POST") {
+        const extracted = await extractStreamingUpload(request, [".zip", ".jar"]);
+        if (!extracted.ok) {
+          return json({ error: extracted.error }, extracted.status);
+        }
+        const uploaded = await uploadAssetToRelease(env, {
+          fileName: extracted.fileName,
+          body: extracted.body,
+          contentLength: extracted.contentLength,
+          releaseTag: "suggestion-uploads",
+          uniquePrefix: `draft-${Date.now()}-`
+        });
+        return json({ ok: true, ...uploaded }, 201);
+      }
+
+      if (path === "/api/admin/drafts" && method === "POST") {
+        const body = await readJsonBody<{
+          kind?: "mod" | "resourcepack";
+          name?: string;
+          sourceType?: DraftSourceType;
+          url?: string;
+          side?: "both" | "client";
+          rpMode?: "auto" | "optional";
+          optionDefault?: boolean;
+          optionDescription?: string;
+          descriptionZh?: string;
+          descriptionEn?: string;
+          notes?: string;
+          attachmentAssetId?: number;
+          attachmentAssetName?: string;
+          attachmentReleaseTag?: string;
+          ownerOnly?: boolean;
+        }>(request);
+
+        if (!body) return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        const kind = body.kind === "resourcepack" ? "resourcepack" : body.kind === "mod" ? "mod" : null;
+        if (!kind) {
+          return json({ error: "kind 必須為 mod 或 resourcepack / kind must be mod or resourcepack." }, 400);
+        }
+        const name = String(body.name || "").trim().slice(0, 140);
+        if (!name) {
+          return json({ error: "請填寫草稿名稱 / Draft name is required." }, 400);
+        }
+        const draftUrl = String(body.url || "").trim();
+        if (draftUrl && !validateSafeUrl(draftUrl)) {
+          return json({ error: "請提供有效的 http(s) 連結 / Please provide a valid http(s) URL." }, 400);
+        }
+        if (body.ownerOnly === true && !isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可建立僅 Owner 可見的私密草稿 / Forbidden: only Owner can set ownerOnly drafts." },
+            403
+          );
+        }
+
+        const sourceType: DraftSourceType =
+          body.sourceType === "modrinth" ||
+          body.sourceType === "curseforge" ||
+          body.sourceType === "upload" ||
+          body.sourceType === "url"
+            ? body.sourceType
+            : "url";
+
+        const created = await createPackDraft(env.PORTAL_KV, {
+          kind,
+          name,
+          sourceType,
+          url: draftUrl,
+          side: kind === "mod" ? (body.side === "client" ? "client" : "both") : undefined,
+          rpMode: kind === "resourcepack" ? (body.rpMode === "optional" ? "optional" : "auto") : undefined,
+          optionDefault: body.optionDefault === undefined ? true : Boolean(body.optionDefault),
+          optionDescription: body.optionDescription ? String(body.optionDescription).trim().slice(0, 200) : undefined,
+          descriptionZh: body.descriptionZh ? String(body.descriptionZh).trim().slice(0, 200) : undefined,
+          descriptionEn: body.descriptionEn ? String(body.descriptionEn).trim().slice(0, 200) : undefined,
+          notes: body.notes ? String(body.notes).trim().slice(0, 600) : undefined,
+          attachmentAssetId:
+            typeof body.attachmentAssetId === "number" && Number.isInteger(body.attachmentAssetId) && body.attachmentAssetId > 0
+              ? body.attachmentAssetId
+              : undefined,
+          attachmentAssetName: body.attachmentAssetName ? String(body.attachmentAssetName).trim().slice(0, 220) : undefined,
+          attachmentReleaseTag: body.attachmentReleaseTag ? String(body.attachmentReleaseTag).trim().slice(0, 64) : undefined,
+          ownerOnly: isOwner(user) ? Boolean(body.ownerOnly) : false,
+          createdBy: user.displayName
+        });
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "draft_create",
+          summaryZh: `暫存未決定草稿「${created.name}」（${created.kind === "mod" ? "模組" : "資源包"}）`,
+          summaryEn: `Saved undecided draft "${created.name}" (${created.kind})`,
+          details: { id: created.id, kind: created.kind, ownerOnly: created.ownerOnly },
+          ownerOnly: created.ownerOnly
+        });
+
+        return json({ ok: true, item: created }, 201);
+      }
+
+      const draftMatch = path.match(/^\/api\/admin\/drafts\/([^/]+)$/);
+      if (draftMatch && (method === "PATCH" || method === "PUT")) {
+        const draftId = decodeURIComponent(draftMatch[1]).trim();
+        const existing = await getPackDraftById(env.PORTAL_KV, draftId);
+        if (!existing || (existing.ownerOnly && !isOwner(user))) {
+          return json({ error: "找不到此草稿項目 / Draft not found." }, 404);
+        }
+        const body = await readJsonBody<{
+          name?: string;
+          url?: string;
+          sourceType?: DraftSourceType;
+          side?: "both" | "client";
+          rpMode?: "auto" | "optional";
+          optionDefault?: boolean;
+          optionDescription?: string;
+          descriptionZh?: string;
+          descriptionEn?: string;
+          notes?: string;
+          ownerOnly?: boolean;
+        }>(request);
+        if (!body) return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+
+        if (body.ownerOnly !== undefined && !isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可切換草稿的僅 Owner 可見開關 / Forbidden: only Owner can toggle ownerOnly." },
+            403
+          );
+        }
+        if (body.url !== undefined && String(body.url).trim() && !validateSafeUrl(String(body.url).trim())) {
+          return json({ error: "請提供有效的 http(s) 連結 / Please provide a valid http(s) URL." }, 400);
+        }
+
+        const updated = await updatePackDraft(env.PORTAL_KV, draftId, {
+          ...(body.name !== undefined ? { name: String(body.name).trim().slice(0, 140) || existing.name } : {}),
+          ...(body.url !== undefined ? { url: String(body.url).trim() } : {}),
+          ...(body.sourceType !== undefined ? { sourceType: body.sourceType } : {}),
+          ...(body.side !== undefined && existing.kind === "mod"
+            ? { side: body.side === "client" ? "client" : "both" }
+            : {}),
+          ...(body.rpMode !== undefined && existing.kind === "resourcepack"
+            ? { rpMode: body.rpMode === "optional" ? "optional" : "auto" }
+            : {}),
+          ...(body.optionDefault !== undefined ? { optionDefault: Boolean(body.optionDefault) } : {}),
+          ...(body.optionDescription !== undefined
+            ? { optionDescription: String(body.optionDescription).trim().slice(0, 200) || undefined }
+            : {}),
+          ...(body.descriptionZh !== undefined
+            ? { descriptionZh: String(body.descriptionZh).trim().slice(0, 200) || undefined }
+            : {}),
+          ...(body.descriptionEn !== undefined
+            ? { descriptionEn: String(body.descriptionEn).trim().slice(0, 200) || undefined }
+            : {}),
+          ...(body.notes !== undefined ? { notes: String(body.notes).trim().slice(0, 600) || undefined } : {}),
+          ...(isOwner(user) && body.ownerOnly !== undefined ? { ownerOnly: Boolean(body.ownerOnly) } : {})
+        });
+        if (!updated) {
+          return json({ error: "找不到此草稿項目 / Draft not found." }, 404);
+        }
+
+        const isPrivateAudit = existing.ownerOnly || updated.ownerOnly;
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "draft_update",
+          summaryZh: `更新草稿「${updated.name}」`,
+          summaryEn: `Updated draft "${updated.name}"`,
+          details: { id: updated.id, ownerOnly: updated.ownerOnly },
+          ownerOnly: isPrivateAudit
+        });
+
+        return json({ ok: true, item: updated });
+      }
+
+      if (draftMatch && method === "DELETE") {
+        const draftId = decodeURIComponent(draftMatch[1]).trim();
+        const existing = await getPackDraftById(env.PORTAL_KV, draftId);
+        if (!existing || (existing.ownerOnly && !isOwner(user))) {
+          return json({ error: "找不到此草稿項目 / Draft not found." }, 404);
+        }
+
+        const keepAsset = url.searchParams.get("keepAsset") === "1";
+        let deletedAsset = false;
+        let alreadyMissing = false;
+        if (!keepAsset && typeof existing.attachmentAssetId === "number" && existing.attachmentAssetId > 0) {
+          const delRes = await deleteReleaseAsset(env, existing.attachmentAssetId);
+          deletedAsset = delRes.deleted;
+          alreadyMissing = delRes.alreadyMissing;
+        }
+        await deletePackDraft(env.PORTAL_KV, draftId);
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "draft_delete",
+          summaryZh: `刪除草稿「${existing.name}」${!keepAsset && existing.attachmentAssetId ? (deletedAsset ? "（已清理暫存附件）" : "（暫存附件已不存在）") : ""}`,
+          summaryEn: `Deleted draft "${existing.name}"${!keepAsset && existing.attachmentAssetId ? (deletedAsset ? " (staging asset cleaned)" : " (asset absent)") : ""}`,
+          details: { id: existing.id, deletedAsset, alreadyMissing, keepAsset },
+          ownerOnly: existing.ownerOnly
+        });
+
+        return json({ ok: true, deletedAsset, alreadyMissing });
+      }
+
       // Admin/Owner: trigger GitHub Actions multi-cloud external asset import (both direct console add & suggestion approval)
       if (path === "/api/admin/import-external" && method === "POST") {
         const body = await readJsonBody<{
@@ -1620,6 +2012,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           rpMode?: "auto" | "optional";
           side?: "both" | "client";
           optional?: boolean;
+          optionDefault?: boolean;
+          optionDescription?: string;
         }>(request);
 
         const assetUrl = String(body?.assetUrl || "").trim();
@@ -1642,7 +2036,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             : undefined;
         const rpMode = body?.rpMode === "optional" ? "optional" : "auto";
         const side = body?.side === "client" ? "client" : "both";
-        const optional = side === "client" ? Boolean(body?.optional) : false;
+        const optional =
+          assetType === "resourcepack" ? Boolean(body?.optional) : side === "client" ? Boolean(body?.optional) : false;
+        const optionDefault = body?.optionDefault === undefined ? true : Boolean(body.optionDefault);
+        const optionDescription =
+          typeof body?.optionDescription === "string" ? body.optionDescription.trim().slice(0, 200) : undefined;
 
         const dispatched = await triggerExternalAssetImportWorkflow(env, {
           assetUrl,
@@ -1652,7 +2050,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           requestedBy: user.displayName,
           rpMode,
           side,
-          optional
+          optional,
+          optionDefault,
+          optionDescription
         });
 
         await recordAuditAndNotify(env, ctx, user, {
@@ -1667,6 +2067,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             rpMode,
             side,
             optional,
+            optionDefault,
+            optionDescription,
             workflowUrl: dispatched.workflowUrl
           }
         });

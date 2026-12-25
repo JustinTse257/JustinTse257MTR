@@ -5,6 +5,7 @@ import type {
   ModrinthVersionOption,
   PackInventory,
   PublicUser,
+  SectionVisibilityState,
   SuggestionItem,
   SuggestionType
 } from "../../shared/types";
@@ -32,12 +33,14 @@ import {
   UploadIcon
 } from "./Icons";
 import { TargetVersionField } from "./TargetVersionField";
+import { VisibilityNoticeOverlay } from "./VisibilityNoticeOverlay";
 
 interface SuggestionsViewProps {
   lang: Lang;
   user: PublicUser | null;
   pack: PackInventory | null;
   suggestions: SuggestionItem[];
+  visibility?: SectionVisibilityState;
   loading: boolean;
   isOffline?: boolean;
   onRefreshSuggestions: () => void;
@@ -66,6 +69,7 @@ export function SuggestionsView({
   user,
   pack,
   suggestions,
+  visibility,
   loading,
   isOffline = false,
   onRefreshSuggestions,
@@ -552,6 +556,23 @@ export function SuggestionsView({
     if (tp === "resourcepack") return t.typeNewRp;
     return t.typeModUpdate;
   };
+
+  if (visibility && !visibility.visible) {
+    if (visibility.displayMode === "hidden") {
+      return null;
+    }
+    return (
+      <section className="card">
+        <VisibilityNoticeOverlay
+          lang={lang}
+          title={t.boardTitle}
+          messageZh={visibility.messageZh}
+          messageEn={visibility.messageEn}
+          variant="board"
+        />
+      </section>
+    );
+  }
 
   return (
     <div className="stack-lg">

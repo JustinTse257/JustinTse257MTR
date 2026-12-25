@@ -354,7 +354,10 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         hash: parsed.hash,
         hashFormat: parsed.hashFormat,
         modrinthProjectId: parsed.modrinthProjectId,
-        modrinthVersionId: parsed.modrinthVersionId
+        modrinthVersionId: parsed.modrinthVersionId,
+        optional: Boolean(parsed.optional),
+        optionalDefault: parsed.optionalDefault,
+        optionalDescription: parsed.optionalDescription
       };
     }
     const rawUrl = `https://justintse257.github.io/${env.GITHUB_REPO}/${p}`;
@@ -1054,6 +1057,8 @@ export async function triggerExternalAssetImportWorkflow(
     rpMode?: "auto" | "optional";
     side?: "both" | "client";
     optional?: boolean;
+    optionDefault?: boolean;
+    optionDescription?: string;
   }
 ): Promise<{ workflowUrl: string }> {
   const branch = env.GITHUB_BRANCH || "main";
@@ -1070,7 +1075,9 @@ export async function triggerExternalAssetImportWorkflow(
         requested_by: params.requestedBy,
         rp_mode: params.rpMode || "auto",
         mod_side: params.side || "both",
-        mod_optional: params.optional ? "true" : "false"
+        mod_optional: params.optional ? "true" : "false",
+        option_default: params.optionDefault === false ? "false" : "true",
+        option_description: (params.optionDescription || "").trim().slice(0, 200)
       }
     })
   });

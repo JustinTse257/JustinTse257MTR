@@ -195,11 +195,24 @@ export async function notifyAdminAuditLog(
     hkTime: string;
     summaryZh: string;
     summaryEn: string;
+    ownerOnly?: boolean;
   }
 ): Promise<boolean> {
   // Strictly send ONLY to private ADMIN_DISCORD_WEBHOOK_URL — never spam the public group
   const privateUrl = env.ADMIN_DISCORD_WEBHOOK_URL?.trim();
   if (!privateUrl) return false;
+
+  // Anti-leakage guardrail: visibility updates (and owner-only private draft actions) MUST only send generalized summaries
+  // — never expose targeted member display names, userIds, or allow/deny lists in Discord notifications.
+  let safeZh = entry.summaryZh;
+  let safeEn = entry.summaryEn;
+  if (entry.action === "visibility_update") {
+    safeZh = "更新了頁面可見度設定";
+    safeEn = "Updated page & section visibility settings";
+  } else if (entry.ownerOnly && entry.action.startsWith("draft_")) {
+    safeZh = "更新了草稿清單設定";
+    safeEn = "Updated draft list settings";
+  }
 
   const roleLabel = entry.actorRole === "owner" ? "主管理員 (Owner)" : "管理員 (Admin)";
   return postWebhook(privateUrl, {
@@ -211,8 +224,8 @@ export async function notifyAdminAuditLog(
         fields: [
           { name: "操作人 / Actor", value: `**${entry.actorName}** (${roleLabel})`, inline: true },
           { name: "香港時間 / Time (HKT)", value: entry.hkTime, inline: true },
-          { name: "變更摘要 (繁)", value: entry.summaryZh.slice(0, 900) },
-          { name: "Summary (EN)", value: entry.summaryEn.slice(0, 900) }
+          { name: "變更摘要 (繁)", value: safeZh.slice(0, 900) },
+          { name: "Summary (EN)", value: safeEn.slice(0, 900) }
         ],
         footer: { text: "JustinTse257MTR 伺服器 · Immutable Audit Log" }
       }

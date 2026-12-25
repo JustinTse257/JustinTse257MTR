@@ -20,6 +20,77 @@ export interface SessionResponse {
   user: PublicUser | null;
 }
 
+export type VisibilitySectionKey =
+  | "site_maintenance"
+  | "server_connection"
+  | "install_sync"
+  | "mods"
+  | "resourcepacks"
+  | "suggestions";
+
+export type VisibilityRole = "admin" | "approved" | "pending" | "guest";
+export type VisibilityDisplayMode = "notice" | "hidden";
+
+export interface VisibilityRuleRecord {
+  section: VisibilitySectionKey;
+  enabled: boolean;
+  displayMode: VisibilityDisplayMode;
+  messageZh: string;
+  messageEn: string;
+  allowedRoles: VisibilityRole[];
+  allowUserIds: string[];
+  denyUserIds: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type SectionVisibilityState =
+  | { visible: true }
+  | { visible: false; displayMode: "notice"; messageZh: string; messageEn: string }
+  | { visible: false; displayMode: "hidden" };
+
+export type VisibilityMap = Record<VisibilitySectionKey, SectionVisibilityState>;
+
+export interface AdminVisibilityItem {
+  section: VisibilitySectionKey;
+  enabled: boolean;
+  displayMode: VisibilityDisplayMode;
+  messageZh: string;
+  messageEn: string;
+  readOnly: boolean;
+  lockedNotice?: boolean;
+  allowedRoles?: VisibilityRole[];
+  allowUserIds?: string[];
+  denyUserIds?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type PackPublishState = "required" | "optional" | "draft";
+export type DraftSourceType = "modrinth" | "curseforge" | "url" | "upload";
+
+export interface PackDraftItem {
+  id: string;
+  kind: "mod" | "resourcepack";
+  name: string;
+  sourceType: DraftSourceType;
+  url: string;
+  side?: "both" | "client";
+  rpMode?: "auto" | "optional";
+  optionDefault?: boolean;
+  optionDescription?: string;
+  descriptionZh?: string;
+  descriptionEn?: string;
+  notes?: string;
+  attachmentAssetId?: number;
+  attachmentAssetName?: string;
+  attachmentReleaseTag?: string;
+  ownerOnly: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PortalConfig {
   siteNameZh: string;
   siteNameEn: string;
@@ -31,6 +102,7 @@ export interface PortalConfig {
   inviteRequired: boolean;
   repoUrl: string;
   aternosModsUrl: string;
+  visibility?: VisibilityMap;
 }
 
 export interface ServerConnectionRecord {
@@ -44,8 +116,12 @@ export interface ServerConnectionRecord {
 }
 
 export interface ServerConnectionResponse {
-  authorized: boolean;
-  hasAddress: boolean;
+  visible?: boolean;
+  displayMode?: VisibilityDisplayMode;
+  messageZh?: string;
+  messageEn?: string;
+  authorized?: boolean;
+  hasAddress?: boolean;
   address?: string;
   backupAddress?: string;
   noteZh?: string;
@@ -88,11 +164,22 @@ export interface PackResourcePackItem {
   hashFormat?: string;
   modrinthProjectId?: string;
   modrinthVersionId?: string;
+  optional?: boolean;
+  optionalDefault?: boolean;
+  optionalDescription?: string;
   descriptionZh?: string;
   descriptionEn?: string;
 }
 
 export interface PackInventory {
+  visible?: boolean;
+  displayMode?: VisibilityDisplayMode;
+  messageZh?: string;
+  messageEn?: string;
+  visibility?: {
+    mods: SectionVisibilityState;
+    resourcepacks: SectionVisibilityState;
+  };
   fetchedAt: string;
   cached: boolean;
   mods: PackModItem[];
@@ -155,6 +242,8 @@ export interface ExternalImportPayload {
   rpMode?: "auto" | "optional";
   side?: "both" | "client";
   optional?: boolean;
+  optionDefault?: boolean;
+  optionDescription?: string;
 }
 
 export interface ModrinthSearchHit {
@@ -327,6 +416,9 @@ export type BatchOperation =
       op: "url_add_rp_auto" | "url_add_rp_optional";
       url: string;
       name?: string;
+      optional?: boolean;
+      optional_default?: boolean;
+      optional_description?: string;
     }
   | {
       op: "url_add_mod";
@@ -341,6 +433,7 @@ export type BatchOperation =
       op: "set_optional";
       path: string;
       name?: string;
+      kind?: "mod" | "resourcepack";
       side?: "both" | "client" | "server";
       optional: boolean;
       default?: boolean;
@@ -376,6 +469,7 @@ export interface AuditLogEntry {
   summaryZh: string;
   summaryEn: string;
   details?: Record<string, unknown>;
+  ownerOnly?: boolean;
 }
 
 export interface AuditLogPageResponse {

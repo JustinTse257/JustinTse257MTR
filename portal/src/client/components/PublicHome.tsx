@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type {
   ChangelogItem,
   Lang,
@@ -6,7 +6,8 @@ import type {
   PortalConfig,
   PublicChangelogEntry,
   PublicUser,
-  ServerConnectionResponse
+  ServerConnectionResponse,
+  VisibilityMap
 } from "../../shared/types";
 import { api } from "../api";
 import { getDict } from "../i18n";
@@ -25,6 +26,7 @@ import {
   WindowsIcon
 } from "./Icons";
 import { LauncherGuideModal } from "./LauncherGuideModal";
+import { VisibilityNoticeOverlay } from "./VisibilityNoticeOverlay";
 
 interface PublicHomeProps {
   lang: Lang;
@@ -32,6 +34,7 @@ interface PublicHomeProps {
   config: PortalConfig;
   pack: PackInventory | null;
   serverInfo: ServerConnectionResponse | null;
+  visibility?: VisibilityMap;
   loading: boolean;
   isOffline?: boolean;
   onRefresh: () => void;
@@ -46,6 +49,7 @@ export function PublicHome({
   config,
   pack,
   serverInfo,
+  visibility,
   loading,
   isOffline = false,
   onRefresh,
@@ -58,6 +62,26 @@ export function PublicHome({
   const [filter, setFilter] = useState("");
   const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
   const [launcherGuideOpen, setLauncherGuideOpen] = useState(false);
+
+  const serverVis = visibility?.server_connection;
+  const installVis = visibility?.install_sync;
+  const modsVis = visibility?.mods || pack?.visibility?.mods;
+  const rpsVis = visibility?.resourcepacks || pack?.visibility?.resourcepacks;
+  const suggestionsVis = visibility?.suggestions;
+
+  const isServerHidden = Boolean(serverVis && !serverVis.visible && serverVis.displayMode === "hidden");
+  const isInstallHidden = Boolean(installVis && !installVis.visible && installVis.displayMode === "hidden");
+  const isModsHidden = Boolean(modsVis && !modsVis.visible && modsVis.displayMode === "hidden");
+  const isRpsHidden = Boolean(rpsVis && !rpsVis.visible && rpsVis.displayMode === "hidden");
+  const isSuggestionsHidden = Boolean(suggestionsVis && !suggestionsVis.visible && suggestionsVis.displayMode === "hidden");
+
+  useEffect(() => {
+    if (tab === "mods" && isModsHidden && !isRpsHidden) {
+      setTab("rps");
+    } else if (tab === "rps" && isRpsHidden && !isModsHidden) {
+      setTab("mods");
+    }
+  }, [tab, isModsHidden, isRpsHidden]);
   const isDevMode = user?.role === "owner" && Boolean(user.devMode);
   const [changelogMode, setChangelogMode] = useState<"summary" | "git">("summary");
   const effectiveChangelogMode: "summary" | "git" = isDevMode ? changelogMode : "summary";
@@ -151,274 +175,297 @@ export function PublicHome({
 
   return (
     <div className="stack-lg">
-      {/* Server Connection Address Card (RBAC-filtered on backend) */}
-      <section className="card server-addr-card">
-        <div className="server-addr-head">
-          <div className="server-addr-title-row">
-            <ServerIcon size={18} className="server-addr-icon" />
-            <h2 className="server-addr-title">
-              {lang === "zh" ? "伺服器連線位址" : "Server Connection Address"}
-            </h2>
-          </div>
-          <span className="server-ver-badge">
-            MC {config.mcVersion} · Fabric ≥ {config.fabricLoaderMin} · MTR {config.mtrVersion}
-          </span>
-        </div>
-
-        {!user ? (
-          <div className="server-addr-locked">
-            <div className="server-addr-locked-copy">
-              <LockIcon size={15} />
-              <span>
-                {lang === "zh"
-                  ? "登入並通過審核後即可查看伺服器連線位址"
-                  : "Sign in and get approved to view the server connection address."}
-              </span>
+      {/* Server Connection Address Card (Visibility + RBAC filtered on backend) */}
+      {!isServerHidden && (
+        <section className="card server-addr-card">
+          <div className="server-addr-head">
+            <div className="server-addr-title-row">
+              <ServerIcon size={18} className="server-addr-icon" />
+              <h2 className="server-addr-title">
+                {lang === "zh" ? "伺服器連線位址" : "Server Connection Address"}
+              </h2>
             </div>
-            <div className="row-gap wrap-row">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary btn-nowrap"
-                onClick={() => onOpenAuth("login")}
-              >
-                {t.authTabLogin}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary btn-nowrap"
-                onClick={() => onOpenAuth("register")}
-              >
-                {t.authTabRegister}
-              </button>
-            </div>
-          </div>
-        ) : !isVerified ? (
-          <div className="server-addr-pending">
-            <ClockIcon size={15} />
-            <span>
-              {lang === "zh"
-                ? "待管理員批核後顯示連線位址（你現已可先於下方安裝及同步模組）"
-                : "Server address will appear once an admin approves your account (you can already install & sync mods below)."}
+            <span className="server-ver-badge">
+              MC {config.mcVersion} · Fabric ≥ {config.fabricLoaderMin} · MTR {config.mtrVersion}
             </span>
           </div>
-        ) : (
-          <div className="stack-sm">
-            {serverInfo?.authorized && serverInfo.address ? (
-              <div className="server-addr-row">
-                <div className="server-addr-value-wrap">
-                  <span className="server-addr-label">{lang === "zh" ? "主連線位址" : "Primary Address"}</span>
-                  <code className="server-addr-code">{serverInfo.address}</code>
-                </div>
+
+          {serverVis && !serverVis.visible && serverVis.displayMode === "notice" ? (
+            <VisibilityNoticeOverlay
+              lang={lang}
+              messageZh={serverVis.messageZh}
+              messageEn={serverVis.messageEn}
+              variant="card"
+            />
+          ) : !user ? (
+            <div className="server-addr-locked">
+              <div className="server-addr-locked-copy">
+                <LockIcon size={15} />
+                <span>
+                  {lang === "zh"
+                    ? "登入並通過審核後即可查看伺服器連線位址"
+                    : "Sign in and get approved to view the server connection address."}
+                </span>
+              </div>
+              <div className="row-gap wrap-row">
                 <button
                   type="button"
                   className="btn btn-sm btn-primary btn-nowrap"
-                  onClick={() => onCopy(serverInfo.address!, lang === "zh" ? "伺服器位址" : "Server Address")}
+                  onClick={() => onOpenAuth("login")}
                 >
-                  <CopyIcon size={13} />
-                  <span>{t.copy}</span>
+                  {t.authTabLogin}
                 </button>
-              </div>
-            ) : (
-              <div className="server-addr-maintenance">
-                <InfoTipIcon size={15} />
-                <span>
-                  {lang === "zh"
-                    ? "連線位址維護中／暫未開放"
-                    : "Server address is currently under maintenance / unavailable."}
-                </span>
-              </div>
-            )}
-
-            {serverInfo?.authorized && serverInfo.backupAddress && (
-              <div className="server-addr-row server-addr-row-backup">
-                <div className="server-addr-value-wrap">
-                  <span className="server-addr-label">
-                    {lang === "zh" ? "備用／動態位址" : "Backup / Dynamic Address"}
-                  </span>
-                  <code className="server-addr-code server-addr-code-sm">{serverInfo.backupAddress}</code>
-                </div>
                 <button
                   type="button"
                   className="btn btn-sm btn-secondary btn-nowrap"
-                  onClick={() =>
-                    onCopy(serverInfo.backupAddress!, lang === "zh" ? "備用位址" : "Backup Address")
-                  }
+                  onClick={() => onOpenAuth("register")}
                 >
-                  <CopyIcon size={13} />
-                  <span>{t.copy}</span>
+                  {t.authTabRegister}
                 </button>
               </div>
-            )}
-
-            {(serverNote || (serverInfo?.authorized && serverInfo.helperUrl)) && (
-              <div className="server-addr-meta">
-                {serverNote && (
-                  <p className="tip-row muted-note">
-                    <InfoTipIcon size={14} className="tip-icon" />
-                    <span>{serverNote}</span>
-                  </p>
-                )}
-                {serverInfo?.authorized && serverInfo.helperUrl && (
-                  <a
-                    href={serverInfo.helperUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="chip-link"
-                  >
-                    <span>{lang === "zh" ? "開啟伺服器狀態／輔助連結" : "Open Server Helper Link"}</span>
-                    <ExternalLinkIcon size={12} />
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Hero & One-Line Install (login-gated for guests; visible to pending, approved, admin & owner) */}
-      <section className="card hero-card">
-        <div className="hero-top">
-          <div className="hero-copy">
-            <h2 className="hero-title">{t.heroTitle}</h2>
-            <p className="hero-subtitle">{t.heroSubtitle}</p>
-          </div>
-
-          <div className="version-specs">
-            <div className="spec-box">
-              <span className="spec-label">Minecraft</span>
-              <strong>{config.mcVersion}</strong>
             </div>
-            <div className="spec-box">
-              <span className="spec-label">Fabric Loader</span>
-              <strong>≥ {config.fabricLoaderMin}</strong>
+          ) : !isVerified ? (
+            <div className="server-addr-pending">
+              <ClockIcon size={15} />
+              <span>
+                {lang === "zh"
+                  ? "待管理員批核後顯示連線位址（你現已可先於下方安裝及同步模組）"
+                  : "Server address will appear once an admin approves your account (you can already install & sync mods below)."}
+              </span>
             </div>
-            <div className="spec-box spec-box-accent">
-              <span className="spec-label">MTR Core</span>
-              <strong>{config.mtrVersion}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div className="hero-pre-bar">
-          <p className="tip-row muted-note">
-            <InfoTipIcon size={15} className="tip-icon" />
-            <span>{t.closeLauncherTip}</span>
-          </p>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary btn-nowrap launcher-guide-trigger"
-            onClick={() => setLauncherGuideOpen(true)}
-          >
-            <BookOpenIcon size={14} />
-            <span>{t.launcherGuideBtn}</span>
-          </button>
-        </div>
-
-        {!user ? (
-          <div className="install-gate">
-            <div className="install-gate-copy">
-              <div className="install-gate-title-row">
-                <LockIcon size={16} className="install-gate-icon" />
-                <strong>{t.installGateTitle}</strong>
-              </div>
-              <p className="muted-note">{t.installGateDesc}</p>
-            </div>
-            <div className="row-gap wrap-row">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm btn-nowrap"
-                disabled={isOffline}
-                onClick={() => onOpenAuth("login")}
-              >
-                {t.authTabLogin}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm btn-nowrap"
-                disabled={isOffline}
-                onClick={() => onOpenAuth("register")}
-              >
-                {t.authTabRegister}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {user.status === "pending" && (
-              <div className="install-pending-bar">
-                <ClockIcon size={14} />
-                <span>{t.installPendingNote}</span>
-              </div>
-            )}
-            <div className="install-grid">
-              <div className="cmd-card">
-                <div className="cmd-header">
-                  <span className="cmd-title">
-                    <AppleIcon size={16} />
-                    <span>{t.macInstallLabel}</span>
-                  </span>
+          ) : (
+            <div className="stack-sm">
+              {serverInfo?.authorized && serverInfo.address ? (
+                <div className="server-addr-row">
+                  <div className="server-addr-value-wrap">
+                    <span className="server-addr-label">{lang === "zh" ? "主連線位址" : "Primary Address"}</span>
+                    <code className="server-addr-code">{serverInfo.address}</code>
+                  </div>
                   <button
                     type="button"
                     className="btn btn-sm btn-primary btn-nowrap"
-                    onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                    onClick={() => onCopy(serverInfo.address!, lang === "zh" ? "伺服器位址" : "Server Address")}
                   >
                     <CopyIcon size={13} />
                     <span>{t.copy}</span>
                   </button>
                 </div>
-                <pre className="cmd-code">
-                  <code>{config.macInstallCmd}</code>
-                </pre>
-                <details className="install-help">
-                  <summary className="install-help-summary">
-                    <span>{t.macHelpSummary}</span>
-                    <ChevronDownIcon size={14} className="details-chevron" />
-                  </summary>
-                  <ol className="install-help-steps">
-                    <li>{t.macHelpStep1}</li>
-                    <li>{t.macHelpStep2}</li>
-                  </ol>
-                </details>
-              </div>
-
-              <div className="cmd-card">
-                <div className="cmd-header">
-                  <span className="cmd-title">
-                    <WindowsIcon size={15} />
-                    <span>{t.winInstallLabel}</span>
+              ) : (
+                <div className="server-addr-maintenance">
+                  <InfoTipIcon size={15} />
+                  <span>
+                    {lang === "zh"
+                      ? "連線位址維護中／暫未開放"
+                      : "Server address is currently under maintenance / unavailable."}
                   </span>
+                </div>
+              )}
+
+              {serverInfo?.authorized && serverInfo.backupAddress && (
+                <div className="server-addr-row server-addr-row-backup">
+                  <div className="server-addr-value-wrap">
+                    <span className="server-addr-label">
+                      {lang === "zh" ? "備用／動態位址" : "Backup / Dynamic Address"}
+                    </span>
+                    <code className="server-addr-code server-addr-code-sm">{serverInfo.backupAddress}</code>
+                  </div>
                   <button
                     type="button"
-                    className="btn btn-sm btn-primary btn-nowrap"
-                    onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    onClick={() =>
+                      onCopy(serverInfo.backupAddress!, lang === "zh" ? "備用位址" : "Backup Address")
+                    }
                   >
                     <CopyIcon size={13} />
                     <span>{t.copy}</span>
                   </button>
                 </div>
-                <pre className="cmd-code">
-                  <code>{config.winInstallCmd}</code>
-                </pre>
-                <details className="install-help">
-                  <summary className="install-help-summary">
-                    <span>{t.winHelpSummary}</span>
-                    <ChevronDownIcon size={14} className="details-chevron" />
-                  </summary>
-                  <ol className="install-help-steps">
-                    <li>{t.winHelpStep1}</li>
-                    <li>{t.winHelpStep2}</li>
-                  </ol>
-                </details>
+              )}
+
+              {(serverNote || (serverInfo?.authorized && serverInfo.helperUrl)) && (
+                <div className="server-addr-meta">
+                  {serverNote && (
+                    <p className="tip-row muted-note">
+                      <InfoTipIcon size={14} className="tip-icon" />
+                      <span>{serverNote}</span>
+                    </p>
+                  )}
+                  {serverInfo?.authorized && serverInfo.helperUrl && (
+                    <a
+                      href={serverInfo.helperUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="chip-link"
+                    >
+                      <span>{lang === "zh" ? "開啟伺服器狀態／輔助連結" : "Open Server Helper Link"}</span>
+                      <ExternalLinkIcon size={12} />
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Hero & One-Line Install (Visibility + login-gated) */}
+      {!isInstallHidden && (
+        <section className="card hero-card">
+          <div className="hero-top">
+            <div className="hero-copy">
+              <h2 className="hero-title">{t.heroTitle}</h2>
+              <p className="hero-subtitle">{t.heroSubtitle}</p>
+            </div>
+
+            <div className="version-specs">
+              <div className="spec-box">
+                <span className="spec-label">Minecraft</span>
+                <strong>{config.mcVersion}</strong>
+              </div>
+              <div className="spec-box">
+                <span className="spec-label">Fabric Loader</span>
+                <strong>≥ {config.fabricLoaderMin}</strong>
+              </div>
+              <div className="spec-box spec-box-accent">
+                <span className="spec-label">MTR Core</span>
+                <strong>{config.mtrVersion}</strong>
               </div>
             </div>
-          </>
-        )}
-      </section>
+          </div>
+
+          {installVis && !installVis.visible && installVis.displayMode === "notice" ? (
+            <VisibilityNoticeOverlay
+              lang={lang}
+              messageZh={installVis.messageZh}
+              messageEn={installVis.messageEn}
+              variant="commands"
+            />
+          ) : (
+            <>
+              <div className="hero-pre-bar">
+                <p className="tip-row muted-note">
+                  <InfoTipIcon size={15} className="tip-icon" />
+                  <span>{t.closeLauncherTip}</span>
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap launcher-guide-trigger"
+                  onClick={() => setLauncherGuideOpen(true)}
+                >
+                  <BookOpenIcon size={14} />
+                  <span>{t.launcherGuideBtn}</span>
+                </button>
+              </div>
+
+              {!user ? (
+                <div className="install-gate">
+                  <div className="install-gate-copy">
+                    <div className="install-gate-title-row">
+                      <LockIcon size={16} className="install-gate-icon" />
+                      <strong>{t.installGateTitle}</strong>
+                    </div>
+                    <p className="muted-note">{t.installGateDesc}</p>
+                  </div>
+                  <div className="row-gap wrap-row">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm btn-nowrap"
+                      disabled={isOffline}
+                      onClick={() => onOpenAuth("login")}
+                    >
+                      {t.authTabLogin}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-nowrap"
+                      disabled={isOffline}
+                      onClick={() => onOpenAuth("register")}
+                    >
+                      {t.authTabRegister}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {user.status === "pending" && (
+                    <div className="install-pending-bar">
+                      <ClockIcon size={14} />
+                      <span>{t.installPendingNote}</span>
+                    </div>
+                  )}
+                  <div className="install-grid">
+                    <div className="cmd-card">
+                      <div className="cmd-header">
+                        <span className="cmd-title">
+                          <AppleIcon size={16} />
+                          <span>{t.macInstallLabel}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary btn-nowrap"
+                          onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                        >
+                          <CopyIcon size={13} />
+                          <span>{t.copy}</span>
+                        </button>
+                      </div>
+                      <pre className="cmd-code">
+                        <code>{config.macInstallCmd}</code>
+                      </pre>
+                      <details className="install-help">
+                        <summary className="install-help-summary">
+                          <span>{t.macHelpSummary}</span>
+                          <ChevronDownIcon size={14} className="details-chevron" />
+                        </summary>
+                        <ol className="install-help-steps">
+                          <li>{t.macHelpStep1}</li>
+                          <li>{t.macHelpStep2}</li>
+                        </ol>
+                      </details>
+                    </div>
+
+                    <div className="cmd-card">
+                      <div className="cmd-header">
+                        <span className="cmd-title">
+                          <WindowsIcon size={15} />
+                          <span>{t.winInstallLabel}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary btn-nowrap"
+                          onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
+                        >
+                          <CopyIcon size={13} />
+                          <span>{t.copy}</span>
+                        </button>
+                      </div>
+                      <pre className="cmd-code">
+                        <code>{config.winInstallCmd}</code>
+                      </pre>
+                      <details className="install-help">
+                        <summary className="install-help-summary">
+                          <span>{t.winHelpSummary}</span>
+                          <ChevronDownIcon size={14} className="details-chevron" />
+                        </summary>
+                        <ol className="install-help-steps">
+                          <li>{t.winHelpStep1}</li>
+                          <li>{t.winHelpStep2}</li>
+                        </ol>
+                      </details>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       <LauncherGuideModal
         open={launcherGuideOpen}
         lang={lang}
         config={config}
+        hideSuggestionsLink={isSuggestionsHidden}
         onClose={() => setLauncherGuideOpen(false)}
         onCopy={onCopy}
         onGoSuggestions={onGoSuggestions}
@@ -444,157 +491,226 @@ export function PublicHome({
         </div>
       </details>
 
-      {/* Live Mods & Resource Packs Inventory */}
-      <section className="card">
-        <div className="section-toolbar pack-toolbar">
-          <div className="tablist pack-tablist" role="tablist" aria-label="Pack Inventory">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "mods"}
-              className={`tab-btn ${tab === "mods" ? "active" : ""}`}
-              onClick={() => setTab("mods")}
-            >
-              <span>{t.tabMods}</span>
-              <span className="count-pill">{pack?.mods.length ?? 0}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "rps"}
-              className={`tab-btn ${tab === "rps" ? "active" : ""}`}
-              onClick={() => setTab("rps")}
-            >
-              <span>{t.tabRps}</span>
-              <span className="count-pill">{pack?.resourcePacks.length ?? 0}</span>
-            </button>
-          </div>
-
-          <div className="toolbar-actions pack-toolbar-actions">
-            <input
-              type="search"
-              className="input input-sm pack-search-input"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder={t.searchFilterPlaceholder}
-              aria-label={t.searchFilterPlaceholder}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost btn-nowrap"
-              onClick={onRefresh}
-              disabled={loading}
-            >
-              <RefreshIcon size={13} />
-              <span>{loading ? t.loading : t.refresh}</span>
-            </button>
-          </div>
-        </div>
-
-        {loading && !pack ? (
-          <div className="empty-state">{t.loading}</div>
-        ) : tab === "mods" ? (
-          <div className="inventory-grid">
-            {filteredMods.map((mod) => {
-              const desc = lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
-              const isExpanded = Boolean(expandedDesc[mod.path]);
-              return (
-                <article key={mod.path} className="item-card">
-                  <div className="item-card-top">
-                    <h3 className="item-name">{mod.name}</h3>
-                    <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
-                      {mod.side === "client" ? t.sideClient : t.sideBoth}
-                    </span>
-                  </div>
-                  {desc && (
-                    <button
-                      type="button"
-                      className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
-                      aria-expanded={isExpanded}
-                      onClick={() => toggleDesc(mod.path)}
-                      title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
-                    >
-                      {desc}
-                    </button>
+      {/* Live Mods & Resource Packs Inventory (respects independent mods & resourcepacks visibility) */}
+      {!(isModsHidden && isRpsHidden) && (
+        <section className="card">
+          <div className="section-toolbar pack-toolbar">
+            <div className="tablist pack-tablist" role="tablist" aria-label="Pack Inventory">
+              {!isModsHidden && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "mods"}
+                  className={`tab-btn ${tab === "mods" ? "active" : ""}`}
+                  onClick={() => setTab("mods")}
+                >
+                  <span>{t.tabMods}</span>
+                  {(!modsVis || modsVis.visible) && (
+                    <span className="count-pill">{pack?.mods.length ?? 0}</span>
                   )}
-                  <div className="item-card-bottom">
-                    <div className="item-bottom-left">
-                      <span className="version-tag" title={mod.filename}>
-                        {mod.versionLabel}
-                      </span>
-                      {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
-                      {mod.side === "client" && mod.optional && (
-                        <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
-                          {t.optionalModBadge}
+                </button>
+              )}
+              {!isRpsHidden && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "rps"}
+                  className={`tab-btn ${tab === "rps" ? "active" : ""}`}
+                  onClick={() => setTab("rps")}
+                >
+                  <span>{t.tabRps}</span>
+                  {(!rpsVis || rpsVis.visible) && (
+                    <span className="count-pill">{pack?.resourcePacks.length ?? 0}</span>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {((tab === "mods" && (!modsVis || modsVis.visible)) ||
+              (tab === "rps" && (!rpsVis || rpsVis.visible))) && (
+              <div className="toolbar-actions pack-toolbar-actions">
+                <input
+                  type="search"
+                  className="input input-sm pack-search-input"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder={t.searchFilterPlaceholder}
+                  aria-label={t.searchFilterPlaceholder}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-nowrap"
+                  onClick={onRefresh}
+                  disabled={loading}
+                >
+                  <RefreshIcon size={13} />
+                  <span>{loading ? t.loading : t.refresh}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {tab === "mods" ? (
+            modsVis && !modsVis.visible && modsVis.displayMode === "notice" ? (
+              <VisibilityNoticeOverlay
+                lang={lang}
+                messageZh={modsVis.messageZh}
+                messageEn={modsVis.messageEn}
+                variant="grid"
+              />
+            ) : loading && !pack ? (
+              <div className="empty-state">{t.loading}</div>
+            ) : (
+              <div className="inventory-grid">
+                {filteredMods.map((mod) => {
+                  const desc = lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
+                  const isExpanded = Boolean(expandedDesc[mod.path]);
+                  return (
+                    <article key={mod.path} className="item-card">
+                      <div className="item-card-top">
+                        <h3 className="item-name">{mod.name}</h3>
+                        <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
+                          {mod.side === "client" ? t.sideClient : t.sideBoth}
                         </span>
+                      </div>
+                      {desc && (
+                        <button
+                          type="button"
+                          className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleDesc(mod.path)}
+                          title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                        >
+                          {desc}
+                        </button>
                       )}
-                    </div>
-                    <a
-                      href={mod.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-link link-nowrap item-source-link"
-                    >
-                      <span>{t.sourceLink}</span>
-                      <ExternalLinkIcon size={12} />
-                    </a>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : filteredRps.length === 0 ? (
-          <div className="empty-state">
-            <p>{t.noRpsYet}</p>
-          </div>
-        ) : (
-          <div className="inventory-grid">
-            {filteredRps.map((rp) => {
-              const desc = lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
-              const isExpanded = Boolean(expandedDesc[rp.path]);
-              return (
-                <article key={rp.path} className="item-card">
-                  <div className="item-card-top">
-                    <h3 className="item-name">{rp.name}</h3>
-                    <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                      {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
-                    </span>
-                  </div>
-                  {desc && (
-                    <button
-                      type="button"
-                      className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
-                      aria-expanded={isExpanded}
-                      onClick={() => toggleDesc(rp.path)}
-                      title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
-                    >
-                      {desc}
-                    </button>
-                  )}
-                  <div className="item-card-bottom">
-                    <div className="item-bottom-left">
-                      <span className="version-tag" title={rp.filename}>
-                        {rp.filename.replace(/\.zip$/i, "")}
+                      {mod.side === "client" && mod.optional && mod.optionalDescription && (
+                        <p className="item-option-note">
+                          <strong>unsup:</strong> {mod.optionalDescription}
+                        </p>
+                      )}
+                      <div className="item-card-bottom">
+                        <div className="item-bottom-left">
+                          <span className="version-tag" title={mod.filename}>
+                            {mod.versionLabel}
+                          </span>
+                          {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
+                          {mod.side === "client" && mod.optional && (
+                            <>
+                              <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
+                                {t.optionalModBadge}
+                              </span>
+                              <span className="badge badge-neutral">
+                                {mod.optionalDefault !== false
+                                  ? lang === "zh"
+                                    ? "預設勾選"
+                                    : "Default: ON"
+                                  : lang === "zh"
+                                    ? "預設不勾"
+                                    : "Default: OFF"}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <a
+                          href={mod.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-link link-nowrap item-source-link"
+                        >
+                          <span>{t.sourceLink}</span>
+                          <ExternalLinkIcon size={12} />
+                        </a>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )
+          ) : rpsVis && !rpsVis.visible && rpsVis.displayMode === "notice" ? (
+            <VisibilityNoticeOverlay
+              lang={lang}
+              messageZh={rpsVis.messageZh}
+              messageEn={rpsVis.messageEn}
+              variant="grid"
+            />
+          ) : loading && !pack ? (
+            <div className="empty-state">{t.loading}</div>
+          ) : filteredRps.length === 0 ? (
+            <div className="empty-state">
+              <p>{t.noRpsYet}</p>
+            </div>
+          ) : (
+            <div className="inventory-grid">
+              {filteredRps.map((rp) => {
+                const desc = lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
+                const isExpanded = Boolean(expandedDesc[rp.path]);
+                return (
+                  <article key={rp.path} className="item-card">
+                    <div className="item-card-top">
+                      <h3 className="item-name">{rp.name}</h3>
+                      <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                        {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                       </span>
                     </div>
-                    <a
-                      href={rp.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-link link-nowrap item-source-link"
-                    >
-                      <span>{t.sourceLink}</span>
-                      <ExternalLinkIcon size={12} />
-                    </a>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                    {desc && (
+                      <button
+                        type="button"
+                        className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleDesc(rp.path)}
+                        title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                      >
+                        {desc}
+                      </button>
+                    )}
+                    {rp.optional && rp.optionalDescription && (
+                      <p className="item-option-note">
+                        <strong>unsup:</strong> {rp.optionalDescription}
+                      </p>
+                    )}
+                    <div className="item-card-bottom">
+                      <div className="item-bottom-left">
+                        <span className="version-tag" title={rp.filename}>
+                          {rp.filename.replace(/\.zip$/i, "")}
+                        </span>
+                        {rp.optional && (
+                          <>
+                            <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
+                              {t.optionalModBadge}
+                            </span>
+                            <span className="badge badge-neutral">
+                              {rp.optionalDefault !== false
+                                ? lang === "zh"
+                                  ? "預設勾選"
+                                  : "Default: ON"
+                                : lang === "zh"
+                                  ? "預設不勾"
+                                  : "Default: OFF"}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <a
+                        href={rp.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-link link-nowrap item-source-link"
+                      >
+                        <span>{t.sourceLink}</span>
+                        <ExternalLinkIcon size={12} />
+                      </a>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* Collapsible Plain-Language Changelog (Git commits gated behind owner Developer Mode) */}
+      {/* Collapsible Plain-Language Changelog (hidden when both mods & resourcepacks are masked) */}
+      {!(modsVis && !modsVis.visible && rpsVis && !rpsVis.visible) && (
       <details
         className="card faq-card"
         onToggle={(e) => {
@@ -728,6 +844,7 @@ export function PublicHome({
           )}
         </div>
       </details>
+      )}
     </div>
   );
 }

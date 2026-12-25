@@ -43,9 +43,19 @@ on:
           - both
           - client
       mod_optional:
-        description: '純客戶端模組是否設為可選（true / false）'
+        description: '純客戶端模組或資源包是否設為可選（true / false）'
         required: false
         default: 'false'
+        type: string
+      option_default:
+        description: '可選項目於 unsup 彈窗是否預設勾選（true / false）'
+        required: false
+        default: 'true'
+        type: string
+      option_description:
+        description: '可選項目顯示於 unsup 彈窗的簡短說明'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -256,6 +266,8 @@ jobs:
           RP_MODE: ${{ github.event.inputs.rp_mode }}
           MOD_SIDE: ${{ github.event.inputs.mod_side }}
           MOD_OPTIONAL: ${{ github.event.inputs.mod_optional }}
+          OPTION_DEFAULT: ${{ github.event.inputs.option_default }}
+          OPTION_DESCRIPTION: ${{ github.event.inputs.option_description }}
         run: |
           set -euo pipefail
           export PATH="$(go env GOPATH)/bin:$PATH"
@@ -288,6 +300,8 @@ jobs:
           rp_mode = os.environ.get("RP_MODE", "auto")
           mod_side = os.environ.get("MOD_SIDE", "both")
           mod_optional = os.environ.get("MOD_OPTIONAL", "false").lower() == "true"
+          option_default = os.environ.get("OPTION_DEFAULT", "true").lower() != "false"
+          option_desc = re.sub(r"[\r\n\t]+", " ", os.environ.get("OPTION_DESCRIPTION", "")).strip()[:200]
           display_name = os.environ["VERIFIED_DISPLAY_NAME"]
           download_url = os.environ["DOWNLOAD_URL"]
 
@@ -305,18 +319,27 @@ jobs:
           after = {p: os.path.getmtime(p) for p in glob.glob(os.path.join(folder, "*.pw.toml"))}
           changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
 
-          if asset_type == "mod":
-              for pw_p in changed:
-                  text = open(pw_p, "r", encoding="utf-8").read()
+          for pw_p in changed:
+              text = open(pw_p, "r", encoding="utf-8").read()
+              if asset_type == "mod":
                   if re.search(r'(?m)^side\s*=\s*"[^"]*"', text):
                       text = re.sub(r'(?m)^side\s*=\s*"[^"]*"', f'side = "{mod_side}"', text, count=1)
                   else:
                       text = f'side = "{mod_side}"\n' + text
-                  if mod_side == "client" and mod_optional:
-                      text = re.sub(r'(?ms)(?:^|\n)\[option\]\n.*?(?=\n\[[^\]]+\]|\Z)', '', text).rstrip() + "\n"
-                      text += "\n[option]\noptional = true\ndefault = true\n"
-                  with open(pw_p, "w", encoding="utf-8") as f:
-                      f.write(text)
+              allow_opt = (asset_type == "resourcepack" and mod_optional) or (asset_type == "mod" and mod_side == "client" and mod_optional)
+              if allow_opt:
+                  text = re.sub(r'(?ms)(?:^|\n)\[option\]\n.*?(?=\n\[[^\]]+\]|\Z)', '', text).rstrip() + "\n"
+                  lines = [
+                      "",
+                      "[option]",
+                      "optional = true",
+                      f"default = {'true' if option_default else 'false'}",
+                  ]
+                  if option_desc:
+                      lines.append(f"description = {json.dumps(option_desc, ensure_ascii=False)}")
+                  text += "\n".join(lines) + "\n"
+              with open(pw_p, "w", encoding="utf-8") as f:
+                  f.write(text)
           PY
 
           packwiz refresh

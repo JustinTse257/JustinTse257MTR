@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.3.0";
+export const CURRENT_PORTAL_VERSION = "v1.4.0";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.4.0",
+    date: "2026-12",
+    titleZh: "逐頁權限可見度遮蓋與三態上架管理",
+    titleEn: "Per-Section Visibility Masking & 3-State Mod/Pack Publishing",
+    itemsZh: [
+      "新增逐頁／逐區塊獨立權限可見度系統（全站維護、連線位址、一鍵同步、模組、資源包、建議板），支援「提示鎖定（模糊假骨架＋磨砂玻璃卡）」與「直接隱藏」雙模式，前後端同步攔截並零真實資料洩漏。",
+      "強化 Owner vs Admin 分權隱形隔離、個別成員黑／白名單優先判定、Owner 專屬審計日誌過濾及泛化 Discord 通知摘要。",
+      "升級模組與資源包「三態上架管理」（必定／可選／未決定草稿），完整支援 Packwiz [option] 寫入與解析、前端可選說明顯示，以及獨立於待發佈隊列的 KV 草稿區與 Owner 私密草稿開關。",
+      "於啟動器安裝指南補上防重複模組衝突小貼士，引導玩家直接於 unsup 彈窗勾選內建或可選優化模組。"
+    ],
+    itemsEn: [
+      "Added per-page & per-section visibility controls (Site Maintenance, Server Connection, Sync Instructions, Mods, Resource Packs, Suggestions) with Notice Lock (blurred decorative skeleton + glassmorphism card) and Hidden modes enforced across both backend APIs and UI with zero data leakage.",
+      "Hardened Owner vs Admin stealth isolation, per-user allowlist/denylist precedence, owner-only audit log filtering, and generalized Discord webhook summaries.",
+      "Introduced 3-state publishing (Required / Optional / Undecided Drafts) with full Packwiz [option] TOML generation & parsing, frontend optional badges/notes, and a KV-backed Drafts area isolated from batch publishing with an Owner-only privacy toggle.",
+      "Added a duplicate-mod conflict tip in the Launcher Installation Guide reminding players to select built-in or optional optimization mods directly in the unsup launch popup."
+    ]
+  },
   {
     version: "v1.3.0",
     date: "2026-12",

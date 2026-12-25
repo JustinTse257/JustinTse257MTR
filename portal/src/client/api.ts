@@ -323,5 +323,102 @@ export const api = {
     req<{ ok: boolean; triggered: boolean; workflowUrl: string }>("/api/admin/import-external", {
       method: "POST",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  adminListVisibility: () =>
+    req<{ sections: import("../shared/types").AdminVisibilityItem[]; isOwner: boolean }>("/api/admin/visibility"),
+
+  adminUpdateVisibility: (
+    section: import("../shared/types").VisibilitySectionKey,
+    patch: {
+      enabled?: boolean;
+      displayMode?: import("../shared/types").VisibilityDisplayMode;
+      messageZh?: string;
+      messageEn?: string;
+      allowedRoles?: import("../shared/types").VisibilityRole[];
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+    }
+  ) =>
+    req<{ ok: boolean; sections: import("../shared/types").AdminVisibilityItem[] }>(
+      `/api/admin/visibility/${encodeURIComponent(section)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(patch)
+      }
+    ),
+
+  adminListDrafts: () =>
+    req<{ items: import("../shared/types").PackDraftItem[] }>("/api/admin/drafts"),
+
+  adminUploadDraftFile: (file: File) =>
+    req<{
+      ok: boolean;
+      downloadUrl: string;
+      assetName: string;
+      assetId?: number;
+      releaseTag: string;
+      releaseUrl: string;
+    }>("/api/admin/drafts/upload", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Upload-Filename": encodeURIComponent(file.name)
+      },
+      body: file
+    }),
+
+  adminCreateDraft: (payload: {
+    kind: "mod" | "resourcepack";
+    name: string;
+    sourceType?: import("../shared/types").DraftSourceType;
+    url?: string;
+    side?: "both" | "client";
+    rpMode?: "auto" | "optional";
+    optionDefault?: boolean;
+    optionDescription?: string;
+    descriptionZh?: string;
+    descriptionEn?: string;
+    notes?: string;
+    attachmentAssetId?: number;
+    attachmentAssetName?: string;
+    attachmentReleaseTag?: string;
+    ownerOnly?: boolean;
+  }) =>
+    req<{ ok: boolean; item: import("../shared/types").PackDraftItem }>("/api/admin/drafts", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  adminUpdateDraft: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      url: string;
+      sourceType: import("../shared/types").DraftSourceType;
+      side: "both" | "client";
+      rpMode: "auto" | "optional";
+      optionDefault: boolean;
+      optionDescription: string;
+      descriptionZh: string;
+      descriptionEn: string;
+      notes: string;
+      ownerOnly: boolean;
+    }>
+  ) =>
+    req<{ ok: boolean; item: import("../shared/types").PackDraftItem }>(
+      `/api/admin/drafts/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch)
+      }
+    ),
+
+  adminDeleteDraft: (id: string, keepAsset = false) =>
+    req<{ ok: boolean; deletedAsset: boolean; alreadyMissing: boolean }>(
+      `/api/admin/drafts/${encodeURIComponent(id)}${keepAsset ? "?keepAsset=1" : ""}`,
+      {
+        method: "DELETE"
+      }
+    )
 };

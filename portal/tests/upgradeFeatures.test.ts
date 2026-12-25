@@ -92,14 +92,16 @@ describe("Frontend UX & Android File Input Static Checks", () => {
     }
   });
 
-  it("reorders homepage hero bar, moves Fabric Installer into guide modal, ships Account Dropdown & subtle v1.3.0 changelog", () => {
+  it("reorders homepage hero bar, moves Fabric Installer into guide modal, ships Account Dropdown, anti-conflict tip & subtle v1.4.0 changelog", () => {
     expect(publicHomeSource).toContain("hero-pre-bar");
     expect(publicHomeSource).not.toContain("launcher-links-groups");
     expect(launcherGuideSource).toContain("https://fabricmc.net/use/installer/");
+    expect(launcherGuideSource).toContain("Sodium");
+    expect(launcherGuideSource).toContain("unsup");
     expect(appSource).toContain("account-dropdown");
     expect(appSource).toContain("footer-version-btn");
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.3.0");
-    expect(PORTAL_CHANGELOG.length).toBeGreaterThanOrEqual(3);
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.4.0");
+    expect(PORTAL_CHANGELOG.length).toBeGreaterThanOrEqual(4);
   });
 });
 

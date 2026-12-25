@@ -563,6 +563,7 @@ export async function appendAuditLog(
     summaryZh: string;
     summaryEn: string;
     details?: Record<string, unknown>;
+    ownerOnly?: boolean;
   }
 ): Promise<import("../shared/types").AuditLogEntry> {
   const now = new Date().toISOString();
@@ -575,7 +576,8 @@ export async function appendAuditLog(
     action: input.action,
     summaryZh: input.summaryZh,
     summaryEn: input.summaryEn,
-    details: input.details
+    details: input.details,
+    ...(input.ownerOnly ? { ownerOnly: true } : {})
   };
 
   let existing: import("../shared/types").AuditLogEntry[] = [];
@@ -600,7 +602,8 @@ export async function appendAuditLog(
 export async function listAuditLogs(
   kv: KVNamespace,
   offset = 0,
-  limit = 20
+  limit = 20,
+  options?: { includeOwnerOnly?: boolean }
 ): Promise<import("../shared/types").AuditLogPageResponse> {
   const safeOffset = Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0));
   const safeLimit = Math.min(50, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 20)));
@@ -614,13 +617,14 @@ export async function listAuditLogs(
       all = [];
     }
   }
-  const items = all.slice(safeOffset, safeOffset + safeLimit);
+  const visible = options?.includeOwnerOnly ? all : all.filter((entry) => entry.ownerOnly !== true);
+  const items = visible.slice(safeOffset, safeOffset + safeLimit);
   return {
     items,
-    total: all.length,
+    total: visible.length,
     offset: safeOffset,
     limit: safeLimit,
-    hasMore: safeOffset + items.length < all.length
+    hasMore: safeOffset + items.length < visible.length
   };
 }
 
@@ -1120,4 +1124,115 @@ export async function checkDailySuggestionUploadLimit(
     dateKey
   };
 }
+
+// ─── Undecided / Draft Mods & Resource Packs (Isolated in PORTAL_KV) ────────
+
+const PACK_DRAFTS_KEY = "admin:pack_drafts:v1";
+const MAX_PACK_DRAFTS = 200;
+
+async function readPackDraftsRaw(kv: KVNamespace): Promise<import("../shared/types").PackDraftItem[]> {
+  const raw = await kv.get(PACK_DRAFTS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as import("../shared/types").PackDraftItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listPackDrafts(
+  kv: KVNamespace,
+  options?: { includeOwnerOnly?: boolean }
+): Promise<import("../shared/types").PackDraftItem[]> {
+  const all = await readPackDraftsRaw(kv);
+  const filtered = options?.includeOwnerOnly ? all : all.filter((d) => d.ownerOnly !== true);
+  return filtered.sort((a, b) => (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || ""));
+}
+
+export async function getPackDraftById(
+  kv: KVNamespace,
+  id: string
+): Promise<import("../shared/types").PackDraftItem | null> {
+  const all = await readPackDraftsRaw(kv);
+  return all.find((d) => d.id === id) || null;
+}
+
+export async function createPackDraft(
+  kv: KVNamespace,
+  input: Omit<import("../shared/types").PackDraftItem, "id" | "createdAt" | "updatedAt">
+): Promise<import("../shared/types").PackDraftItem> {
+  const now = new Date().toISOString();
+  const item: import("../shared/types").PackDraftItem = {
+    ...input,
+    id: crypto.randomUUID(),
+    ownerOnly: Boolean(input.ownerOnly),
+    createdAt: now,
+    updatedAt: now
+  };
+  let all = await readPackDraftsRaw(kv);
+  all.unshift(item);
+  if (all.length > MAX_PACK_DRAFTS) {
+    all = all.slice(0, MAX_PACK_DRAFTS);
+  }
+  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  return item;
+}
+
+export async function updatePackDraft(
+  kv: KVNamespace,
+  id: string,
+  patch: Partial<
+    Pick<
+      import("../shared/types").PackDraftItem,
+      | "name"
+      | "url"
+      | "sourceType"
+      | "side"
+      | "rpMode"
+      | "optionDefault"
+      | "optionDescription"
+      | "descriptionZh"
+      | "descriptionEn"
+      | "notes"
+      | "ownerOnly"
+    >
+  >
+): Promise<import("../shared/types").PackDraftItem | null> {
+  const all = await readPackDraftsRaw(kv);
+  const idx = all.findIndex((d) => d.id === id);
+  if (idx === -1) return null;
+  const cur = all[idx];
+  const updated: import("../shared/types").PackDraftItem = {
+    ...cur,
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.url !== undefined ? { url: patch.url } : {}),
+    ...(patch.sourceType !== undefined ? { sourceType: patch.sourceType } : {}),
+    ...(patch.side !== undefined ? { side: patch.side } : {}),
+    ...(patch.rpMode !== undefined ? { rpMode: patch.rpMode } : {}),
+    ...(patch.optionDefault !== undefined ? { optionDefault: patch.optionDefault } : {}),
+    ...(patch.optionDescription !== undefined ? { optionDescription: patch.optionDescription } : {}),
+    ...(patch.descriptionZh !== undefined ? { descriptionZh: patch.descriptionZh } : {}),
+    ...(patch.descriptionEn !== undefined ? { descriptionEn: patch.descriptionEn } : {}),
+    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+    ...(patch.ownerOnly !== undefined ? { ownerOnly: Boolean(patch.ownerOnly) } : {}),
+    updatedAt: new Date().toISOString()
+  };
+  all[idx] = updated;
+  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  return updated;
+}
+
+export async function deletePackDraft(
+  kv: KVNamespace,
+  id: string
+): Promise<import("../shared/types").PackDraftItem | null> {
+  const all = await readPackDraftsRaw(kv);
+  const idx = all.findIndex((d) => d.id === id);
+  if (idx === -1) return null;
+  const [removed] = all.splice(idx, 1);
+  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  return removed;
+}
+
 

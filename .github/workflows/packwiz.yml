@@ -132,9 +132,10 @@ jobs:
 
           def set_pw_option(pw_path: str, optional: bool, default_val: bool = True, description: str = "") -> None:
               if not os.path.isfile(pw_path):
-                  raise FileNotFoundError(f"Mod metafile not found: {pw_path}")
+                  raise FileNotFoundError(f"Packwiz metafile not found: {pw_path}")
+              is_mod = pw_path.replace("\\", "/").startswith("mods/")
               cur_side = get_pw_side(pw_path)
-              if optional and cur_side != "client":
+              if is_mod and optional and cur_side != "client":
                   raise ValueError(f"Only side='client' mods can be optional (got side={cur_side!r} for {pw_path})")
               text = open(pw_path, "r", encoding="utf-8").read()
               # Strip existing [option] section cleanly (until next [section] header or EOF)
@@ -146,7 +147,7 @@ jobs:
                       "optional = true",
                       f"default = {'true' if default_val else 'false'}"
                   ]
-                  desc_clean = str(description or "").strip()
+                  desc_clean = re.sub(r"[\r\n\t]+", " ", str(description or "")).strip()[:200]
                   if desc_clean:
                       lines.append(f"description = {json.dumps(desc_clean, ensure_ascii=False)}")
                   cleaned = cleaned.rstrip() + "\n" + "\n".join(lines) + "\n"
@@ -224,17 +225,16 @@ jobs:
                   run_cmd(cmd)
                   after = snapshot_folder(target_folder)
                   changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
-                  if target_folder == "mods":
-                      for pw_p in changed:
-                          if side:
-                              set_pw_side(pw_p, str(side))
-                          if item.get("optional") is True:
-                              set_pw_option(
-                                  pw_p,
-                                  True,
-                                  bool(item.get("optional_default", True)),
-                                  str(item.get("optional_description") or "")
-                              )
+                  for pw_p in changed:
+                      if target_folder == "mods" and side:
+                          set_pw_side(pw_p, str(side))
+                      if item.get("optional") is True:
+                          set_pw_option(
+                              pw_p,
+                              True,
+                              bool(item.get("optional_default", True)),
+                              str(item.get("optional_description") or "")
+                          )
 
               elif op == "curseforge_add":
                   url = str(item.get("url", "")).strip()
@@ -245,16 +245,16 @@ jobs:
                   run_cmd(["packwiz", "curseforge", "add", "-y", url])
                   after = snapshot_folder("mods")
                   changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
-                  if side:
-                      for pw_p in changed:
+                  for pw_p in changed:
+                      if side:
                           set_pw_side(pw_p, str(side))
-                          if item.get("optional") is True:
-                              set_pw_option(
-                                  pw_p,
-                                  True,
-                                  bool(item.get("optional_default", True)),
-                                  str(item.get("optional_description") or "")
-                              )
+                      if item.get("optional") is True:
+                          set_pw_option(
+                              pw_p,
+                              True,
+                              bool(item.get("optional_default", True)),
+                              str(item.get("optional_description") or "")
+                          )
 
               elif op in ("url_add_rp_auto", "url_add_rp_optional", "url_add_mod"):
                   url = str(item.get("url", "")).strip()
@@ -273,20 +273,21 @@ jobs:
                   after = snapshot_folder(folder)
                   changed = [p for p, mt in after.items() if p not in before or mt != before[p]]
                   side = item.get("side")
-                  if folder == "mods":
-                      for pw_p in changed:
-                          if side:
-                              set_pw_side(pw_p, str(side))
-                          if item.get("optional") is True:
-                              set_pw_option(
-                                  pw_p,
-                                  True,
-                                  bool(item.get("optional_default", True)),
-                                  str(item.get("optional_description") or "")
-                              )
+                  for pw_p in changed:
+                      if folder == "mods" and side:
+                          set_pw_side(pw_p, str(side))
+                      if item.get("optional") is True:
+                          set_pw_option(
+                              pw_p,
+                              True,
+                              bool(item.get("optional_default", True)),
+                              str(item.get("optional_description") or "")
+                          )
 
               elif op == "set_optional":
-                  rel = safe_rel(str(item.get("path", "")), ("mods/",))
+                  rel = safe_rel(str(item.get("path", "")), ALLOWED_PREFIXES)
+                  if not rel.endswith(".pw.toml"):
+                      raise ValueError(f"set_optional requires a .pw.toml file: {rel}")
                   opt_flag = bool(item.get("optional", False))
                   opt_default = bool(item.get("default", True))
                   opt_desc = str(item.get("description") or "")

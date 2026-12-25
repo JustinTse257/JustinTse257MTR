@@ -9,6 +9,7 @@ import type {
   ModrinthSearchHit,
   ModrinthVersionOption,
   ModUpdateCheckItem,
+  PackDraftItem,
   PackInventory,
   PortalConfig,
   PublicUser,
@@ -25,6 +26,8 @@ import {
   type ModJarInspectSuccess,
   type ResourcePackZipInspectSuccess
 } from "../zipInspect";
+import { AdminDraftsPanel } from "./AdminDraftsPanel";
+import { AdminVisibilityPanel } from "./AdminVisibilityPanel";
 import { Avatar } from "./Avatar";
 import {
   AlertIcon,
@@ -68,7 +71,7 @@ interface AdminDashboardProps {
   pack: PackInventory | null;
   serverInfo: ServerConnectionResponse | null;
   suggestions: SuggestionItem[];
-  initialTab?: "members" | "modrinth" | "external" | "manage" | "review" | "server";
+  initialTab?: "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility";
   isOffline?: boolean;
   onRefreshAll: () => void;
   onServerInfoChange: (info: ServerConnectionResponse) => void;
@@ -97,9 +100,9 @@ export function AdminDashboard({
   const t = getDict(lang);
   const isOwner = currentUser.role === "owner";
   const isDevMode = isOwner && Boolean(currentUser.devMode);
-  const [subTab, setSubTab] = useState<"members" | "modrinth" | "external" | "manage" | "review" | "server" | "audit">(
-    initialTab
-  );
+  const [subTab, setSubTab] = useState<
+    "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility" | "audit"
+  >(initialTab);
 
   // Server connection info editor state + offline detection
   const [srvAddress, setSrvAddress] = useState(serverInfo?.address ?? "");
@@ -179,6 +182,10 @@ export function AdminDashboard({
   const [approveSide, setApproveSide] = useState<"both" | "client">("both");
   const [approveOptional, setApproveOptional] = useState(false);
   const [approveRpMode, setApproveRpMode] = useState<"auto" | "optional">("auto");
+  const [approveRpOptional, setApproveRpOptional] = useState(false);
+  const [approveOptDefault, setApproveOptDefault] = useState(true);
+  const [approveOptDesc, setApproveOptDesc] = useState("");
+  const [approveDraftOwnerOnly, setApproveDraftOwnerOnly] = useState(false);
   const [approveDescZh, setApproveDescZh] = useState("");
   const [approveDescEn, setApproveDescEn] = useState("");
   const [approveAiLoading, setApproveAiLoading] = useState(false);
@@ -187,6 +194,11 @@ export function AdminDashboard({
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [usersLoading, setUsersLoading] = useState(false);
+
+  // Undecided Drafts (isolated in PORTAL_KV)
+  const [drafts, setDrafts] = useState<PackDraftItem[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
 
   const [queue, setQueue] = useState<BatchOperation[]>([]);
   const [publishing, setPublishing] = useState(false);
@@ -213,6 +225,10 @@ export function AdminDashboard({
   const [mrFormSide, setMrFormSide] = useState<"both" | "client">("both");
   const [mrFormOptional, setMrFormOptional] = useState(false);
   const [mrFormRpMode, setMrFormRpMode] = useState<"auto" | "optional">("auto");
+  const [mrFormRpOptional, setMrFormRpOptional] = useState(false);
+  const [mrFormOptDefault, setMrFormOptDefault] = useState(true);
+  const [mrFormOptDesc, setMrFormOptDesc] = useState("");
+  const [mrFormDraftOwnerOnly, setMrFormDraftOwnerOnly] = useState(false);
   const [mrFormHasProject, setMrFormHasProject] = useState(false);
   const [mrFormVersions, setMrFormVersions] = useState<ModrinthVersionOption[]>([]);
   const [mrFormVersionId, setMrFormVersionId] = useState("");
@@ -227,9 +243,15 @@ export function AdminDashboard({
   const [extOptional, setExtOptional] = useState(false);
   const [extOptDefault, setExtOptDefault] = useState(true);
   const [extOptDesc, setExtOptDesc] = useState("");
+  const [extDraftOwnerOnly, setExtDraftOwnerOnly] = useState(false);
   const [zipMode, setZipMode] = useState<"auto" | "optional">("auto");
+  const [zipOptional, setZipOptional] = useState(false);
   const [jarSide, setJarSide] = useState<"both" | "client">("both");
   const [jarOptional, setJarOptional] = useState(false);
+  const [uploadOptDefault, setUploadOptDefault] = useState(true);
+  const [uploadOptDesc, setUploadOptDesc] = useState("");
+  const [uploadAsDraft, setUploadAsDraft] = useState(false);
+  const [uploadDraftOwnerOnly, setUploadDraftOwnerOnly] = useState(false);
   const [uploadingZip, setUploadingZip] = useState(false);
   const [checkingUploadHash, setCheckingUploadHash] = useState(false);
   const [pendingUploadCheck, setPendingUploadCheck] = useState<{
@@ -252,11 +274,12 @@ export function AdminDashboard({
   const [dismissedScans, setDismissedScans] = useState<DismissedCustomScanRecord[]>([]);
   const [dismissBusyPath, setDismissBusyPath] = useState<string | null>(null);
 
-  // Optional client-only mod settings modal
+  // Optional mod or resource pack (.pw.toml) settings modal
   const [optTarget, setOptTarget] = useState<{
     path: string;
     name: string;
-    side: "both" | "client" | "server";
+    kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
   } | null>(null);
   const [optEnabled, setOptEnabled] = useState(false);
   const [optDefault, setOptDefault] = useState(true);
@@ -332,6 +355,18 @@ export function AdminDashboard({
     }
   };
 
+  const loadDrafts = async () => {
+    setDraftsLoading(true);
+    try {
+      const res = await api.adminListDrafts();
+      setDrafts(res.items || []);
+    } catch {
+      // non-fatal
+    } finally {
+      setDraftsLoading(false);
+    }
+  };
+
   const loadDismissedScans = async () => {
     try {
       const res = await api.adminListDismissedCustomScans();
@@ -355,6 +390,7 @@ export function AdminDashboard({
 
   useEffect(() => {
     loadUsers();
+    loadDrafts();
     loadDismissedScans();
     loadTrash();
   }, []);
@@ -638,6 +674,7 @@ export function AdminDashboard({
     if (!url) return;
     const name = mrFormName.trim() || undefined;
     const selectedVer = mrFormVersions.find((v) => v.id === mrFormVersionId);
+    const optDescClean = mrFormOptDesc.trim() || undefined;
 
     if (mrType === "mod") {
       const isOpt = mrFormSide === "client" && mrFormOptional;
@@ -649,7 +686,13 @@ export function AdminDashboard({
           side: mrFormSide,
           meta_folder: "mods",
           mtr4Risk: selectedVer?.isMtr4Risk,
-          ...(isOpt ? { optional: true, optional_default: true } : {})
+          ...(isOpt
+            ? {
+                optional: true,
+                optional_default: mrFormOptDefault,
+                optional_description: optDescClean
+              }
+            : {})
         }
       ]);
     } else {
@@ -659,11 +702,61 @@ export function AdminDashboard({
           url,
           name,
           meta_folder: mrFormRpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
-          mtr4Risk: selectedVer?.isMtr4Risk
+          mtr4Risk: selectedVer?.isMtr4Risk,
+          ...(mrFormRpOptional
+            ? {
+                optional: true,
+                optional_default: mrFormOptDefault,
+                optional_description: optDescClean
+              }
+            : {})
         }
       ]);
     }
     resetMrAddForm();
+    setMrFormRpOptional(false);
+    setMrFormOptDefault(true);
+    setMrFormOptDesc("");
+    setMrFormDraftOwnerOnly(false);
+  };
+
+  const handleSaveMrAsDraft = async () => {
+    const url = mrFormUrl.trim();
+    const name = mrFormName.trim();
+    if (!name && !url) {
+      onToast(lang === "zh" ? "請先填寫項目名稱或連結再暫存草稿" : "Enter a name or URL before saving as draft", "err");
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      await api.adminCreateDraft({
+        kind: mrType,
+        name: name || url,
+        sourceType: "modrinth",
+        url,
+        side: mrType === "mod" ? mrFormSide : undefined,
+        rpMode: mrType === "resourcepack" ? mrFormRpMode : undefined,
+        optionDefault: mrFormOptDefault,
+        optionDescription: mrFormOptDesc.trim() || undefined,
+        ownerOnly: isOwner ? mrFormDraftOwnerOnly : false
+      });
+      onToast(
+        lang === "zh"
+          ? `已暫存為未決定草稿（不會進入待發佈隊列，亦不寫入倉庫）`
+          : "Saved as undecided draft (isolated from publish queue & repository)",
+        "ok"
+      );
+      resetMrAddForm();
+      setMrFormRpOptional(false);
+      setMrFormOptDefault(true);
+      setMrFormOptDesc("");
+      setMrFormDraftOwnerOnly(false);
+      void loadDrafts();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save draft", "err");
+    } finally {
+      setSavingDraft(false);
+    }
   };
 
   const buildMrOp = (hit: ModrinthSearchHit): BatchOperation | null => {
@@ -711,9 +804,16 @@ export function AdminDashboard({
     const url = extUrl.trim();
     if (!url) return;
     const name = extName.trim() || undefined;
+    const optPayload = extOptional
+      ? {
+          optional: true as const,
+          optional_default: extOptDefault,
+          optional_description: extOptDesc.trim() || undefined
+        }
+      : {};
     let op: BatchOperation;
-    if (extKind === "rp_auto") op = { op: "url_add_rp_auto", url, name };
-    else if (extKind === "rp_optional") op = { op: "url_add_rp_optional", url, name };
+    if (extKind === "rp_auto") op = { op: "url_add_rp_auto", url, name, ...optPayload };
+    else if (extKind === "rp_optional") op = { op: "url_add_rp_optional", url, name, ...optPayload };
     else if (extKind === "curseforge") op = { op: "curseforge_add", url, name, side: "both" };
     else if (extKind === "mod_client") {
       op = {
@@ -721,13 +821,7 @@ export function AdminDashboard({
         url,
         name,
         side: "client",
-        ...(extOptional
-          ? {
-              optional: true,
-              optional_default: extOptDefault,
-              optional_description: extOptDesc.trim() || undefined
-            }
-          : {})
+        ...optPayload
       };
     } else {
       op = { op: "url_add_mod", url, name, side: "both" };
@@ -737,6 +831,45 @@ export function AdminDashboard({
     setExtName("");
     setExtOptional(extKind === "mod_client");
     setExtOptDesc("");
+  };
+
+  const handleSaveExternalAsDraft = async () => {
+    const url = extUrl.trim();
+    const name = extName.trim();
+    if (!name && !url) {
+      onToast(lang === "zh" ? "請先填寫項目名稱或連結再暫存草稿" : "Enter a name or URL before saving as draft", "err");
+      return;
+    }
+    const isMod = extKind === "mod_both" || extKind === "mod_client" || extKind === "curseforge";
+    setSavingDraft(true);
+    try {
+      await api.adminCreateDraft({
+        kind: isMod ? "mod" : "resourcepack",
+        name: name || url,
+        sourceType: extKind === "curseforge" ? "curseforge" : "url",
+        url,
+        side: isMod ? (extKind === "mod_client" ? "client" : "both") : undefined,
+        rpMode: !isMod ? (extKind === "rp_optional" ? "optional" : "auto") : undefined,
+        optionDefault: extOptDefault,
+        optionDescription: extOptDesc.trim() || undefined,
+        ownerOnly: isOwner ? extDraftOwnerOnly : false
+      });
+      onToast(
+        lang === "zh"
+          ? "已暫存為未決定草稿（僅存於 PORTAL_KV，不會寫入倉庫或待發佈隊列）"
+          : "Saved as undecided draft (PORTAL_KV only, isolated from publish queue)",
+        "ok"
+      );
+      setExtUrl("");
+      setExtName("");
+      setExtOptDesc("");
+      setExtDraftOwnerOnly(false);
+      void loadDrafts();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save draft", "err");
+    } finally {
+      setSavingDraft(false);
+    }
   };
 
   const openDescModal = (item: {
@@ -828,7 +961,7 @@ export function AdminDashboard({
   const handleQueueOptional = (e: React.FormEvent) => {
     e.preventDefault();
     if (!optTarget) return;
-    if (optEnabled && optTarget.side !== "client") {
+    if (optTarget.kind === "mod" && optEnabled && optTarget.side !== "client") {
       onToast(t.optionalBothBlocked, "err");
       return;
     }
@@ -837,6 +970,7 @@ export function AdminDashboard({
         op: "set_optional",
         path: optTarget.path,
         name: optTarget.name,
+        kind: optTarget.kind,
         side: optTarget.side,
         optional: optEnabled,
         default: optDefault,
@@ -846,7 +980,47 @@ export function AdminDashboard({
     setOptTarget(null);
   };
 
+  const uploadLocalFileToDraft = async (file: File, inspectedName?: string) => {
+    const lower = file.name.toLowerCase();
+    const isJar = lower.endsWith(".jar");
+    setUploadingZip(true);
+    try {
+      const uploaded = await api.adminUploadDraftFile(file);
+      const displayName = inspectedName?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
+      await api.adminCreateDraft({
+        kind: isJar ? "mod" : "resourcepack",
+        name: displayName,
+        sourceType: "upload",
+        url: uploaded.downloadUrl,
+        side: isJar ? jarSide : undefined,
+        rpMode: !isJar ? zipMode : undefined,
+        optionDefault: uploadOptDefault,
+        optionDescription: uploadOptDesc.trim() || undefined,
+        attachmentAssetId: uploaded.assetId,
+        attachmentAssetName: uploaded.assetName,
+        attachmentReleaseTag: uploaded.releaseTag,
+        ownerOnly: isOwner ? uploadDraftOwnerOnly : false
+      });
+      setPendingUploadCheck(null);
+      onToast(
+        lang === "zh"
+          ? `檔案已暫存至 suggestion-uploads 並加入未決定草稿區（不會進入待發佈隊列）`
+          : "File staged to suggestion-uploads and saved as an undecided draft",
+        "ok"
+      );
+      void loadDrafts();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Draft upload failed", "err");
+    } finally {
+      setUploadingZip(false);
+    }
+  };
+
   const uploadLocalFileToReleaseAndQueue = async (file: File, inspectedName?: string) => {
+    if (uploadAsDraft) {
+      await uploadLocalFileToDraft(file, inspectedName);
+      return;
+    }
     const lower = file.name.toLowerCase();
     const isJar = lower.endsWith(".jar");
     setUploadingZip(true);
@@ -854,6 +1028,7 @@ export function AdminDashboard({
       const uploaded = await api.adminUploadRelease(file);
       const displayName =
         inspectedName?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
+      const optDescClean = uploadOptDesc.trim() || undefined;
       let op: BatchOperation;
       if (isJar) {
         const isOpt = jarSide === "client" && jarOptional;
@@ -862,13 +1037,18 @@ export function AdminDashboard({
           url: uploaded.downloadUrl,
           name: displayName,
           side: jarSide,
-          ...(isOpt ? { optional: true, optional_default: true } : {})
+          ...(isOpt
+            ? { optional: true, optional_default: uploadOptDefault, optional_description: optDescClean }
+            : {})
         };
       } else {
+        const rpOpt = zipOptional
+          ? { optional: true as const, optional_default: uploadOptDefault, optional_description: optDescClean }
+          : {};
         op =
           zipMode === "auto"
-            ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: displayName }
-            : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: displayName };
+            ? { op: "url_add_rp_auto", url: uploaded.downloadUrl, name: displayName, ...rpOpt }
+            : { op: "url_add_rp_optional", url: uploaded.downloadUrl, name: displayName, ...rpOpt };
       }
       pushQueue([op]);
       setPendingUploadCheck(null);
@@ -920,6 +1100,12 @@ export function AdminDashboard({
 
     // Step 2: >95 MB files keep File.slice() auto-prefill & guide admin to cloud link + GitHub Actions background import
     if (inspected.exceedsDirectLimit) {
+      return;
+    }
+
+    // If admin selected "Save as Undecided Draft", stream directly to suggestion-uploads & KV Drafts
+    if (uploadAsDraft) {
+      await uploadLocalFileToDraft(file, inspected.name);
       return;
     }
 
@@ -991,7 +1177,9 @@ export function AdminDashboard({
         targetFilename,
         rpMode,
         side,
-        optional: side === "client" ? extOptional : false
+        optional: assetType === "resourcepack" ? extOptional : side === "client" ? extOptional : false,
+        optionDefault: extOptDefault,
+        optionDescription: extOptDesc.trim() || undefined
       });
       setImportWorkflowUrl(res.workflowUrl);
       setExtUrl("");
@@ -1228,6 +1416,10 @@ export function AdminDashboard({
     setApproveSide(isClient ? "client" : "both");
     setApproveOptional(isClient ? (s.suggestedOptional !== undefined ? Boolean(s.suggestedOptional) : true) : false);
     setApproveRpMode(s.suggestedRpMode === "optional" ? "optional" : "auto");
+    setApproveRpOptional(s.suggestedRpMode === "optional");
+    setApproveOptDefault(true);
+    setApproveOptDesc("");
+    setApproveDraftOwnerOnly(false);
     setApproveDescZh("");
     setApproveDescEn("");
   };
@@ -1252,6 +1444,54 @@ export function AdminDashboard({
     }
   };
 
+  const handleSaveApproveAsDraft = async () => {
+    if (!approveTarget) return;
+    const s = approveTarget;
+    setApproveSubmitting(true);
+    try {
+      const isRp = s.type === "resourcepack";
+      await api.adminCreateDraft({
+        kind: isRp ? "resourcepack" : "mod",
+        name: s.targetName,
+        sourceType: s.targetUrl?.includes("modrinth.com/")
+          ? "modrinth"
+          : s.targetUrl?.includes("curseforge.com/")
+            ? "curseforge"
+            : s.attachmentAssetId
+              ? "upload"
+              : "url",
+        url: s.targetUrl || "",
+        side: !isRp ? approveSide : undefined,
+        rpMode: isRp ? approveRpMode : undefined,
+        optionDefault: approveOptDefault,
+        optionDescription:
+          approveOptDesc.trim() ||
+          (approveDescZh.trim() && approveDescEn.trim()
+            ? `${approveDescZh.trim()} / ${approveDescEn.trim()}`
+            : approveDescZh.trim() || approveDescEn.trim() || undefined),
+        descriptionZh: approveDescZh.trim() || undefined,
+        descriptionEn: approveDescEn.trim() || undefined,
+        notes: s.notes ? `建議 #${s.issueNumber}：${s.notes}` : `源自建議 #${s.issueNumber}`,
+        attachmentAssetId: s.attachmentAssetId,
+        attachmentAssetName: s.attachmentAssetName,
+        attachmentReleaseTag: s.attachmentReleaseTag,
+        ownerOnly: isOwner ? approveDraftOwnerOnly : false
+      });
+      setApproveTarget(null);
+      onToast(
+        lang === "zh"
+          ? `已將建議 #${s.issueNumber} 暫存至未決定草稿區（不寫入倉庫亦不入待發佈隊列）`
+          : `Saved suggestion #${s.issueNumber} to Undecided Drafts (isolated from publish queue)`,
+        "ok"
+      );
+      void loadDrafts();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Save draft failed", "err");
+    } finally {
+      setApproveSubmitting(false);
+    }
+  };
+
   const handleConfirmApprove = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!approveTarget) return;
@@ -1261,10 +1501,12 @@ export function AdminDashboard({
     try {
       const res = await api.adminResolveSuggestion(s.issueNumber, { decision });
       const formalDesc =
-        approveDescZh.trim() && approveDescEn.trim()
+        approveOptDesc.trim() ||
+        (approveDescZh.trim() && approveDescEn.trim()
           ? `${approveDescZh.trim()} / ${approveDescEn.trim()}`
-          : approveDescZh.trim() || approveDescEn.trim() || undefined;
+          : approveDescZh.trim() || approveDescEn.trim() || undefined);
       const isOptionalMod = approveSide === "client" && approveOptional;
+      const isOptionalRp = approveRpOptional;
 
       if (s.targetUrl) {
         if (s.type === "mod-update" && s.modFile && s.targetUrl.includes("modrinth.com/")) {
@@ -1286,7 +1528,7 @@ export function AdminDashboard({
               side: approveSide,
               meta_folder: "mods",
               optional: isOptionalMod || undefined,
-              optional_default: isOptionalMod ? true : undefined,
+              optional_default: isOptionalMod ? approveOptDefault : undefined,
               optional_description: isOptionalMod ? formalDesc : undefined
             }
           ]);
@@ -1298,7 +1540,7 @@ export function AdminDashboard({
               name: s.targetName,
               side: approveSide,
               optional: isOptionalMod || undefined,
-              optional_default: isOptionalMod ? true : undefined,
+              optional_default: isOptionalMod ? approveOptDefault : undefined,
               optional_description: isOptionalMod ? formalDesc : undefined
             }
           ]);
@@ -1310,7 +1552,7 @@ export function AdminDashboard({
               name: s.targetName,
               side: approveSide,
               optional: isOptionalMod || undefined,
-              optional_default: isOptionalMod ? true : undefined,
+              optional_default: isOptionalMod ? approveOptDefault : undefined,
               optional_description: isOptionalMod ? formalDesc : undefined
             }
           ]);
@@ -1320,7 +1562,14 @@ export function AdminDashboard({
               op: "modrinth_add",
               url: s.targetUrl,
               name: s.targetName,
-              meta_folder: approveRpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks"
+              meta_folder: approveRpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
+              ...(isOptionalRp
+                ? {
+                    optional: true,
+                    optional_default: approveOptDefault,
+                    optional_description: formalDesc
+                  }
+                : {})
             }
           ]);
         } else if (s.type === "resourcepack") {
@@ -1328,7 +1577,14 @@ export function AdminDashboard({
             {
               op: approveRpMode === "auto" ? "url_add_rp_auto" : "url_add_rp_optional",
               url: s.targetUrl,
-              name: s.targetName
+              name: s.targetName,
+              ...(isOptionalRp
+                ? {
+                    optional: true,
+                    optional_default: approveOptDefault,
+                    optional_description: formalDesc
+                  }
+                : {})
             }
           ]);
         }
@@ -1625,6 +1881,20 @@ export function AdminDashboard({
             <button
               type="button"
               role="tab"
+              aria-selected={subTab === "drafts"}
+              className={`tab-btn ${subTab === "drafts" ? "active" : ""}`}
+              onClick={() => {
+                setSubTab("drafts");
+                void loadDrafts();
+              }}
+            >
+              <PackageIcon size={15} />
+              <span>{lang === "zh" ? "草稿區" : "Drafts"}</span>
+              {drafts.length > 0 && <span className="count-pill">{drafts.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={subTab === "review"}
               className={`tab-btn ${subTab === "review" ? "active" : ""}`}
               onClick={() => setSubTab("review")}
@@ -1642,6 +1912,16 @@ export function AdminDashboard({
             >
               <ServerIcon size={15} />
               <span>{lang === "zh" ? "伺服器連線" : "Server Info"}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "visibility"}
+              className={`tab-btn ${subTab === "visibility" ? "active" : ""}`}
+              onClick={() => setSubTab("visibility")}
+            >
+              <ShieldIcon size={15} />
+              <span>{lang === "zh" ? "頁面可見度" : "Visibility"}</span>
             </button>
             <button
               type="button"
@@ -2102,68 +2382,165 @@ export function AdminDashboard({
                 </div>
 
                 {mrType === "mod" ? (
-                  <div className="field-grid-2">
-                    <div className="field">
-                      <label htmlFor="admin-mr-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
-                      <select
-                        id="admin-mr-side"
-                        className="input"
-                        value={mrFormSide}
-                        onChange={(e) => {
-                          const nextSide = e.target.value as "both" | "client";
-                          setMrFormSide(nextSide);
-                          setMrFormOptional(nextSide === "client");
-                        }}
-                      >
-                        <option value="both">{t.sideBoth}</option>
-                        <option value="client">{t.sideClient}</option>
-                      </select>
+                  <>
+                    <div className="field-grid-2">
+                      <div className="field">
+                        <label htmlFor="admin-mr-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
+                        <select
+                          id="admin-mr-side"
+                          className="input"
+                          value={mrFormSide}
+                          onChange={(e) => {
+                            const nextSide = e.target.value as "both" | "client";
+                            setMrFormSide(nextSide);
+                            setMrFormOptional(nextSide === "client");
+                          }}
+                        >
+                          <option value="both">{t.sideBoth}</option>
+                          <option value="client">{t.sideClient}</option>
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="admin-mr-install-mode">{t.installModeLabel}</label>
+                        {mrFormSide === "client" ? (
+                          <select
+                            id="admin-mr-install-mode"
+                            className="input"
+                            value={mrFormOptional ? "optional" : "required"}
+                            onChange={(e) => setMrFormOptional(e.target.value === "optional")}
+                          >
+                            <option value="optional">{t.installModeOptional}</option>
+                            <option value="required">{t.installModeRequired}</option>
+                          </select>
+                        ) : (
+                          <select
+                            id="admin-mr-install-mode"
+                            className="input input-disabled-muted"
+                            value="required"
+                            disabled
+                          >
+                            <option value="required">{t.installModeRequired}</option>
+                          </select>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="field">
-                      <label htmlFor="admin-mr-install-mode">{t.installModeLabel}</label>
-                      {mrFormSide === "client" ? (
-                        <select
-                          id="admin-mr-install-mode"
-                          className="input"
-                          value={mrFormOptional ? "optional" : "required"}
-                          onChange={(e) => setMrFormOptional(e.target.value === "optional")}
-                        >
-                          <option value="optional">{t.installModeOptional}</option>
-                          <option value="required">{t.installModeRequired}</option>
-                        </select>
-                      ) : (
-                        <select
-                          id="admin-mr-install-mode"
-                          className="input input-disabled-muted"
-                          value="required"
-                          disabled
-                        >
-                          <option value="required">{t.installModeRequired}</option>
-                        </select>
-                      )}
-                    </div>
-                  </div>
+                    {mrFormSide === "client" && mrFormOptional && (
+                      <div className="optional-box stack-sm">
+                        <label className="check-inline">
+                          <input
+                            type="checkbox"
+                            checked={mrFormOptDefault}
+                            onChange={(e) => setMrFormOptDefault(e.target.checked)}
+                          />
+                          <span>{t.optionalDefaultLabel}</span>
+                        </label>
+                        <input
+                          type="text"
+                          className="input input-sm"
+                          value={mrFormOptDesc}
+                          onChange={(e) => setMrFormOptDesc(e.target.value)}
+                          placeholder={t.optionalDescLabel}
+                          maxLength={200}
+                        />
+                      </div>
+                    )}
+                  </>
                 ) : (
-                  <div className="field">
-                    <label htmlFor="admin-mr-rp-mode">
-                      {lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}
-                    </label>
-                    <select
-                      id="admin-mr-rp-mode"
-                      className="input"
-                      value={mrFormRpMode}
-                      onChange={(e) => setMrFormRpMode(e.target.value as "auto" | "optional")}
-                    >
-                      <option value="auto">{t.rpAuto}</option>
-                      <option value="optional">{t.rpOptional}</option>
-                    </select>
-                  </div>
+                  <>
+                    <div className="field-grid-2">
+                      <div className="field">
+                        <label htmlFor="admin-mr-rp-mode">
+                          {lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}
+                        </label>
+                        <select
+                          id="admin-mr-rp-mode"
+                          className="input"
+                          value={mrFormRpMode}
+                          onChange={(e) => setMrFormRpMode(e.target.value as "auto" | "optional")}
+                        >
+                          <option value="auto">{t.rpAuto}</option>
+                          <option value="optional">{t.rpOptional}</option>
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="admin-mr-rp-opt">
+                          {lang === "zh" ? "同步狀態（必定 / 可選）" : "Sync State (Required / Optional)"}
+                        </label>
+                        <select
+                          id="admin-mr-rp-opt"
+                          className="input"
+                          value={mrFormRpOptional ? "optional" : "required"}
+                          onChange={(e) => setMrFormRpOptional(e.target.value === "optional")}
+                        >
+                          <option value="required">{t.installModeRequired}</option>
+                          <option value="optional">{t.installModeOptional}</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {mrFormRpOptional && (
+                      <div className="optional-box stack-sm">
+                        <label className="check-inline">
+                          <input
+                            type="checkbox"
+                            checked={mrFormOptDefault}
+                            onChange={(e) => setMrFormOptDefault(e.target.checked)}
+                          />
+                          <span>{t.optionalDefaultLabel}</span>
+                        </label>
+                        <input
+                          type="text"
+                          className="input input-sm"
+                          value={mrFormOptDesc}
+                          onChange={(e) => setMrFormOptDesc(e.target.value)}
+                          placeholder={t.optionalDescLabel}
+                          maxLength={200}
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
 
-                <button type="submit" className="btn btn-primary" disabled={!mrFormUrl.trim()}>
-                  + {t.addToQueue}
-                </button>
+                {isOwner && (
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={mrFormDraftOwnerOnly}
+                      onChange={(e) => setMrFormDraftOwnerOnly(e.target.checked)}
+                    />
+                    <span className="muted-sm">
+                      {lang === "zh"
+                        ? "暫存草稿時設為「僅 Owner 可見」"
+                        : "Mark as Owner-only when saving as draft"}
+                    </span>
+                  </label>
+                )}
+
+                <div className="row-gap wrap-row">
+                  <button type="submit" className="btn btn-primary btn-nowrap" disabled={!mrFormUrl.trim()}>
+                    + {t.addToQueue}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-nowrap"
+                    disabled={savingDraft || isOffline || (!mrFormName.trim() && !mrFormUrl.trim())}
+                    onClick={() => void handleSaveMrAsDraft()}
+                  >
+                    <PackageIcon size={14} />
+                    <span>
+                      {savingDraft
+                        ? lang === "zh"
+                          ? "暫存中..."
+                          : "Saving..."
+                        : lang === "zh"
+                          ? "暫存為未決定草稿"
+                          : "Save as Undecided Draft"}
+                    </span>
+                  </button>
+                </div>
               </form>
             </section>
           </div>
@@ -2212,22 +2589,89 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              {jarSide === "client" && (
+              <div className="field-grid-2">
                 <div className="field">
-                  <label htmlFor="upload-jar-install-mode">
-                    {lang === "zh" ? ".jar 純客戶端模組安裝方式" : ".jar Client-Only Install Mode"}
+                  <label htmlFor="upload-zip-opt">
+                    {lang === "zh" ? ".zip 資源包同步狀態" : ".zip Resource Pack Sync State"}
                   </label>
                   <select
-                    id="upload-jar-install-mode"
+                    id="upload-zip-opt"
                     className="input"
-                    value={jarOptional ? "optional" : "required"}
-                    onChange={(e) => setJarOptional(e.target.value === "optional")}
+                    value={zipOptional ? "optional" : "required"}
+                    onChange={(e) => setZipOptional(e.target.value === "optional")}
                   >
-                    <option value="optional">{t.installModeOptional}</option>
                     <option value="required">{t.installModeRequired}</option>
+                    <option value="optional">{t.installModeOptional}</option>
                   </select>
                 </div>
+
+                {jarSide === "client" && (
+                  <div className="field">
+                    <label htmlFor="upload-jar-install-mode">
+                      {lang === "zh" ? ".jar 純客戶端模組安裝方式" : ".jar Client-Only Install Mode"}
+                    </label>
+                    <select
+                      id="upload-jar-install-mode"
+                      className="input"
+                      value={jarOptional ? "optional" : "required"}
+                      onChange={(e) => setJarOptional(e.target.value === "optional")}
+                    >
+                      <option value="optional">{t.installModeOptional}</option>
+                      <option value="required">{t.installModeRequired}</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {(zipOptional || (jarSide === "client" && jarOptional)) && (
+                <div className="optional-box stack-sm">
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={uploadOptDefault}
+                      onChange={(e) => setUploadOptDefault(e.target.checked)}
+                    />
+                    <span>{t.optionalDefaultLabel}</span>
+                  </label>
+                  <input
+                    type="text"
+                    className="input input-sm"
+                    value={uploadOptDesc}
+                    onChange={(e) => setUploadOptDesc(e.target.value)}
+                    placeholder={t.optionalDescLabel}
+                    maxLength={200}
+                  />
+                </div>
               )}
+
+              <div className="optional-box stack-sm">
+                <label className="check-inline">
+                  <input
+                    type="checkbox"
+                    checked={uploadAsDraft}
+                    onChange={(e) => setUploadAsDraft(e.target.checked)}
+                  />
+                  <span>
+                    {lang === "zh"
+                      ? "暫存為未決定草稿（上傳至 suggestion-uploads 並存入 KV 草稿區，不進入待發佈隊列）"
+                      : "Save upload as Undecided Draft (stages to suggestion-uploads & KV Drafts, skips publish queue)"}
+                  </span>
+                </label>
+                {uploadAsDraft && isOwner && (
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={uploadDraftOwnerOnly}
+                      onChange={(e) => setUploadDraftOwnerOnly(e.target.checked)}
+                    />
+                    <span className="muted-sm">
+                      {lang === "zh"
+                        ? "此暫存草稿設為「僅 Owner 可見」"
+                        : "Mark staged draft as Owner-only"}
+                    </span>
+                  </label>
+                )}
+              </div>
 
               <label
                 className={`dropzone ${dragOver ? "dropzone-active" : ""}`}
@@ -2503,7 +2947,7 @@ export function AdminDashboard({
                     required
                   />
                 </div>
-                {extKind === "mod_client" && (
+                {(extKind === "mod_client" || extKind === "rp_auto" || extKind === "rp_optional") && (
                   <div className="optional-box stack-sm">
                     <div className="field">
                       <label htmlFor="ext-install-mode">{t.installModeLabel}</label>
@@ -2539,9 +2983,40 @@ export function AdminDashboard({
                     )}
                   </div>
                 )}
+                {isOwner && (
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={extDraftOwnerOnly}
+                      onChange={(e) => setExtDraftOwnerOnly(e.target.checked)}
+                    />
+                    <span className="muted-sm">
+                      {lang === "zh"
+                        ? "暫存草稿時設為「僅 Owner 可見」"
+                        : "Mark as Owner-only when saving as draft"}
+                    </span>
+                  </label>
+                )}
                 <div className="row-gap wrap-row">
                   <button type="submit" className="btn btn-primary btn-nowrap">
                     + {t.addToQueue}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-nowrap"
+                    disabled={savingDraft || isOffline || (!extName.trim() && !extUrl.trim())}
+                    onClick={() => void handleSaveExternalAsDraft()}
+                  >
+                    <PackageIcon size={14} />
+                    <span>
+                      {savingDraft
+                        ? lang === "zh"
+                          ? "暫存中..."
+                          : "Saving..."
+                        : lang === "zh"
+                          ? "暫存為未決定草稿"
+                          : "Save as Undecided Draft"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2859,10 +3334,16 @@ export function AdminDashboard({
                             <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
                               {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                             </span>
+                            {rp.optional && (
+                              <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
+                                {t.optionalModBadge} ({rp.optionalDefault !== false ? "ON" : "OFF"})
+                              </span>
+                            )}
                           </div>
                           {isDevMode && (
                             <div className="dev-meta-line mono break-word">
                               {rp.path} · {rp.filename}
+                              {rp.optional ? ` · optional=true (default=${rp.optionalDefault !== false})` : ""}
                             </div>
                           )}
                         </div>
@@ -2887,6 +3368,21 @@ export function AdminDashboard({
                           <EditIcon size={13} />
                           <span>{t.editDescBtn}</span>
                         </button>
+                        {rp.isMetafile && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary btn-nowrap"
+                            onClick={() => {
+                              setOptTarget({ path: rp.path, name: rp.name, kind: "resourcepack" });
+                              setOptEnabled(Boolean(rp.optional));
+                              setOptDefault(rp.optionalDefault !== false);
+                              setOptDesc(rp.optionalDescription || "");
+                            }}
+                          >
+                            <SlidersIcon size={13} />
+                            <span>{t.optionalSettingBtn}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-sm btn-secondary btn-nowrap"
@@ -2966,7 +3462,7 @@ export function AdminDashboard({
                           type="button"
                           className="btn btn-sm btn-secondary btn-nowrap"
                           onClick={() => {
-                            setOptTarget({ path: m.path, name: m.name, side: m.side });
+                            setOptTarget({ path: m.path, name: m.name, kind: "mod", side: m.side });
                             setOptEnabled(Boolean(m.optional));
                             setOptDefault(m.optionalDefault !== false);
                             setOptDesc(m.optionalDescription || "");
@@ -2982,6 +3478,20 @@ export function AdminDashboard({
               </div>
             </section>
           </div>
+        )}
+
+        {/* 4b. Undecided / Drafts Staging Area */}
+        {subTab === "drafts" && (
+          <AdminDraftsPanel
+            lang={lang}
+            isOwner={isOwner}
+            drafts={drafts}
+            loading={draftsLoading}
+            isOffline={isOffline}
+            onRefresh={() => void loadDrafts()}
+            onPushQueue={pushQueue}
+            onToast={onToast}
+          />
         )}
 
         {/* 5. Review Player Suggestions */}
@@ -3344,6 +3854,18 @@ export function AdminDashboard({
               </div>
             </form>
           </section>
+        )}
+
+        {/* 5c. Page & Section Visibility Settings */}
+        {subTab === "visibility" && (
+          <AdminVisibilityPanel
+            lang={lang}
+            isOwner={isOwner}
+            users={users}
+            isOffline={isOffline}
+            onToast={onToast}
+            onVisibilityChanged={onRefreshAll}
+          />
         )}
 
         {/* 6. Immutable Admin Audit Log */}
@@ -3815,52 +4337,112 @@ export function AdminDashboard({
                 </div>
 
                 {approveTarget.type === "mod" && (
-                  <div className="field">
-                    <label htmlFor="approve-install-mode">{t.installModeLabel}</label>
-                    {approveSide === "client" ? (
-                      <select
-                        id="approve-install-mode"
-                        className="input"
-                        value={approveOptional ? "optional" : "required"}
-                        onChange={(e) => setApproveOptional(e.target.value === "optional")}
-                      >
-                        <option value="optional">{t.installModeOptional}</option>
-                        <option value="required">{t.installModeRequired}</option>
-                      </select>
-                    ) : (
-                      <select
-                        id="approve-install-mode"
-                        className="input input-disabled-muted"
-                        value="required"
-                        disabled
-                      >
-                        <option value="required">{t.installModeRequired}</option>
-                      </select>
+                  <>
+                    <div className="field">
+                      <label htmlFor="approve-install-mode">{t.installModeLabel}</label>
+                      {approveSide === "client" ? (
+                        <select
+                          id="approve-install-mode"
+                          className="input"
+                          value={approveOptional ? "optional" : "required"}
+                          onChange={(e) => setApproveOptional(e.target.value === "optional")}
+                        >
+                          <option value="optional">{t.installModeOptional}</option>
+                          <option value="required">{t.installModeRequired}</option>
+                        </select>
+                      ) : (
+                        <select
+                          id="approve-install-mode"
+                          className="input input-disabled-muted"
+                          value="required"
+                          disabled
+                        >
+                          <option value="required">{t.installModeRequired}</option>
+                        </select>
+                      )}
+                    </div>
+                    {approveSide === "client" && approveOptional && (
+                      <div className="optional-box stack-sm">
+                        <label className="check-inline">
+                          <input
+                            type="checkbox"
+                            checked={approveOptDefault}
+                            onChange={(e) => setApproveOptDefault(e.target.checked)}
+                          />
+                          <span>{t.optionalDefaultLabel}</span>
+                        </label>
+                        <input
+                          type="text"
+                          className="input input-sm"
+                          value={approveOptDesc}
+                          onChange={(e) => setApproveOptDesc(e.target.value)}
+                          placeholder={t.optionalDescLabel}
+                          maxLength={200}
+                        />
+                      </div>
                     )}
-                  </div>
+                  </>
                 )}
               </>
             ) : (
-              <div className="field">
-                <label htmlFor="approve-rp-mode">{lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}</label>
-                <select
-                  id="approve-rp-mode"
-                  className="input"
-                  value={approveRpMode}
-                  onChange={(e) => setApproveRpMode(e.target.value as "auto" | "optional")}
-                >
-                  <option value="auto">{t.rpAuto}</option>
-                  <option value="optional">{t.rpOptional}</option>
-                </select>
-              </div>
+              <>
+                <div className="field-grid-2">
+                  <div className="field">
+                    <label htmlFor="approve-rp-mode">{lang === "zh" ? "資源包套用模式" : "Resource Pack Mode"}</label>
+                    <select
+                      id="approve-rp-mode"
+                      className="input"
+                      value={approveRpMode}
+                      onChange={(e) => setApproveRpMode(e.target.value as "auto" | "optional")}
+                    >
+                      <option value="auto">{t.rpAuto}</option>
+                      <option value="optional">{t.rpOptional}</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="approve-rp-opt">
+                      {lang === "zh" ? "同步狀態（必定 / 可選）" : "Sync State (Required / Optional)"}
+                    </label>
+                    <select
+                      id="approve-rp-opt"
+                      className="input"
+                      value={approveRpOptional ? "optional" : "required"}
+                      onChange={(e) => setApproveRpOptional(e.target.value === "optional")}
+                    >
+                      <option value="required">{t.installModeRequired}</option>
+                      <option value="optional">{t.installModeOptional}</option>
+                    </select>
+                  </div>
+                </div>
+                {approveRpOptional && (
+                  <div className="optional-box stack-sm">
+                    <label className="check-inline">
+                      <input
+                        type="checkbox"
+                        checked={approveOptDefault}
+                        onChange={(e) => setApproveOptDefault(e.target.checked)}
+                      />
+                      <span>{t.optionalDefaultLabel}</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="input input-sm"
+                      value={approveOptDesc}
+                      onChange={(e) => setApproveOptDesc(e.target.value)}
+                      placeholder={t.optionalDescLabel}
+                      maxLength={200}
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             <div className="stack-sm">
               <div className="row-gap wrap-row" style={{ justifyContent: "space-between", width: "100%" }}>
                 <span className="muted-sm">
                   {lang === "zh"
-                    ? "正式繁／英用途描述（可選模組會同步寫入 unsup 勾選視窗）"
-                    : "Formal bilingual description (synced to unsup optional prompt)"}
+                    ? "正式繁／英用途描述（可選項目若未自訂 unsup 說明會自動帶入）"
+                    : "Formal bilingual description (fallback for unsup optional prompt)"}
                 </span>
                 <button
                   type="button"
@@ -3895,6 +4477,21 @@ export function AdminDashboard({
               />
             </div>
 
+            {isOwner && approveTarget.type !== "mod-update" && (
+              <label className="check-inline">
+                <input
+                  type="checkbox"
+                  checked={approveDraftOwnerOnly}
+                  onChange={(e) => setApproveDraftOwnerOnly(e.target.checked)}
+                />
+                <span className="muted-sm">
+                  {lang === "zh"
+                    ? "暫存為草稿時設為「僅 Owner 可見」"
+                    : "Mark as Owner-only when saving as draft"}
+                </span>
+              </label>
+            )}
+
             <div className="row-gap wrap-row">
               <button type="submit" className="btn btn-primary btn-nowrap" disabled={approveSubmitting}>
                 {approveSubmitting
@@ -3903,6 +4500,17 @@ export function AdminDashboard({
                     ? "確認批核並加入隊列"
                     : "Confirm Approve & Queue"}
               </button>
+              {approveTarget.type !== "mod-update" && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-nowrap"
+                  disabled={approveSubmitting || isOffline}
+                  onClick={() => void handleSaveApproveAsDraft()}
+                >
+                  <PackageIcon size={14} />
+                  <span>{lang === "zh" ? "暫存為未決定草稿" : "Save as Draft"}</span>
+                </button>
+              )}
               <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setApproveTarget(null)}>
                 {t.cancel}
               </button>

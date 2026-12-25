@@ -2941,10 +2941,368 @@ dialog.portal-dialog.portal-dialog-wide {
   background: rgba(185, 28, 28, 0.04);
 }
 
-@media (max-width: 720px) {
-  .two-col-grid,
-  .launcher-account-split,
-  .launcher-grid {
+/* v1.4.0: Optional mod/resourcepack note on inventory cards */
+.item-option-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #0369a1;
+  background: color-mix(in oklab, #e0f2fe 72%, var(--surface));
+  border: 1px solid color-mix(in oklab, #0369a1 18%, var(--border));
+  border-radius: 8px;
+  padding: 0.35rem 0.55rem;
+  word-break: break-word;
+}
+
+/* v1.4.0: Page & Section Visibility Notice Overlay (Decorative Blurred Skeleton + Glassmorphism Card) */
+.vis-lock-shell {
+  position: relative;
+  container-type: inline-size;
+  overflow: hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: clamp(0.85rem, 2.5cqi, 1.35rem);
+  min-height: 180px;
+}
+
+.vis-lock-shell-grid {
+  min-height: 300px;
+}
+
+.vis-lock-shell-board {
+  min-height: 270px;
+}
+
+.vis-lock-shell-maintenance {
+  min-height: 340px;
+}
+
+.vis-skel-backdrop {
+  position: relative;
+  z-index: 1;
+  filter: blur(5px);
+  opacity: 0.72;
+  pointer-events: none;
+  user-select: none;
+  transform: scale(1.015);
+}
+
+.vis-skel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.vis-skel-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.vis-skel-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.vis-skel-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  background: color-mix(in oklab, var(--surface-alt) 85%, var(--bg));
+}
+
+.vis-skel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.vis-skel-bar,
+.vis-skel-pill,
+.vis-skel-code {
+  display: block;
+  border-radius: 8px;
+  background-color: color-mix(in oklab, var(--navy) 11%, var(--surface-alt));
+}
+
+.vis-skel-bar {
+  height: 0.78rem;
+}
+
+.vis-skel-pill {
+  width: 4.5rem;
+  height: 1.25rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.vis-skel-code {
+  width: 100%;
+  height: 2.35rem;
+  border-radius: 10px;
+  background-color: color-mix(in oklab, var(--navy) 14%, var(--surface-alt));
+}
+
+.vis-skel-w-25 { width: 25%; }
+.vis-skel-w-45 { width: 45%; }
+.vis-skel-w-50 { width: 50%; }
+.vis-skel-w-60 { width: 60%; }
+.vis-skel-w-65 { width: 65%; }
+.vis-skel-w-75 { width: 75%; }
+.vis-skel-w-90 { width: 90%; }
+.vis-skel-w-95 { width: 95%; }
+
+@keyframes vis-skel-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vis-skel-bar,
+  .vis-skel-pill,
+  .vis-skel-code {
+    background-image: linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--navy) 10%, var(--surface-alt)) 25%,
+      color-mix(in oklab, var(--navy) 18%, var(--surface)) 50%,
+      color-mix(in oklab, var(--navy) 10%, var(--surface-alt)) 75%
+    );
+    background-size: 220% 100%;
+    animation: vis-skel-shimmer 2.4s ease-in-out infinite;
+  }
+}
+
+.vis-glass-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: clamp(0.85rem, 3cqi, 1.5rem);
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(244, 247, 251, 0.42),
+    rgba(244, 247, 251, 0.68)
+  );
+}
+
+.vis-glass-card {
+  width: min(100%, 28rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.5rem;
+  padding: clamp(1rem, 3.2cqi, 1.45rem) clamp(1.1rem, 4cqi, 1.75rem);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 12px 32px rgba(11, 60, 93, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@supports (backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px)) {
+  .vis-glass-card {
+    background: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+    backdrop-filter: blur(12px) saturate(140%);
+  }
+}
+
+.vis-glass-icon-ring {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--navy) 10%, var(--surface));
+  color: var(--navy);
+  border: 1px solid color-mix(in oklab, var(--navy) 18%, var(--border));
+}
+
+.vis-glass-title {
+  margin: 0;
+  font-size: clamp(0.96rem, 0.88rem + 0.5cqi, 1.12rem);
+  font-weight: 700;
+  color: var(--navy);
+  line-height: 1.35;
+}
+
+.vis-glass-message {
+  margin: 0;
+  font-size: clamp(0.86rem, 0.82rem + 0.3cqi, 0.95rem);
+  color: var(--text);
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.vis-glass-actions {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/* v1.4.0: Admin Visibility Management Panel */
+.vis-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.vis-admin-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-alt);
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.vis-admin-card-active {
+  border-color: color-mix(in oklab, var(--rail-red) 35%, var(--border));
+  background: color-mix(in oklab, var(--rail-red-soft) 28%, var(--surface));
+}
+
+.vis-admin-card-locked {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--amber) 42%, var(--border));
+  background: color-mix(in oklab, var(--amber-soft) 32%, var(--surface));
+}
+
+.vis-admin-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.vis-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0.25rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.vis-switch-label:focus-within {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.vis-admin-body {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+}
+
+.vis-role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.vis-user-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+.vis-user-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.vis-user-tag-allow {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid color-mix(in oklab, var(--green) 24%, transparent);
+}
+
+.vis-user-tag-deny {
+  background: var(--rail-red-soft);
+  color: var(--rail-red);
+  border: 1px solid color-mix(in oklab, var(--rail-red) 24%, transparent);
+}
+
+.vis-user-tag-x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0.15rem;
+  font-size: 0.74rem;
+  line-height: 1;
+  border-radius: 999px;
+}
+
+.vis-user-tag-x:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.vis-admin-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--border);
+}
+
+@container (max-width: 560px) {
+  .vis-skel-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vis-skel-grid-2 {
     grid-template-columns: 1fr;
   }
 }
+
+@media (forced-colors: active) {
+  .vis-skel-bar,
+  .vis-skel-pill,
+  .vis-skel-code {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .vis-glass-card {
+    background: Canvas;
+    border: 2px solid CanvasText;
+    backdrop-filter: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .two-col-grid,
+  .launcher-account-split,
+  .launcher-grid,
+  .vis-skel-grid-2,
+  .vis-skel-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .vis-admin-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
