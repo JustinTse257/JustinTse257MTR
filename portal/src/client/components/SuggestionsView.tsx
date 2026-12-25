@@ -40,10 +40,13 @@ interface SuggestionsViewProps {
   user: PublicUser | null;
   pack: PackInventory | null;
   suggestions: SuggestionItem[];
+  draftPolls?: import("../../shared/types").PublicDraftPoll[];
   visibility?: SectionVisibilityState;
   loading: boolean;
   isOffline?: boolean;
+  isPreviewing?: boolean;
   onRefreshSuggestions: () => void;
+  onRefreshPolls?: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onCopy: (text: string) => void;
@@ -69,15 +72,20 @@ export function SuggestionsView({
   user,
   pack,
   suggestions,
+  draftPolls = [],
   visibility,
   loading,
   isOffline = false,
+  isPreviewing = false,
   onRefreshSuggestions,
+  onRefreshPolls,
   onOpenAuth,
   onToast,
   onCopy
 }: SuggestionsViewProps) {
   const t = getDict(lang);
+  const [pollCommentInputs, setPollCommentInputs] = useState<Record<string, string>>({});
+  const [pollBusyId, setPollBusyId] = useState<string | null>(null);
 
   const [reqType, setReqType] = useState<SuggestionType>("mod");
   const [mrQuery, setMrQuery] = useState("");
@@ -1069,6 +1077,167 @@ export function SuggestionsView({
           </p>
         </aside>
       </div>
+
+      {/* Official Draft Feedback Polls (isolated in KV, never written to GitHub / Packwiz) */}
+      {draftPolls.length > 0 && (
+        <section className="card stack-md" aria-labelledby="official-polls-heading">
+          <div className="section-toolbar">
+            <h2 id="official-polls-heading" className="section-title">
+              {lang === "zh" ? "官方待定徵集" : "Official Poll"} ({draftPolls.length})
+            </h2>
+            {onRefreshPolls && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost btn-nowrap"
+                disabled={isOffline}
+                onClick={onRefreshPolls}
+              >
+                <RefreshIcon size={13} />
+                <span>{t.refresh}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="board-list">
+            {draftPolls.map((poll) => {
+              const isClosed = poll.effectiveStatus !== "open";
+              const writeLocked = !canSubmit || isClosed || isOffline || isPreviewing || pollBusyId === poll.id;
+              const desc =
+                lang === "zh"
+                  ? poll.descriptionZh || poll.descriptionEn
+                  : poll.descriptionEn || poll.descriptionZh;
+              const commentText = pollCommentInputs[poll.id] || "";
+
+              const handleVote = async (next: "up" | "down") => {
+                if (writeLocked) return;
+                setPollBusyId(poll.id);
+                try {
+                  const targetVote = poll.myVote === next ? "clear" : next;
+                  await api.voteDraftPoll(poll.id, targetVote);
+                  onRefreshPolls?.();
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : "Vote failed", "err");
+                } finally {
+                  setPollBusyId(null);
+                }
+              };
+
+              const handleComment = async (e: React.FormEvent) => {
+                e.preventDefault();
+                if (writeLocked || !commentText.trim()) return;
+                setPollBusyId(poll.id);
+                try {
+                  await api.commentDraftPoll(poll.id, commentText.trim());
+                  setPollCommentInputs((prev) => ({ ...prev, [poll.id]: "" }));
+                  onRefreshPolls?.();
+                  onToast(lang === "zh" ? "已發佈留言" : "Comment posted", "ok");
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : "Comment failed", "err");
+                } finally {
+                  setPollBusyId(null);
+                }
+              };
+
+              return (
+                <article key={poll.id} className="board-item poll-card">
+                  <div className="board-item-head">
+                    <div className="board-item-title-row">
+                      <span className="badge badge-mtr3">
+                        {lang === "zh" ? "官方待定徵集" : "Official Poll"}
+                      </span>
+                      <span className="badge badge-neutral">
+                        {poll.kind === "mod" ? (lang === "zh" ? "模組" : "Mod") : lang === "zh" ? "資源包" : "Pack"}
+                      </span>
+                      {poll.effectiveStatus === "locked" && (
+                        <span className="badge badge-warn-subtle">
+                          {lang === "zh" ? "已截止鎖定" : "Locked"}
+                        </span>
+                      )}
+                      {poll.effectiveStatus === "archived" && (
+                        <span className="badge badge-neutral">
+                          {lang === "zh" ? "已歸檔唯讀" : "Archived"}
+                        </span>
+                      )}
+                      <strong>{poll.name}</strong>
+                    </div>
+                    {poll.expiresAt && (
+                      <span className="muted-xs">
+                        {lang === "zh" ? "截止：" : "Ends: "}
+                        {new Date(poll.expiresAt).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  {(desc || poll.notes) && (
+                    <p className="board-notes" style={{ margin: 0 }}>
+                      {desc || poll.notes}
+                    </p>
+                  )}
+
+                  <div className="row-gap wrap-row">
+                    <button
+                      type="button"
+                      className={`btn btn-xs btn-nowrap ${poll.myVote === "up" ? "btn-vis-allow" : "btn-secondary"}`}
+                      aria-pressed={poll.myVote === "up"}
+                      disabled={writeLocked}
+                      onClick={() => void handleVote("up")}
+                    >
+                      👍 {lang === "zh" ? "贊成" : "Support"} ({poll.upvotes})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-xs btn-nowrap ${poll.myVote === "down" ? "btn-danger" : "btn-secondary"}`}
+                      aria-pressed={poll.myVote === "down"}
+                      disabled={writeLocked}
+                      onClick={() => void handleVote("down")}
+                    >
+                      👎 {lang === "zh" ? "反對" : "Oppose"} ({poll.downvotes})
+                    </button>
+                  </div>
+
+                  {poll.comments.length > 0 && (
+                    <div className="poll-comments">
+                      {poll.comments.map((c) => (
+                        <div key={c.id} className="poll-comment-item">
+                          <strong>{c.userName}</strong>
+                          <span className="muted-xs">
+                            {" "}
+                            · {new Date(c.createdAt).toLocaleString()}
+                          </span>
+                          <p style={{ margin: "0.15rem 0 0" }}>{c.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {!isClosed && canSubmit && (
+                    <form className="poll-comment-form" onSubmit={(e) => void handleComment(e)}>
+                      <input
+                        type="text"
+                        className="input input-sm"
+                        maxLength={300}
+                        disabled={writeLocked}
+                        value={commentText}
+                        onChange={(e) =>
+                          setPollCommentInputs((prev) => ({ ...prev, [poll.id]: e.target.value }))
+                        }
+                        placeholder={lang === "zh" ? "輸入簡短意見留言..." : "Add a short comment..."}
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-primary btn-nowrap"
+                        disabled={writeLocked || !commentText.trim()}
+                      >
+                        {lang === "zh" ? "留言" : "Post"}
+                      </button>
+                    </form>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Public Progress Board */}
       <section className="card">

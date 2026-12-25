@@ -3510,3 +3510,145 @@ details[open] > .vis-sub-summary .vis-accordion-chevron {
 }
 
 
+
+/* v1.5.0: Implicit grid-auto-rows, locked/merged cards, View As banner, unsaved batch bar & official polls */
+.inventory-grid {
+  grid-auto-rows: minmax(auto, 1fr);
+}
+
+.item-card-locked,
+.item-card-locked-merged {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--navy) 28%, var(--border));
+  background: color-mix(in oklab, var(--surface-alt) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.item-card-locked-merged {
+  background: color-mix(in oklab, var(--amber-soft) 28%, var(--surface));
+  border-color: color-mix(in oklab, var(--amber) 45%, var(--border));
+}
+
+.item-locked-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  padding: 0.4rem;
+}
+
+.item-locked-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.item-locked-title {
+  font-size: 0.94rem;
+  color: var(--ink);
+}
+
+.item-locked-msg {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+.vis-admin-card-dirty {
+  border-color: color-mix(in oklab, var(--amber) 55%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--amber) 24%, transparent);
+}
+
+.vis-batch-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
+}
+
+.account-dropdown-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.45rem 0.65rem;
+}
+
+.preview-banner {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  background: linear-gradient(90deg, #92400e, #b45309);
+  color: #fff;
+  padding: 0.45rem 1rem;
+  font-size: 0.86rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+.preview-banner-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.preview-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.preview-banner-note {
+  opacity: 0.9;
+  font-size: 0.8rem;
+}
+
+.poll-card {
+  border-left: 3px solid var(--navy);
+}
+
+.poll-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.poll-comment-item {
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.poll-comment-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.poll-comment-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .vis-batch-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .poll-comment-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

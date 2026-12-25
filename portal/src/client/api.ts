@@ -24,12 +24,24 @@ export class ApiError extends Error {
   }
 }
 
+let previewAsHeaderValue: string | null = null;
+
+/** In-memory only (never persisted to localStorage). Honored server-side ONLY for real owner sessions. */
+export function setPreviewAsHeader(value: string | null): void {
+  previewAsHeaderValue = value && value.trim() ? value.trim() : null;
+}
+
+export function getPreviewAsHeader(): string | null {
+  return previewAsHeaderValue;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+      ...(previewAsHeaderValue ? { "X-Portal-Preview-As": previewAsHeaderValue } : {}),
       ...(init?.headers || {})
     }
   });
@@ -48,6 +60,7 @@ export const api = {
       user: PublicUser | null;
       config: PortalConfig;
       visibility: import("../shared/types").VisibilityMap;
+      previewActive?: { mode: string; label: string };
     }>("/api/bootstrap"),
   getMe: () => req<SessionResponse>("/api/auth/me"),
   register: (payload: { displayName: string; password: string; inviteCode?: string }) =>
@@ -361,6 +374,101 @@ export const api = {
       }
     ),
 
+  listDraftPolls: () =>
+    req<{
+      visible?: boolean;
+      polls: import("../shared/types").PublicDraftPoll[];
+    }>("/api/draft-polls"),
+
+  voteDraftPoll: (id: string, vote: "up" | "down" | "clear") =>
+    req<{ ok: boolean; poll: import("../shared/types").PublicDraftPoll }>(
+      `/api/draft-polls/${encodeURIComponent(id)}/vote`,
+      { method: "POST", body: JSON.stringify({ vote }) }
+    ),
+
+  commentDraftPoll: (id: string, text: string) =>
+    req<{ ok: boolean; poll: import("../shared/types").PublicDraftPoll }>(
+      `/api/draft-polls/${encodeURIComponent(id)}/comment`,
+      { method: "POST", body: JSON.stringify({ text }) }
+    ),
+
+  adminBatchUpdateVisibility: (
+    sections: Array<{
+      section: import("../shared/types").VisibilitySectionKey;
+      enabled?: boolean;
+      displayMode?: import("../shared/types").VisibilityDisplayMode;
+      messageZh?: string;
+      messageEn?: string;
+      roleMessages?: Partial<
+        Record<
+          import("../shared/types").VisibilityRole,
+          { messageZh?: string | null; messageEn?: string | null } | null
+        >
+      > | null;
+      allowedRoles?: import("../shared/types").VisibilityRole[];
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+    }>
+  ) =>
+    req<{
+      ok: boolean;
+      updatedSections: import("../shared/types").VisibilitySectionKey[];
+      sections: import("../shared/types").AdminVisibilityItem[];
+    }>("/api/admin/visibility/batch", {
+      method: "PUT",
+      body: JSON.stringify({ sections })
+    }),
+
+  adminGetPackDisplay: () =>
+    req<import("../shared/types").AdminPackDisplayResponse>("/api/admin/pack-display"),
+
+  adminUpdatePackDisplaySettings: (patch: {
+    sortMode?: import("../shared/types").PackSortMode;
+    customOrderMods?: string[];
+    customOrderRps?: string[];
+    mergeAdjacentLocked?: boolean;
+    mergedLockedTemplateZh?: string;
+    mergedLockedTemplateEn?: string;
+  }) =>
+    req<{
+      ok: boolean;
+      settings: {
+        sortMode: import("../shared/types").PackSortMode;
+        customOrderMods: string[];
+        customOrderRps: string[];
+        mergeAdjacentLocked: boolean;
+        mergedLockedTemplateZh: string;
+        mergedLockedTemplateEn: string;
+      };
+    }>("/api/admin/pack-display/settings", {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }),
+
+  adminUpdatePackItemVisibility: (payload: {
+    path: string;
+    enabled?: boolean;
+    displayMode?: import("../shared/types").VisibilityDisplayMode;
+    messageZh?: string;
+    messageEn?: string;
+    roleMessages?: Partial<
+      Record<
+        import("../shared/types").VisibilityRole,
+        { messageZh?: string | null; messageEn?: string | null } | null
+      >
+    > | null;
+    allowedRoles?: import("../shared/types").VisibilityRole[];
+    allowUserIds?: string[];
+    denyUserIds?: string[];
+  }) =>
+    req<{ ok: boolean; items: import("../shared/types").AdminPackItemVisibilityEntry[] }>(
+      "/api/admin/pack-display/items",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload)
+      }
+    ),
+
   adminListDrafts: () =>
     req<{ items: import("../shared/types").PackDraftItem[] }>("/api/admin/drafts"),
 
@@ -397,6 +505,12 @@ export const api = {
     attachmentAssetName?: string;
     attachmentReleaseTag?: string;
     ownerOnly?: boolean;
+    visibility?: import("../shared/types").DraftVisibility;
+    teaserMessageZh?: string;
+    teaserMessageEn?: string;
+    pollExpiresAt?: string | null;
+    pollExpireAction?: import("../shared/types").DraftExpireAction;
+    pollCleanupAction?: import("../shared/types").DraftCleanupAction;
   }) =>
     req<{ ok: boolean; item: import("../shared/types").PackDraftItem }>("/api/admin/drafts", {
       method: "POST",
@@ -417,6 +531,13 @@ export const api = {
       descriptionEn: string;
       notes: string;
       ownerOnly: boolean;
+      visibility: import("../shared/types").DraftVisibility;
+      teaserMessageZh: string;
+      teaserMessageEn: string;
+      pollExpiresAt: string | null;
+      pollExpireAction: import("../shared/types").DraftExpireAction;
+      pollCleanupAction: import("../shared/types").DraftCleanupAction;
+      pollStatus: "open" | "locked" | "archived";
     }>
   ) =>
     req<{ ok: boolean; item: import("../shared/types").PackDraftItem }>(
@@ -428,7 +549,7 @@ export const api = {
     ),
 
   adminDeleteDraft: (id: string, keepAsset = false) =>
-    req<{ ok: boolean; deletedAsset: boolean; alreadyMissing: boolean }>(
+    req<{ ok: boolean; deletedAsset: boolean; alreadyMissing: boolean; archivedPoll?: boolean }>(
       `/api/admin/drafts/${encodeURIComponent(id)}${keepAsset ? "?keepAsset=1" : ""}`,
       {
         method: "DELETE"

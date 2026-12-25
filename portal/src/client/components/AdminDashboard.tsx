@@ -73,6 +73,7 @@ interface AdminDashboardProps {
   suggestions: SuggestionItem[];
   initialTab?: "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility";
   isOffline?: boolean;
+  isPreviewing?: boolean;
   onlineSyncVersion?: number;
   onRefreshAll: () => void;
   onServerInfoChange: (info: ServerConnectionResponse) => void;
@@ -91,6 +92,7 @@ export function AdminDashboard({
   suggestions,
   initialTab = "members",
   isOffline = false,
+  isPreviewing = false,
   onlineSyncVersion = 0,
   onRefreshAll,
   onServerInfoChange,
@@ -3484,7 +3486,7 @@ export function AdminDashboard({
             isOwner={isOwner}
             drafts={drafts}
             loading={draftsLoading}
-            isOffline={isOffline}
+            isOffline={isOffline || isPreviewing}
             onRefresh={() => void loadDrafts()}
             onPushQueue={pushQueue}
             onToast={onToast}
@@ -3860,6 +3862,7 @@ export function AdminDashboard({
             isOwner={isOwner}
             users={users}
             isOffline={isOffline}
+            isPreviewing={isPreviewing}
             onlineSyncVersion={onlineSyncVersion}
             onToast={onToast}
             onVisibilityChanged={onRefreshAll}
@@ -3980,7 +3983,7 @@ export function AdminDashboard({
         <button
           type="button"
           className="btn btn-primary btn-full"
-          disabled={queue.length === 0 || publishing || isOffline}
+          disabled={queue.length === 0 || publishing || isOffline || isPreviewing}
           onClick={handlePublishBatch}
         >
           <RocketIcon size={15} />

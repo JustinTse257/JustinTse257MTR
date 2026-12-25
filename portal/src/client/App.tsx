@@ -4,11 +4,12 @@ import type {
   Lang,
   PackInventory,
   PortalConfig,
+  PublicDraftPoll,
   PublicUser,
   ServerConnectionResponse,
   SuggestionItem
 } from "../shared/types";
-import { api, ApiError } from "./api";
+import { api, ApiError, setPreviewAsHeader } from "./api";
 import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { Avatar, AVATAR_PALETTE } from "./components/Avatar";
@@ -71,9 +72,15 @@ export function App() {
   const [pack, setPack] = useState<PackInventory | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerConnectionResponse | null>(null);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
+  const [draftPolls, setDraftPolls] = useState<PublicDraftPoll[]>([]);
   const [loadingPack, setLoadingPack] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [pendingMemberCount, setPendingMemberCount] = useState(0);
+
+  // Owner-only View As preview state (strictly in-memory; never stored in localStorage)
+  const [previewAs, setPreviewAs] = useState<string | null>(null);
+  const [previewLabel, setPreviewLabel] = useState("");
+  const [previewMembers, setPreviewMembers] = useState<PublicUser[]>([]);
 
   // Easter egg: 5 consecutive clicks on Header Logo within 3 seconds
   const logoClicksRef = useRef<number[]>([]);
@@ -220,12 +227,24 @@ export function App() {
     [showToast]
   );
 
+  const loadDraftPolls = useCallback(async () => {
+    try {
+      const res = await api.listDraftPolls();
+      setDraftPolls(res.polls || []);
+    } catch {
+      // keep existing polls on transient error
+    }
+  }, []);
+
   const loadSession = useCallback(async () => {
     if (hasPendingLogout()) {
       clearCachedDisplayUser();
       setUser(null);
       setUsingCachedUser(false);
       setPendingMemberCount(0);
+      setPreviewAs(null);
+      setPreviewLabel("");
+      setPreviewAsHeader(null);
       if (typeof navigator === "undefined" || navigator.onLine) {
         try {
           await api.logout();
@@ -262,10 +281,19 @@ export function App() {
       if (isStaffUser(me.user)) {
         api
           .adminListUsers()
-          .then((res) => setPendingMemberCount(res.pendingCount))
+          .then((res) => {
+            setPendingMemberCount(res.pendingCount);
+            if (me.user?.role === "owner") {
+              setPreviewMembers(res.users.filter((u) => u.role !== "owner"));
+            }
+          })
           .catch(() => {});
       } else {
         setPendingMemberCount(0);
+        setPreviewMembers([]);
+        setPreviewAs(null);
+        setPreviewLabel("");
+        setPreviewAsHeader(null);
       }
       return me.user;
     } catch (err) {
@@ -293,6 +321,9 @@ export function App() {
     try {
       const boot = await api.getBootstrap();
       setConfig(boot.config);
+      if (boot.previewActive) {
+        setPreviewLabel(boot.previewActive.label);
+      }
       if (!hasPendingLogout() && getPendingDevMode() === null) {
         setUser(boot.user);
         setUsingCachedUser(false);
@@ -300,7 +331,12 @@ export function App() {
         if (isStaffUser(boot.user)) {
           api
             .adminListUsers()
-            .then((res) => setPendingMemberCount(res.pendingCount))
+            .then((res) => {
+              setPendingMemberCount(res.pendingCount);
+              if (boot.user?.role === "owner") {
+                setPreviewMembers(res.users.filter((u) => u.role !== "owner"));
+              }
+            })
             .catch(() => {});
         } else {
           setPendingMemberCount(0);
@@ -313,6 +349,31 @@ export function App() {
     }
   }, []);
 
+  const applyPreviewAs = useCallback(
+    async (value: string | null, label = "") => {
+      if (!user || user.role !== "owner") return;
+      setPreviewAsHeader(value);
+      setPreviewAs(value);
+      setPreviewLabel(value ? label || value : "");
+      await Promise.all([
+        loadBootstrap(),
+        loadPack(false),
+        loadServerInfo(),
+        loadSuggestions(false),
+        loadDraftPolls()
+      ]);
+      if (value) {
+        showToast(
+          lang === "zh" ? `已切換預覽視角：${label || value}` : `Previewing as: ${label || value}`,
+          "ok"
+        );
+      } else {
+        showToast(lang === "zh" ? "已退出預覽視角，恢復 Owner 視角" : "Exited View As preview", "ok");
+      }
+    },
+    [lang, loadBootstrap, loadDraftPolls, loadPack, loadServerInfo, loadSuggestions, showToast, user]
+  );
+
   useEffect(() => {
     const handleOnline = () => {
       setIsOffline(false);
@@ -323,6 +384,7 @@ export function App() {
       void loadPack(false);
       void loadServerInfo();
       void loadSuggestions(false);
+      void loadDraftPolls();
     };
     const handleOffline = () => setIsOffline(true);
     window.addEventListener("online", handleOnline);
@@ -331,13 +393,14 @@ export function App() {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [loadBootstrap, loadPack, loadServerInfo, loadSession, loadSuggestions]);
+  }, [loadBootstrap, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   useEffect(() => {
     loadConfig();
     loadPack(false);
     loadServerInfo();
     loadSuggestions(false);
+    loadDraftPolls();
     loadSession().then((u) => {
       if (window.location.hash === "#admin-members") {
         setAdminInitialTab("members");
@@ -349,7 +412,7 @@ export function App() {
         }
       }
     });
-  }, [loadConfig, loadPack, loadServerInfo, loadSession, loadSuggestions]);
+  }, [loadConfig, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   const maintVis = config.visibility?.site_maintenance;
   const suggestionsVis = config.visibility?.suggestions;
@@ -658,17 +721,56 @@ export function App() {
                       <hr aria-hidden="true" className="account-dropdown-sep" />
 
                       {user.role === "owner" && (
-                        <label className="account-dropdown-toggle">
-                          <span className="account-dropdown-item-main">
-                            <span>{t.devModeLabel}</span>
-                          </span>
-                          <input
-                            type="checkbox"
-                            className="switch-input"
-                            checked={Boolean(user.devMode)}
-                            onChange={(e) => handleToggleDevMode(e.target.checked)}
-                          />
-                        </label>
+                        <>
+                          <label className="account-dropdown-toggle">
+                            <span className="account-dropdown-item-main">
+                              <span>{t.devModeLabel}</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              className="switch-input"
+                              checked={Boolean(user.devMode)}
+                              onChange={(e) => handleToggleDevMode(e.target.checked)}
+                            />
+                          </label>
+                          <div className="account-dropdown-preview">
+                            <label htmlFor="view-as-select" className="muted-xs">
+                              {lang === "zh" ? "預覽視角 (View As)" : "View As Preview"}
+                            </label>
+                            <select
+                              id="view-as-select"
+                              className="input input-sm"
+                              value={previewAs || ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const optText = e.target.selectedOptions?.[0]?.textContent || val;
+                                setAccountMenuOpen(false);
+                                void applyPreviewAs(val || null, val ? optText : "");
+                              }}
+                            >
+                              <option value="">
+                                {lang === "zh" ? "Owner（真實視角）" : "Owner (Actual)"}
+                              </option>
+                              <option value="admin">{lang === "zh" ? "管理員 (Admin)" : "Admin"}</option>
+                              <option value="approved">
+                                {lang === "zh" ? "已批核會員 (Approved)" : "Approved Member"}
+                              </option>
+                              <option value="pending">
+                                {lang === "zh" ? "待批核會員 (Pending)" : "Pending Member"}
+                              </option>
+                              <option value="guest">{lang === "zh" ? "訪客 (Guest)" : "Guest"}</option>
+                              {previewMembers.length > 0 && (
+                                <optgroup label={lang === "zh" ? "指定成員" : "Specific Member"}>
+                                  {previewMembers.map((m) => (
+                                    <option key={m.id} value={`user:${m.id}`}>
+                                      {m.displayName} ({m.role === "admin" ? "Admin" : m.status})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                          </div>
+                        </>
                       )}
 
                       <button
@@ -749,6 +851,27 @@ export function App() {
           </nav>
         </div>
       </header>
+
+      {previewAs && user?.role === "owner" && (
+        <div className="preview-banner" role="region" aria-label={lang === "zh" ? "預覽視角橫幅" : "Preview Banner"}>
+          <div className="preview-banner-inner">
+            <span className="preview-banner-text">
+              <strong>{lang === "zh" ? "預覽視角中：" : "Previewing as: "}</strong>
+              <span>{previewLabel || previewAs}</span>
+              <span className="preview-banner-note">
+                {lang === "zh" ? "（唯讀模擬，已停用所有寫入按鈕）" : " (read-only simulation, writes paused)"}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary btn-nowrap"
+              onClick={() => void applyPreviewAs(null)}
+            >
+              {lang === "zh" ? "退出預覽" : "Exit Preview"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {isOffline && (
         <div className="offline-banner" role="status" aria-live="polite">
@@ -848,10 +971,13 @@ export function App() {
                 user={user}
                 pack={pack}
                 suggestions={suggestions}
+                draftPolls={draftPolls}
                 visibility={suggestionsVis}
                 loading={loadingSuggestions}
                 isOffline={isOffline}
+                isPreviewing={Boolean(previewAs)}
                 onRefreshSuggestions={() => loadSuggestions(isStaff)}
+                onRefreshPolls={() => void loadDraftPolls()}
                 onOpenAuth={openAuthModal}
                 onToast={showToast}
                 onCopy={handleCopy}
@@ -868,11 +994,13 @@ export function App() {
                 suggestions={suggestions}
                 initialTab={adminInitialTab}
                 isOffline={isOffline}
+                isPreviewing={Boolean(previewAs)}
                 onlineSyncVersion={onlineSyncVersion}
                 onRefreshAll={() => {
                   loadConfig();
                   loadPack(true);
                   loadSuggestions(true);
+                  loadDraftPolls();
                   loadServerInfo();
                 }}
                 onServerInfoChange={setServerInfo}

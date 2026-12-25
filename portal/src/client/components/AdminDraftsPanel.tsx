@@ -106,6 +106,14 @@ export function AdminDraftsPanel({
   const [editOptDesc, setEditOptDesc] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [editOwnerOnly, setEditOwnerOnly] = useState(false);
+  const [editVisibility, setEditVisibility] = useState<import("../../shared/types").DraftVisibility>("private");
+  const [editTeaserZh, setEditTeaserZh] = useState("");
+  const [editTeaserEn, setEditTeaserEn] = useState("");
+  const [editPollExpiresAt, setEditPollExpiresAt] = useState("");
+  const [editPollExpireAction, setEditPollExpireAction] =
+    useState<import("../../shared/types").DraftExpireAction>("lock");
+  const [editPollCleanupAction, setEditPollCleanupAction] =
+    useState<import("../../shared/types").DraftCleanupAction>("delete");
 
   // Optional promotion modal (lets admin confirm optionDefault + optionDescription before moving to queue)
   const [promoteOptTarget, setPromoteOptTarget] = useState<PackDraftItem | null>(null);
@@ -122,6 +130,12 @@ export function AdminDraftsPanel({
     setEditOptDesc(d.optionDescription || "");
     setEditNotes(d.notes || "");
     setEditOwnerOnly(Boolean(d.ownerOnly));
+    setEditVisibility(d.ownerOnly ? "private" : d.visibility || "private");
+    setEditTeaserZh(d.teaserMessageZh || "");
+    setEditTeaserEn(d.teaserMessageEn || "");
+    setEditPollExpiresAt(d.pollExpiresAt ? d.pollExpiresAt.slice(0, 16) : "");
+    setEditPollExpireAction(d.pollExpireAction === "hide" ? "hide" : "lock");
+    setEditPollCleanupAction(d.pollCleanupAction === "archive" ? "archive" : "delete");
   };
 
   const isOfflineNow = () => isOffline || (typeof navigator !== "undefined" && !navigator.onLine);
@@ -138,6 +152,7 @@ export function AdminDraftsPanel({
     }
     setBusyId(editTarget.id);
     try {
+      const nextOwnerOnly = isOwner ? editOwnerOnly : editTarget.ownerOnly;
       await api.adminUpdateDraft(editTarget.id, {
         name: editName.trim(),
         url: editUrl.trim(),
@@ -145,7 +160,13 @@ export function AdminDraftsPanel({
         optionDefault: editOptDefault,
         optionDescription: editOptDesc.trim(),
         notes: editNotes.trim(),
-        ...(isOwner ? { ownerOnly: editOwnerOnly } : {})
+        ...(isOwner ? { ownerOnly: nextOwnerOnly } : {}),
+        visibility: nextOwnerOnly ? "private" : editVisibility,
+        teaserMessageZh: editTeaserZh.trim(),
+        teaserMessageEn: editTeaserEn.trim(),
+        pollExpiresAt: editPollExpiresAt ? new Date(editPollExpiresAt).toISOString() : null,
+        pollExpireAction: editPollExpireAction,
+        pollCleanupAction: editPollCleanupAction
       });
       setEditTarget(null);
       onToast(lang === "zh" ? "草稿已更新" : "Draft updated", "ok");
@@ -316,6 +337,18 @@ export function AdminDraftsPanel({
                     <span className="badge badge-mtr3">
                       <LockIcon size={11} />
                       <span>{lang === "zh" ? "僅 Owner 可見" : "Owner Only"}</span>
+                    </span>
+                  )}
+                  {!d.ownerOnly && d.visibility === "teaser" && (
+                    <span className="badge badge-warn-subtle">
+                      {lang === "zh" ? "模糊預告" : "Teaser"}
+                    </span>
+                  )}
+                  {!d.ownerOnly && d.visibility === "feedback" && (
+                    <span className="badge badge-client">
+                      {lang === "zh"
+                        ? `公開徵集 👍${d.pollUpvoters?.length || 0} 👎${d.pollDownvoters?.length || 0} 💬${d.pollComments?.length || 0}`
+                        : `Poll 👍${d.pollUpvoters?.length || 0} 👎${d.pollDownvoters?.length || 0} 💬${d.pollComments?.length || 0}`}
                     </span>
                   )}
                   {d.attachmentAssetName && (
@@ -515,12 +548,141 @@ export function AdminDraftsPanel({
               />
             </div>
 
+            {!(isOwner && editOwnerOnly) && (
+              <div className="optional-box stack-sm">
+                <div className="field">
+                  <label htmlFor="draft-edit-visibility">
+                    {lang === "zh" ? "草稿公開度" : "Draft Visibility"}
+                  </label>
+                  <select
+                    id="draft-edit-visibility"
+                    className="input input-sm"
+                    value={editVisibility}
+                    onChange={(e) =>
+                      setEditVisibility(e.target.value as import("../../shared/types").DraftVisibility)
+                    }
+                  >
+                    <option value="private">
+                      {lang === "zh" ? "私密草稿（僅後台可見）" : "Private (Console only)"}
+                    </option>
+                    <option value="teaser">
+                      {lang === "zh"
+                        ? "模糊預告（清單顯示鎖定佔位，不洩漏名稱）"
+                        : "Teaser (Blurred locked slot, no name leak)"}
+                    </option>
+                    <option value="feedback">
+                      {lang === "zh"
+                        ? "公開徵集意見（顯示於建議板供投票與留言）"
+                        : "Official Poll (Shown on Board for votes & comments)"}
+                    </option>
+                  </select>
+                </div>
+
+                {editVisibility === "teaser" && (
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor="draft-teaser-zh" className="muted-xs">
+                        {lang === "zh" ? "中文預告提示字（留空用預設）" : "Chinese Teaser Notice"}
+                      </label>
+                      <input
+                        id="draft-teaser-zh"
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={editTeaserZh}
+                        onChange={(e) => setEditTeaserZh(e.target.value)}
+                        placeholder={lang === "zh" ? "籌備中，敬請期待" : "In preparation"}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-teaser-en" className="muted-xs">
+                        {lang === "zh" ? "英文預告提示字（留空用預設）" : "English Teaser Notice"}
+                      </label>
+                      <input
+                        id="draft-teaser-en"
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={editTeaserEn}
+                        onChange={(e) => setEditTeaserEn(e.target.value)}
+                        placeholder="In preparation — check back soon."
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {(editVisibility === "teaser" || editVisibility === "feedback") && (
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor="draft-poll-expires" className="muted-xs">
+                        {lang === "zh" ? "截止時間（留空即不限期）" : "Expiry (blank = no limit)"}
+                      </label>
+                      <input
+                        id="draft-poll-expires"
+                        type="datetime-local"
+                        className="input input-sm"
+                        value={editPollExpiresAt}
+                        onChange={(e) => setEditPollExpiresAt(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-poll-expire-act" className="muted-xs">
+                        {lang === "zh" ? "到期後動作" : "On Expiry"}
+                      </label>
+                      <select
+                        id="draft-poll-expire-act"
+                        className="input input-sm"
+                        value={editPollExpireAction}
+                        onChange={(e) =>
+                          setEditPollExpireAction(e.target.value as import("../../shared/types").DraftExpireAction)
+                        }
+                      >
+                        <option value="lock">
+                          {lang === "zh" ? "自動鎖定投票／留言" : "Auto-lock voting & comments"}
+                        </option>
+                        <option value="hide">{lang === "zh" ? "自動隱藏" : "Auto-hide"}</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {editVisibility === "feedback" && (
+                  <div className="field">
+                    <label htmlFor="draft-poll-cleanup-act" className="muted-xs">
+                      {lang === "zh" ? "正式發佈或刪除草稿後" : "After Publish / Delete"}
+                    </label>
+                    <select
+                      id="draft-poll-cleanup-act"
+                      className="input input-sm"
+                      value={editPollCleanupAction}
+                      onChange={(e) =>
+                        setEditPollCleanupAction(
+                          e.target.value as import("../../shared/types").DraftCleanupAction
+                        )
+                      }
+                    >
+                      <option value="delete">
+                        {lang === "zh" ? "自動刪除對應徵集貼" : "Auto-delete poll"}
+                      </option>
+                      <option value="archive">
+                        {lang === "zh" ? "自動歸檔保留唯讀" : "Auto-archive (read-only)"}
+                      </option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
             {isOwner && (
               <label className="check-inline">
                 <input
                   type="checkbox"
                   checked={editOwnerOnly}
-                  onChange={(e) => setEditOwnerOnly(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEditOwnerOnly(checked);
+                    if (checked) setEditVisibility("private");
+                  }}
                 />
                 <span>
                   {lang === "zh"

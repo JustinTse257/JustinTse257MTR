@@ -77,6 +77,117 @@ export interface AdminVisibilityItem {
 
 export type PackPublishState = "required" | "optional" | "draft";
 export type DraftSourceType = "modrinth" | "curseforge" | "url" | "upload";
+export type DraftVisibility = "private" | "teaser" | "feedback";
+export type DraftExpireAction = "lock" | "hide";
+export type DraftCleanupAction = "delete" | "archive";
+export type PackSortMode = "default" | "name_asc" | "custom";
+
+export interface PackItemVisibilityRule {
+  enabled: boolean;
+  displayMode: VisibilityDisplayMode;
+  messageZh: string;
+  messageEn: string;
+  roleMessages?: VisibilityRoleMessages;
+  allowedRoles: VisibilityRole[];
+  allowUserIds: string[];
+  denyUserIds: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface PackDisplaySettings {
+  sortMode: PackSortMode;
+  customOrderMods: string[];
+  customOrderRps: string[];
+  mergeAdjacentLocked: boolean;
+  mergedLockedTemplateZh?: string;
+  mergedLockedTemplateEn?: string;
+  items: Record<string, PackItemVisibilityRule>;
+}
+
+export interface AdminPackItemVisibilityEntry {
+  path: string;
+  name: string;
+  kind: "mod" | "resourcepack";
+  side?: "both" | "client" | "server";
+  optional?: boolean;
+  enabled: boolean;
+  displayMode: VisibilityDisplayMode;
+  messageZh: string;
+  messageEn: string;
+  roleMessages?: VisibilityRoleMessages;
+  readOnly: boolean;
+  lockedNotice?: boolean;
+  allowedRoles?: VisibilityRole[];
+  allowUserIds?: string[];
+  denyUserIds?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface AdminPackDisplayResponse {
+  sortMode: PackSortMode;
+  customOrderMods: string[];
+  customOrderRps: string[];
+  mergeAdjacentLocked: boolean;
+  mergedLockedTemplateZh?: string;
+  mergedLockedTemplateEn?: string;
+  items: AdminPackItemVisibilityEntry[];
+  isOwner: boolean;
+}
+
+export type PackDisplayEntry<T> =
+  | { kind: "item"; item: T }
+  | {
+      kind: "locked";
+      token: string;
+      messageZh: string;
+      messageEn: string;
+      source?: "item" | "teaser";
+    }
+  | {
+      kind: "locked_group";
+      token: string;
+      count: number;
+      messageZh: string;
+      messageEn: string;
+    };
+
+export interface DraftPollComment {
+  id: string;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  text: string;
+  createdAt: string;
+}
+
+export interface PublicDraftPoll {
+  id: string;
+  kind: "mod" | "resourcepack";
+  name: string;
+  side?: "both" | "client";
+  rpMode?: "auto" | "optional";
+  descriptionZh?: string;
+  descriptionEn?: string;
+  notes?: string;
+  upvotes: number;
+  downvotes: number;
+  myVote: "up" | "down" | null;
+  comments: Array<{
+    id: string;
+    userName: string;
+    userRole: UserRole;
+    text: string;
+    createdAt: string;
+  }>;
+  expiresAt?: string;
+  expireAction: DraftExpireAction;
+  effectiveStatus: "open" | "locked" | "archived";
+  archivedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface PackDraftItem {
   id: string;
@@ -95,6 +206,18 @@ export interface PackDraftItem {
   attachmentAssetName?: string;
   attachmentReleaseTag?: string;
   ownerOnly: boolean;
+  visibility?: DraftVisibility;
+  teaserMessageZh?: string;
+  teaserMessageEn?: string;
+  pollExpiresAt?: string;
+  pollExpireAction?: DraftExpireAction;
+  pollCleanupAction?: DraftCleanupAction;
+  pollStatus?: "open" | "locked" | "archived";
+  pollArchivedAt?: string;
+  pollUpvoters?: string[];
+  pollDownvoters?: string[];
+  pollComments?: DraftPollComment[];
+  queuedForPublish?: boolean;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -188,6 +311,12 @@ export interface PackInventory {
   visibility?: {
     mods: SectionVisibilityState;
     resourcepacks: SectionVisibilityState;
+  };
+  sortMode?: PackSortMode;
+  mergeAdjacentLocked?: boolean;
+  displayEntries?: {
+    mods: PackDisplayEntry<PackModItem>[];
+    resourcePacks: PackDisplayEntry<PackResourcePackItem>[];
   };
   fetchedAt: string;
   cached: boolean;

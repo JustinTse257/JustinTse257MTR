@@ -478,8 +478,12 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(panelSource).toContain("vis-user-tag-deny");
     expect(panelSource).not.toContain("個別成員白名單（優先於身份組封鎖）");
     expect(panelSource).not.toContain("個別成員黑名單（優先於身份組放行）");
-    // No heading tag inside <summary>
-    expect(panelSource).not.toMatch(/<summary[\s\S]*?<h[1-6]\b/i);
+    // No heading tag inside any individual <summary>...</summary>
+    const summaries = panelSource.match(/<summary\b[\s\S]*?<\/summary>/gi) || [];
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const s of summaries) {
+      expect(s).not.toMatch(/<h[1-6]\b/i);
+    }
   });
 
   it("enforces offline write-lock banner, reconnect bootstrap re-fetch, no offline queueing of visibility rules, and strict localStorage privacy", () => {
@@ -492,8 +496,8 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(appSource).toContain("setPendingDevMode");
     expect(appSource).toContain("setPendingLogout");
 
-    // Write buttons & handlers guarded offline
-    expect(panelSource).toContain("savingKey === item.section || isOffline");
+    // Write buttons & handlers guarded offline (and during owner View As preview)
+    expect(panelSource).toContain("savingKey === item.section || writeDisabled");
     expect(panelSource).toContain("不會離線排隊");
     expect(draftsPanelSource).toContain("busyId === editTarget.id || isOffline");
     expect(draftsPanelSource).toContain("busyId === promoteOptTarget.id || isOffline");
@@ -512,9 +516,9 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(swPublicSource).toContain('pathname.startsWith("/api/admin/")');
   });
 
-  it("bumps portal version to v1.4.1 with bilingual changelog and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.4.1");
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.4.1");
+  it("retains v1.4.1 changelog history and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
+    expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.4.1")).toBe(true);
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.5.0");
     expect(PORTAL_CHANGELOG[0].itemsZh.length).toBeGreaterThanOrEqual(4);
     expect(PORTAL_CHANGELOG[0].itemsEn.length).toBeGreaterThanOrEqual(4);
 

@@ -562,69 +562,165 @@ export function PublicHome({
               <div className="empty-state">{t.loading}</div>
             ) : (
               <div className="inventory-grid">
-                {filteredMods.map((mod) => {
-                  const desc = lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
-                  const isExpanded = Boolean(expandedDesc[mod.path]);
-                  return (
-                    <article key={mod.path} className="item-card">
-                      <div className="item-card-top">
-                        <h3 className="item-name">{mod.name}</h3>
-                        <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
-                          {mod.side === "client" ? t.sideClient : t.sideBoth}
-                        </span>
-                      </div>
-                      {desc && (
-                        <button
-                          type="button"
-                          className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
-                          aria-expanded={isExpanded}
-                          onClick={() => toggleDesc(mod.path)}
-                          title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
-                        >
-                          {desc}
-                        </button>
-                      )}
-                      {mod.side === "client" && mod.optional && mod.optionalDescription && (
-                        <p className="item-option-note">
-                          <strong>unsup:</strong> {mod.optionalDescription}
-                        </p>
-                      )}
-                      <div className="item-card-bottom">
-                        <div className="item-bottom-left">
-                          <span className="version-tag" title={mod.filename}>
-                            {mod.versionLabel}
-                          </span>
-                          {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
-                          {mod.side === "client" && mod.optional && (
-                            <>
-                              <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
-                                {t.optionalModBadge}
-                              </span>
-                              <span className="badge badge-neutral">
-                                {mod.optionalDefault !== false
-                                  ? lang === "zh"
-                                    ? "預設勾選"
-                                    : "Default: ON"
-                                  : lang === "zh"
-                                    ? "預設不勾"
-                                    : "Default: OFF"}
-                              </span>
-                            </>
+                {(() => {
+                  const entries = pack?.displayEntries?.mods;
+                  const q = filter.trim().toLowerCase();
+                  if (!entries || q) {
+                    return filteredMods.map((mod) => {
+                      const desc =
+                        lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
+                      const isExpanded = Boolean(expandedDesc[mod.path]);
+                      return (
+                        <article key={mod.path} className="item-card">
+                          <div className="item-card-top">
+                            <h3 className="item-name">{mod.name}</h3>
+                            <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
+                              {mod.side === "client" ? t.sideClient : t.sideBoth}
+                            </span>
+                          </div>
+                          {desc && (
+                            <button
+                              type="button"
+                              className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleDesc(mod.path)}
+                              title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                            >
+                              {desc}
+                            </button>
                           )}
+                          {mod.side === "client" && mod.optional && mod.optionalDescription && (
+                            <p className="item-option-note">
+                              <strong>unsup:</strong> {mod.optionalDescription}
+                            </p>
+                          )}
+                          <div className="item-card-bottom">
+                            <div className="item-bottom-left">
+                              <span className="version-tag" title={mod.filename}>
+                                {mod.versionLabel}
+                              </span>
+                              {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
+                              {mod.side === "client" && mod.optional && (
+                                <>
+                                  <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
+                                    {t.optionalModBadge}
+                                  </span>
+                                  <span className="badge badge-neutral">
+                                    {mod.optionalDefault !== false
+                                      ? lang === "zh"
+                                        ? "預設勾選"
+                                        : "Default: ON"
+                                      : lang === "zh"
+                                        ? "預設不勾"
+                                        : "Default: OFF"}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <a
+                              href={mod.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-link link-nowrap item-source-link"
+                            >
+                              <span>{t.sourceLink}</span>
+                              <ExternalLinkIcon size={12} />
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    });
+                  }
+                  return entries.map((entry) => {
+                    if (entry.kind === "locked_group") {
+                      return (
+                        <article key={entry.token} className="item-card item-card-locked-merged" aria-label={lang === "zh" ? `${entry.count} 個籌備中項目` : `${entry.count} items in preparation`}>
+                          <div className="item-locked-inner">
+                            <span className="item-locked-icon" aria-hidden="true">🔒</span>
+                            <strong className="item-locked-title">
+                              {lang === "zh" ? entry.messageZh : entry.messageEn}
+                            </strong>
+                          </div>
+                        </article>
+                      );
+                    }
+                    if (entry.kind === "locked") {
+                      return (
+                        <article key={entry.token} className="item-card item-card-locked">
+                          <div className="item-locked-inner">
+                            <span className="item-locked-icon" aria-hidden="true">🔒</span>
+                            <span className="item-locked-msg">
+                              {lang === "zh" ? entry.messageZh : entry.messageEn}
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    }
+                    const mod = entry.item;
+                    const desc =
+                      lang === "zh" ? mod.descriptionZh || mod.descriptionEn : mod.descriptionEn || mod.descriptionZh;
+                    const isExpanded = Boolean(expandedDesc[mod.path]);
+                    return (
+                      <article key={mod.path} className="item-card">
+                        <div className="item-card-top">
+                          <h3 className="item-name">{mod.name}</h3>
+                          <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
+                            {mod.side === "client" ? t.sideClient : t.sideBoth}
+                          </span>
                         </div>
-                        <a
-                          href={mod.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-link link-nowrap item-source-link"
-                        >
-                          <span>{t.sourceLink}</span>
-                          <ExternalLinkIcon size={12} />
-                        </a>
-                      </div>
-                    </article>
-                  );
-                })}
+                        {desc && (
+                          <button
+                            type="button"
+                            className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleDesc(mod.path)}
+                            title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                          >
+                            {desc}
+                          </button>
+                        )}
+                        {mod.side === "client" && mod.optional && mod.optionalDescription && (
+                          <p className="item-option-note">
+                            <strong>unsup:</strong> {mod.optionalDescription}
+                          </p>
+                        )}
+                        <div className="item-card-bottom">
+                          <div className="item-bottom-left">
+                            <span className="version-tag" title={mod.filename}>
+                              {mod.versionLabel}
+                            </span>
+                            {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
+                            {mod.side === "client" && mod.optional && (
+                              <>
+                                <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
+                                  {t.optionalModBadge}
+                                </span>
+                                <span className="badge badge-neutral">
+                                  {mod.optionalDefault !== false
+                                    ? lang === "zh"
+                                      ? "預設勾選"
+                                      : "Default: ON"
+                                    : lang === "zh"
+                                      ? "預設不勾"
+                                      : "Default: OFF"}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <a
+                            href={mod.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-link link-nowrap item-source-link"
+                          >
+                            <span>{t.sourceLink}</span>
+                            <ExternalLinkIcon size={12} />
+                          </a>
+                        </div>
+                      </article>
+                    );
+                  });
+                })()}
               </div>
             )
           ) : rpsVis && !rpsVis.visible && rpsVis.displayMode === "notice" ? (
@@ -636,74 +732,169 @@ export function PublicHome({
             />
           ) : loading && !pack ? (
             <div className="empty-state">{t.loading}</div>
-          ) : filteredRps.length === 0 ? (
+          ) : filteredRps.length === 0 && !(pack?.displayEntries?.resourcePacks || []).some((e) => e.kind !== "item") ? (
             <div className="empty-state">
               <p>{t.noRpsYet}</p>
             </div>
           ) : (
             <div className="inventory-grid">
-              {filteredRps.map((rp) => {
-                const desc = lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
-                const isExpanded = Boolean(expandedDesc[rp.path]);
-                return (
-                  <article key={rp.path} className="item-card">
-                    <div className="item-card-top">
-                      <h3 className="item-name">{rp.name}</h3>
-                      <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                        {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
-                      </span>
-                    </div>
-                    {desc && (
-                      <button
-                        type="button"
-                        className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleDesc(rp.path)}
-                        title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
-                      >
-                        {desc}
-                      </button>
-                    )}
-                    {rp.optional && rp.optionalDescription && (
-                      <p className="item-option-note">
-                        <strong>unsup:</strong> {rp.optionalDescription}
-                      </p>
-                    )}
-                    <div className="item-card-bottom">
-                      <div className="item-bottom-left">
-                        <span className="version-tag" title={rp.filename}>
-                          {rp.filename.replace(/\.zip$/i, "")}
-                        </span>
-                        {rp.optional && (
-                          <>
-                            <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
-                              {t.optionalModBadge}
-                            </span>
-                            <span className="badge badge-neutral">
-                              {rp.optionalDefault !== false
-                                ? lang === "zh"
-                                  ? "預設勾選"
-                                  : "Default: ON"
-                                : lang === "zh"
-                                  ? "預設不勾"
-                                  : "Default: OFF"}
-                            </span>
-                          </>
+              {(() => {
+                const entries = pack?.displayEntries?.resourcePacks;
+                const q = filter.trim().toLowerCase();
+                if (!entries || q) {
+                  return filteredRps.map((rp) => {
+                    const desc =
+                      lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
+                    const isExpanded = Boolean(expandedDesc[rp.path]);
+                    return (
+                      <article key={rp.path} className="item-card">
+                        <div className="item-card-top">
+                          <h3 className="item-name">{rp.name}</h3>
+                          <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                            {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
+                          </span>
+                        </div>
+                        {desc && (
+                          <button
+                            type="button"
+                            className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleDesc(rp.path)}
+                            title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                          >
+                            {desc}
+                          </button>
                         )}
+                        {rp.optional && rp.optionalDescription && (
+                          <p className="item-option-note">
+                            <strong>unsup:</strong> {rp.optionalDescription}
+                          </p>
+                        )}
+                        <div className="item-card-bottom">
+                          <div className="item-bottom-left">
+                            <span className="version-tag" title={rp.filename}>
+                              {rp.filename.replace(/\.zip$/i, "")}
+                            </span>
+                            {rp.optional && (
+                              <>
+                                <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
+                                  {t.optionalModBadge}
+                                </span>
+                                <span className="badge badge-neutral">
+                                  {rp.optionalDefault !== false
+                                    ? lang === "zh"
+                                      ? "預設勾選"
+                                      : "Default: ON"
+                                    : lang === "zh"
+                                      ? "預設不勾"
+                                      : "Default: OFF"}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <a
+                            href={rp.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-link link-nowrap item-source-link"
+                          >
+                            <span>{t.sourceLink}</span>
+                            <ExternalLinkIcon size={12} />
+                          </a>
+                        </div>
+                      </article>
+                    );
+                  });
+                }
+                return entries.map((entry) => {
+                  if (entry.kind === "locked_group") {
+                    return (
+                      <article key={entry.token} className="item-card item-card-locked-merged" aria-label={lang === "zh" ? `${entry.count} 個籌備中項目` : `${entry.count} items in preparation`}>
+                        <div className="item-locked-inner">
+                          <span className="item-locked-icon" aria-hidden="true">🔒</span>
+                          <strong className="item-locked-title">
+                            {lang === "zh" ? entry.messageZh : entry.messageEn}
+                          </strong>
+                        </div>
+                      </article>
+                    );
+                  }
+                  if (entry.kind === "locked") {
+                    return (
+                      <article key={entry.token} className="item-card item-card-locked">
+                        <div className="item-locked-inner">
+                          <span className="item-locked-icon" aria-hidden="true">🔒</span>
+                          <span className="item-locked-msg">
+                            {lang === "zh" ? entry.messageZh : entry.messageEn}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  }
+                  const rp = entry.item;
+                  const desc =
+                    lang === "zh" ? rp.descriptionZh || rp.descriptionEn : rp.descriptionEn || rp.descriptionZh;
+                  const isExpanded = Boolean(expandedDesc[rp.path]);
+                  return (
+                    <article key={rp.path} className="item-card">
+                      <div className="item-card-top">
+                        <h3 className="item-name">{rp.name}</h3>
+                        <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                          {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
+                        </span>
                       </div>
-                      <a
-                        href={rp.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-link link-nowrap item-source-link"
-                      >
-                        <span>{t.sourceLink}</span>
-                        <ExternalLinkIcon size={12} />
-                      </a>
-                    </div>
-                  </article>
-                );
-              })}
+                      {desc && (
+                        <button
+                          type="button"
+                          className={`item-desc-btn ${isExpanded ? "expanded" : ""}`}
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleDesc(rp.path)}
+                          title={lang === "zh" ? "點擊展開或收起完整說明" : "Click to expand or collapse"}
+                        >
+                          {desc}
+                        </button>
+                      )}
+                      {rp.optional && rp.optionalDescription && (
+                        <p className="item-option-note">
+                          <strong>unsup:</strong> {rp.optionalDescription}
+                        </p>
+                      )}
+                      <div className="item-card-bottom">
+                        <div className="item-bottom-left">
+                          <span className="version-tag" title={rp.filename}>
+                            {rp.filename.replace(/\.zip$/i, "")}
+                          </span>
+                          {rp.optional && (
+                            <>
+                              <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
+                                {t.optionalModBadge}
+                              </span>
+                              <span className="badge badge-neutral">
+                                {rp.optionalDefault !== false
+                                  ? lang === "zh"
+                                    ? "預設勾選"
+                                    : "Default: ON"
+                                  : lang === "zh"
+                                    ? "預設不勾"
+                                    : "Default: OFF"}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <a
+                          href={rp.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-link link-nowrap item-source-link"
+                        >
+                          <span>{t.sourceLink}</span>
+                          <ExternalLinkIcon size={12} />
+                        </a>
+                      </div>
+                    </article>
+                  );
+                });
+              })()}
             </div>
           )}
         </section>

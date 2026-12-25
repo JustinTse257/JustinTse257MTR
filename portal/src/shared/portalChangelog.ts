@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.4.1";
+export const CURRENT_PORTAL_VERSION = "v1.5.0";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.5.0",
+    date: "2026-12",
+    titleZh: "批次儲存可見度、個別項目遮蓋排序、View As 預覽與公開徵集",
+    titleEn: "Batch Visibility Save, Per-Item Masking/Sorting, Owner View As & Official Polls",
+    itemsZh: [
+      "可見度面板新增「未儲存」徽章與頂部／底部「一次儲存全部已修改版塊」按鈕（保留單張儲存）；將右側隊列標題明確改為「整合包待發佈清單（Mod／資源包）」防止誤會。",
+      "新增個別模組／資源包獨立可見度規則（沿用 notice/hidden、成員例外、分身份組提示詞＋一鍵 Reset、owner 豁免與 admin 隱形隔離），並加入「預設／名稱 A–Z／自訂排序（上移／下移／置頂）」與「合併相鄰鎖定項目」開關（支援含或不含 {count} 的自訂雙語模板與一鍵重設）；前台採隱式 grid-auto-rows 零空洞排版。",
+      "新增限 Owner 專屬「預覽視角（View As）」功能（支援 admin、approved、pending、guest 或指定成員），頂部固定顯示醒目預覽橫幅與退出按鈕並停用所有寫入按鈕；後端嚴格核對真實 Owner Session，非 Owner 偽造 Header 一律無視。",
+      "未決定草稿擴充三段公開度（private 私密／teaser 模糊鎖定預告不洩漏名稱／feedback 建議板官方待定徵集支援贊成反對投票與留言），並支援截止時間、到期鎖定或隱藏，以及發佈／刪除草稿後自動刪除或歸檔清理。"
+    ],
+    itemsEn: [
+      "Added Unsaved badges and top/bottom Save All Modified buttons to the Visibility panel, and renamed the right-hand sidebar to Modpack Publish Queue (Mods / Packs) to avoid confusion.",
+      "Introduced per-item mod/resource-pack visibility rules (reusing notice/hidden, Member Exceptions, per-role notices & Reset, owner exemption, and admin stealth isolation), list sorting modes (Default / A–Z / Custom with Up/Down/Top), and Merge Adjacent Locked Cards (with customizable bilingual {count} templates and Reset) using implicit grid-auto-rows with zero gaps.",
+      "Added Owner-only View As preview (admin, approved, pending, guest, or specific member) with a prominent top banner, Exit button, and disabled write actions. Backend strictly validates the real owner session and silently ignores spoofed headers from non-owners.",
+      "Extended undecided drafts with 3-tier visibility (private / teaser blurred slot with zero name leak / feedback Official Poll on the Suggestions Board with voting & comments), optional expiry (auto-lock or auto-hide), and automatic delete/archive cleanup on draft publish or deletion."
+    ]
+  },
   {
     version: "v1.4.1",
     date: "2026-12",

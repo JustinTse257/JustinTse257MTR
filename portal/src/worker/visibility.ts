@@ -615,3 +615,754 @@ export async function updateVisibilityRule(
     ownerOnlyAudit
   };
 }
+
+// ─── v1.5.0: Per-Item Pack Visibility, Sorting & Adjacent Locked Merging ─────
+
+import type {
+  AdminPackItemVisibilityEntry,
+  PackDisplayEntry,
+  PackDisplaySettings,
+  PackItemVisibilityRule,
+  PackModItem,
+  PackResourcePackItem,
+  PackSortMode
+} from "../shared/types";
+
+export const PACK_DISPLAY_STORAGE_KEY = "portal:pack_display:v1";
+
+export const DEFAULT_ITEM_NOTICE_ZH = "籌備中，敬請期待";
+export const DEFAULT_ITEM_NOTICE_EN = "In preparation — check back soon.";
+
+export const DEFAULT_MERGED_LOCKED_TEMPLATE_ZH = "{count} 個籌備中項目";
+export const DEFAULT_MERGED_LOCKED_TEMPLATE_EN = "{count} items in preparation";
+
+/**
+ * Formats a merged locked card label:
+ * - If the template includes `{count}`, replaces every `{count}` with the merged item count.
+ * - If it does NOT include `{count}`, returns the custom text as-is (without appending count).
+ */
+export function formatMergedLockedText(template: string | undefined, count: number, fallback: string): string {
+  const clean = typeof template === "string" && template.trim() ? template.trim().slice(0, 120) : fallback;
+  if (clean.includes("{count}")) {
+    return clean.replace(/\{count\}/g, String(count));
+  }
+  return clean;
+}
+
+export function createDefaultPackDisplaySettings(): PackDisplaySettings {
+  return {
+    sortMode: "default",
+    customOrderMods: [],
+    customOrderRps: [],
+    mergeAdjacentLocked: true,
+    mergedLockedTemplateZh: DEFAULT_MERGED_LOCKED_TEMPLATE_ZH,
+    mergedLockedTemplateEn: DEFAULT_MERGED_LOCKED_TEMPLATE_EN,
+    items: {}
+  };
+}
+
+export function createDefaultPackItemRule(): PackItemVisibilityRule {
+  return {
+    enabled: false,
+    displayMode: "notice",
+    messageZh: DEFAULT_ITEM_NOTICE_ZH,
+    messageEn: DEFAULT_ITEM_NOTICE_EN,
+    allowedRoles: ["admin"],
+    allowUserIds: [],
+    denyUserIds: []
+  };
+}
+
+function normalizePackItemRule(raw: unknown): PackItemVisibilityRule {
+  const def = createDefaultPackItemRule();
+  if (!raw || typeof raw !== "object") return def;
+  const r = raw as Partial<PackItemVisibilityRule>;
+  const displayMode: VisibilityDisplayMode = r.displayMode === "hidden" ? "hidden" : "notice";
+  const messageZh =
+    typeof r.messageZh === "string" && r.messageZh.trim() ? r.messageZh.trim().slice(0, 240) : def.messageZh;
+  const messageEn =
+    typeof r.messageEn === "string" && r.messageEn.trim() ? r.messageEn.trim().slice(0, 240) : def.messageEn;
+  const roleMessages = sanitizeRoleMessages(r.roleMessages);
+
+  return {
+    enabled: Boolean(r.enabled),
+    displayMode,
+    messageZh,
+    messageEn,
+    ...(roleMessages ? { roleMessages } : {}),
+    allowedRoles: sanitizeRoleList(r.allowedRoles, def.allowedRoles),
+    allowUserIds: sanitizeUserIdList(r.allowUserIds),
+    denyUserIds: sanitizeUserIdList(r.denyUserIds),
+    updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : undefined,
+    updatedBy: typeof r.updatedBy === "string" ? r.updatedBy : undefined
+  };
+}
+
+function sanitizePathList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const clean = item.trim();
+      if (clean && clean.length <= 240 && !clean.includes("..")) {
+        out.add(clean);
+      }
+    }
+  }
+  return Array.from(out).slice(0, 500);
+}
+
+export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDisplaySettings> {
+  const defaults = createDefaultPackDisplaySettings();
+  const raw = await kv.get(PACK_DISPLAY_STORAGE_KEY);
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PackDisplaySettings>;
+    if (!parsed || typeof parsed !== "object") return defaults;
+    const sortMode: PackSortMode =
+      parsed.sortMode === "name_asc" || parsed.sortMode === "custom" ? parsed.sortMode : "default";
+    const items: Record<string, PackItemVisibilityRule> = {};
+    if (parsed.items && typeof parsed.items === "object") {
+      for (const [key, val] of Object.entries(parsed.items)) {
+        const cleanKey = key.trim();
+        if (cleanKey && cleanKey.length <= 240 && !cleanKey.includes("..")) {
+          items[cleanKey] = normalizePackItemRule(val);
+        }
+      }
+    }
+    const mergedLockedTemplateZh =
+      typeof parsed.mergedLockedTemplateZh === "string" && parsed.mergedLockedTemplateZh.trim()
+        ? parsed.mergedLockedTemplateZh.trim().slice(0, 120)
+        : DEFAULT_MERGED_LOCKED_TEMPLATE_ZH;
+    const mergedLockedTemplateEn =
+      typeof parsed.mergedLockedTemplateEn === "string" && parsed.mergedLockedTemplateEn.trim()
+        ? parsed.mergedLockedTemplateEn.trim().slice(0, 120)
+        : DEFAULT_MERGED_LOCKED_TEMPLATE_EN;
+    return {
+      sortMode,
+      customOrderMods: sanitizePathList(parsed.customOrderMods),
+      customOrderRps: sanitizePathList(parsed.customOrderRps),
+      mergeAdjacentLocked: parsed.mergeAdjacentLocked !== false,
+      mergedLockedTemplateZh,
+      mergedLockedTemplateEn,
+      items
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export async function savePackDisplaySettings(
+  kv: KVNamespace,
+  settings: PackDisplaySettings
+): Promise<void> {
+  await kv.put(PACK_DISPLAY_STORAGE_KEY, JSON.stringify(settings));
+}
+
+function resolveItemMaskedMessage(
+  rule: PackItemVisibilityRule,
+  role: "owner" | VisibilityRole
+): { messageZh: string; messageEn: string } {
+  const fallbackZh = rule.messageZh?.trim() || DEFAULT_ITEM_NOTICE_ZH;
+  const fallbackEn = rule.messageEn?.trim() || DEFAULT_ITEM_NOTICE_EN;
+  if (role === "owner") {
+    return { messageZh: fallbackZh, messageEn: fallbackEn };
+  }
+  const ov = rule.roleMessages?.[role];
+  return {
+    messageZh: ov?.messageZh?.trim() || fallbackZh,
+    messageEn: ov?.messageEn?.trim() || fallbackEn
+  };
+}
+
+export function evaluatePackItemVisibility(
+  rule: PackItemVisibilityRule | undefined,
+  user: PublicUser | null
+): SectionVisibilityState {
+  const role = resolveUserVisibilityRole(user);
+  if (role === "owner") return { visible: true };
+  if (!rule || !rule.enabled) return { visible: true };
+  const userId = user?.id;
+  if (userId && rule.denyUserIds.includes(userId)) {
+    if (rule.displayMode === "hidden") return { visible: false, displayMode: "hidden" };
+    return { visible: false, displayMode: "notice", ...resolveItemMaskedMessage(rule, role) };
+  }
+  if (userId && rule.allowUserIds.includes(userId)) {
+    return { visible: true };
+  }
+  if (rule.allowedRoles.includes(role)) {
+    return { visible: true };
+  }
+  if (rule.displayMode === "hidden") return { visible: false, displayMode: "hidden" };
+  return { visible: false, displayMode: "notice", ...resolveItemMaskedMessage(rule, role) };
+}
+
+export interface TeaserSlot {
+  id: string;
+  messageZh?: string;
+  messageEn?: string;
+}
+
+/**
+ * Evaluates, orders, and optionally merges adjacent locked entries for Mods or Resource Packs.
+ * - Hidden items are strictly omitted (zero holes, zero leakage).
+ * - Notice-locked items emit ONLY opaque token + localized message (never name/path/URL/hash).
+ * - Teaser drafts emit ONLY opaque token + localized message (never name/URL/notes).
+ */
+export function buildOrderedDisplayEntries<T extends PackModItem | PackResourcePackItem>(params: {
+  items: T[];
+  settings: PackDisplaySettings;
+  user: PublicUser | null;
+  kind: "mod" | "resourcepack";
+  teasers?: TeaserSlot[];
+}): { visibleItems: T[]; displayEntries: PackDisplayEntry<T>[] } {
+  const { items, settings, user, kind, teasers = [] } = params;
+  const customOrder = kind === "mod" ? settings.customOrderMods : settings.customOrderRps;
+  const orderIndex = new Map<string, number>();
+  customOrder.forEach((p, idx) => orderIndex.set(p, idx));
+
+  type InternalEntry = {
+    isLocked: boolean;
+    isOptional: boolean;
+    sortName: string;
+    customIdx: number;
+    pathKey: string;
+    entry: PackDisplayEntry<T>;
+    rawItem?: T;
+  };
+
+  const bucket: InternalEntry[] = [];
+  let lockSeq = 0;
+
+  for (const item of items) {
+    const rule = settings.items[item.path];
+    const vis = evaluatePackItemVisibility(rule, user);
+    if (!vis.visible) {
+      if (vis.displayMode === "hidden") {
+        // Strictly omit hidden items (zero grid gaps, zero leakage)
+        continue;
+      }
+      lockSeq += 1;
+      bucket.push({
+        isLocked: true,
+        isOptional: false,
+        sortName: "\uffff",
+        customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
+        pathKey: item.path,
+        entry: {
+          kind: "locked",
+          token: `locked-${kind}-${lockSeq}`,
+          messageZh: vis.messageZh,
+          messageEn: vis.messageEn,
+          source: "item"
+        }
+      });
+      continue;
+    }
+    bucket.push({
+      isLocked: false,
+      isOptional: Boolean(item.optional),
+      sortName: item.name.toLowerCase(),
+      customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
+      pathKey: item.path,
+      entry: { kind: "item", item },
+      rawItem: item
+    });
+  }
+
+  for (let i = 0; i < teasers.length; i += 1) {
+    const t = teasers[i];
+    lockSeq += 1;
+    bucket.push({
+      isLocked: true,
+      isOptional: false,
+      sortName: "\uffff",
+      customIdx: Number.MAX_SAFE_INTEGER,
+      pathKey: `teaser:${t.id}`,
+      entry: {
+        kind: "locked",
+        token: `teaser-${kind}-${lockSeq}`,
+        messageZh: t.messageZh?.trim() || DEFAULT_ITEM_NOTICE_ZH,
+        messageEn: t.messageEn?.trim() || DEFAULT_ITEM_NOTICE_EN,
+        source: "teaser"
+      }
+    });
+  }
+
+  const cmpDefault = (a: InternalEntry, b: InternalEntry) => {
+    const rank = (e: InternalEntry) => (e.isLocked ? 2 : e.isOptional ? 1 : 0);
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (a.isLocked && b.isLocked) return 0;
+    return a.sortName.localeCompare(b.sortName);
+  };
+
+  if (settings.sortMode === "name_asc") {
+    bucket.sort((a, b) => {
+      // Keep locked/teaser entries at the end so alphabetical position never leaks hidden item names
+      if (a.isLocked !== b.isLocked) return a.isLocked ? 1 : -1;
+      if (a.isLocked && b.isLocked) return 0;
+      return a.sortName.localeCompare(b.sortName);
+    });
+  } else if (settings.sortMode === "custom") {
+    bucket.sort((a, b) => {
+      if (a.customIdx !== b.customIdx) return a.customIdx - b.customIdx;
+      return cmpDefault(a, b);
+    });
+  } else {
+    bucket.sort(cmpDefault);
+  }
+
+  const visibleItems: T[] = [];
+  for (const b of bucket) {
+    if (b.rawItem) visibleItems.push(b.rawItem);
+  }
+
+  if (!settings.mergeAdjacentLocked) {
+    return {
+      visibleItems,
+      displayEntries: bucket.map((b) => b.entry)
+    };
+  }
+
+  const merged: PackDisplayEntry<T>[] = [];
+  let pendingLocks: Array<Extract<PackDisplayEntry<T>, { kind: "locked" }>> = [];
+  let groupSeq = 0;
+
+  const flushLocks = () => {
+    if (pendingLocks.length === 0) return;
+    if (pendingLocks.length === 1) {
+      merged.push(pendingLocks[0]);
+    } else {
+      groupSeq += 1;
+      const count = pendingLocks.length;
+      merged.push({
+        kind: "locked_group",
+        token: `locked-group-${kind}-${groupSeq}`,
+        count,
+        messageZh: formatMergedLockedText(
+          settings.mergedLockedTemplateZh,
+          count,
+          DEFAULT_MERGED_LOCKED_TEMPLATE_ZH
+        ),
+        messageEn: formatMergedLockedText(
+          settings.mergedLockedTemplateEn,
+          count,
+          DEFAULT_MERGED_LOCKED_TEMPLATE_EN
+        )
+      });
+    }
+    pendingLocks = [];
+  };
+
+  for (const b of bucket) {
+    if (b.entry.kind === "locked") {
+      pendingLocks.push(b.entry);
+    } else {
+      flushLocks();
+      merged.push(b.entry);
+    }
+  }
+  flushLocks();
+
+  return {
+    visibleItems,
+    displayEntries: merged
+  };
+}
+
+export function buildAdminPackItemEntries(
+  mods: PackModItem[],
+  rps: PackResourcePackItem[],
+  settings: PackDisplaySettings,
+  actor: PublicUser,
+  allUsers: StoredUserRecord[]
+): AdminPackItemVisibilityEntry[] {
+  const isActorOwner = actor.role === "owner";
+  const staffIds = new Set<string>(["admin"]);
+  for (const u of allUsers) {
+    if (u.role === "admin") staffIds.add(u.id);
+  }
+
+  const allSource: Array<{
+    path: string;
+    name: string;
+    kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+    optional?: boolean;
+  }> = [
+    ...mods.map((m) => ({
+      path: m.path,
+      name: m.name,
+      kind: "mod" as const,
+      side: m.side,
+      optional: m.optional
+    })),
+    ...rps.map((r) => ({
+      path: r.path,
+      name: r.name,
+      kind: "resourcepack" as const,
+      optional: r.optional
+    }))
+  ];
+
+  const out: AdminPackItemVisibilityEntry[] = [];
+  for (const src of allSource) {
+    const r = settings.items[src.path] || createDefaultPackItemRule();
+    if (isActorOwner) {
+      const cleanedRoleMsgs = sanitizeRoleMessages(r.roleMessages);
+      out.push({
+        ...src,
+        enabled: r.enabled,
+        displayMode: r.displayMode,
+        messageZh: r.messageZh,
+        messageEn: r.messageEn,
+        ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
+        readOnly: false,
+        allowedRoles: [...r.allowedRoles],
+        allowUserIds: [...r.allowUserIds],
+        denyUserIds: [...r.denyUserIds],
+        updatedAt: r.updatedAt,
+        updatedBy: r.updatedBy
+      });
+      continue;
+    }
+
+    const evalState = evaluatePackItemVisibility(r, actor);
+    if (!evalState.visible) {
+      if (evalState.displayMode === "hidden") {
+        continue; // Stealth omit
+      }
+      const resolved = resolveItemMaskedMessage(r, "admin");
+      out.push({
+        path: src.path,
+        name: src.name,
+        kind: src.kind,
+        side: src.side,
+        optional: src.optional,
+        enabled: true,
+        displayMode: "notice",
+        messageZh: resolved.messageZh,
+        messageEn: resolved.messageEn,
+        readOnly: true,
+        lockedNotice: true
+      });
+      continue;
+    }
+
+    const filteredRoleMsgs = stripAdminRoleMessage(r.roleMessages);
+    out.push({
+      ...src,
+      enabled: r.enabled,
+      displayMode: r.displayMode,
+      messageZh: r.messageZh,
+      messageEn: r.messageEn,
+      ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
+      readOnly: false,
+      allowedRoles: r.allowedRoles.filter((role) => role !== "admin"),
+      allowUserIds: r.allowUserIds.filter((id) => !staffIds.has(id)),
+      denyUserIds: r.denyUserIds.filter((id) => !staffIds.has(id)),
+      updatedAt: r.updatedAt,
+      updatedBy: r.updatedBy
+    });
+  }
+
+  return out;
+}
+
+export async function updatePackItemVisibilityRule(
+  kv: KVNamespace,
+  itemPath: string,
+  patch: VisibilityRulePatch,
+  actor: PublicUser,
+  allUsers: StoredUserRecord[]
+): Promise<
+  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanPath = itemPath.trim();
+  if (!cleanPath || cleanPath.length > 240 || cleanPath.includes("..")) {
+    return { ok: false, status: 400, error: "無效的項目路徑 / Invalid item path." };
+  }
+
+  const settings = await getPackDisplaySettings(kv);
+  const existing = settings.items[cleanPath] || createDefaultPackItemRule();
+  const isActorOwner = actor.role === "owner";
+
+  const staffIds = new Set<string>(["admin"]);
+  for (const u of allUsers) {
+    if (u.role === "admin") staffIds.add(u.id);
+  }
+
+  if (!isActorOwner) {
+    const actorEval = evaluatePackItemVisibility(existing, actor);
+    if (!actorEval.visible) {
+      if (actorEval.displayMode === "hidden") {
+        return { ok: false, status: 404, error: "Not found" };
+      }
+      return {
+        ok: false,
+        status: 403,
+        error: "此項目目前已鎖定為唯讀狀態，無法修改 / This item is locked read-only."
+      };
+    }
+    if (Array.isArray(patch.allowedRoles) && patch.allowedRoles.includes("admin")) {
+      return {
+        ok: false,
+        status: 403,
+        error: "權限不足：管理員不可修改 Admin 身份組權限 / Forbidden: cannot modify admin role toggle."
+      };
+    }
+    if (
+      patch.roleMessages &&
+      typeof patch.roleMessages === "object" &&
+      Object.prototype.hasOwnProperty.call(patch.roleMessages, "admin")
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: "權限不足：管理員不可修改 Admin 身份組提示詞 / Forbidden: cannot modify admin role messages."
+      };
+    }
+    const touchedIds = [
+      ...(Array.isArray(patch.allowUserIds) ? patch.allowUserIds : []),
+      ...(Array.isArray(patch.denyUserIds) ? patch.denyUserIds : [])
+    ];
+    for (const rawId of touchedIds) {
+      const clean = String(rawId || "").trim();
+      if (clean && staffIds.has(clean)) {
+        return {
+          ok: false,
+          status: 403,
+          error: "權限不足：管理員不可將 Admin 或 Owner 加入成員例外 / Forbidden: cannot target admin or owner."
+        };
+      }
+    }
+  }
+
+  const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled;
+  const nextDisplayMode: VisibilityDisplayMode =
+    patch.displayMode === "hidden" || patch.displayMode === "notice" ? patch.displayMode : existing.displayMode;
+  const nextMessageZh =
+    patch.messageZh !== undefined
+      ? String(patch.messageZh).trim().slice(0, 240) || DEFAULT_ITEM_NOTICE_ZH
+      : existing.messageZh;
+  const nextMessageEn =
+    patch.messageEn !== undefined
+      ? String(patch.messageEn).trim().slice(0, 240) || DEFAULT_ITEM_NOTICE_EN
+      : existing.messageEn;
+
+  let nextRoleMessages: VisibilityRoleMessages | undefined;
+  if (patch.roleMessages === null) {
+    if (isActorOwner) {
+      nextRoleMessages = undefined;
+    } else {
+      const preservedAdmin = sanitizeRoleMessageOverride(existing.roleMessages?.admin);
+      nextRoleMessages = preservedAdmin ? { admin: preservedAdmin } : undefined;
+    }
+  } else if (patch.roleMessages !== undefined && typeof patch.roleMessages === "object") {
+    const allowedRolesToEdit = isActorOwner ? ALL_VISIBILITY_ROLES : ADMIN_MANAGEABLE_ROLES;
+    const merged: VisibilityRoleMessages = {};
+    if (!isActorOwner) {
+      const preservedAdmin = sanitizeRoleMessageOverride(existing.roleMessages?.admin);
+      if (preservedAdmin) merged.admin = preservedAdmin;
+    }
+    for (const role of allowedRolesToEdit) {
+      if (Object.prototype.hasOwnProperty.call(patch.roleMessages, role)) {
+        const rawVal = patch.roleMessages[role];
+        const cleaned = rawVal === null ? undefined : sanitizeRoleMessageOverride(rawVal);
+        if (cleaned) merged[role] = cleaned;
+      } else {
+        const prev = sanitizeRoleMessageOverride(existing.roleMessages?.[role]);
+        if (prev) merged[role] = prev;
+      }
+    }
+    nextRoleMessages = Object.keys(merged).length > 0 ? merged : undefined;
+  } else {
+    nextRoleMessages = sanitizeRoleMessages(existing.roleMessages);
+  }
+
+  let nextAllowedRoles: VisibilityRole[];
+  if (patch.allowedRoles !== undefined) {
+    const sanitized = sanitizeRoleList(patch.allowedRoles, []);
+    if (isActorOwner) {
+      nextAllowedRoles = sanitized;
+    } else {
+      const hadAdmin = existing.allowedRoles.includes("admin");
+      const nonAdmin = sanitized.filter((r) => r !== "admin");
+      nextAllowedRoles = hadAdmin ? ["admin", ...nonAdmin] : nonAdmin;
+    }
+  } else {
+    nextAllowedRoles = [...existing.allowedRoles];
+  }
+
+  let nextAllowUserIds: string[];
+  if (patch.allowUserIds !== undefined) {
+    const cleaned = sanitizeUserIdList(patch.allowUserIds);
+    if (isActorOwner) {
+      nextAllowUserIds = cleaned;
+    } else {
+      const preserved = existing.allowUserIds.filter((id) => staffIds.has(id));
+      nextAllowUserIds = Array.from(new Set([...preserved, ...cleaned.filter((id) => !staffIds.has(id))]));
+    }
+  } else {
+    nextAllowUserIds = [...existing.allowUserIds];
+  }
+
+  let nextDenyUserIds: string[];
+  if (patch.denyUserIds !== undefined) {
+    const cleaned = sanitizeUserIdList(patch.denyUserIds);
+    if (isActorOwner) {
+      nextDenyUserIds = cleaned;
+    } else {
+      const preserved = existing.denyUserIds.filter((id) => staffIds.has(id));
+      nextDenyUserIds = Array.from(new Set([...preserved, ...cleaned.filter((id) => !staffIds.has(id))]));
+    }
+  } else {
+    nextDenyUserIds = [...existing.denyUserIds];
+  }
+
+  const denySet = new Set(nextDenyUserIds);
+  nextAllowUserIds = nextAllowUserIds.filter((id) => !denySet.has(id));
+
+  const updatedRule: PackItemVisibilityRule = {
+    enabled: nextEnabled,
+    displayMode: nextDisplayMode,
+    messageZh: nextMessageZh,
+    messageEn: nextMessageEn,
+    ...(nextRoleMessages ? { roleMessages: nextRoleMessages } : {}),
+    allowedRoles: nextAllowedRoles,
+    allowUserIds: nextAllowUserIds,
+    denyUserIds: nextDenyUserIds,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actor.displayName
+  };
+
+  const nextSettings: PackDisplaySettings = {
+    ...settings,
+    items: {
+      ...settings.items,
+      [cleanPath]: updatedRule
+    }
+  };
+  await savePackDisplaySettings(kv, nextSettings);
+
+  const prevAdminAllowed = existing.allowedRoles.includes("admin");
+  const nextAdminAllowed = updatedRule.allowedRoles.includes("admin");
+  const adminRoleAffected =
+    prevAdminAllowed !== nextAdminAllowed ||
+    (updatedRule.enabled && !nextAdminAllowed) ||
+    (existing.enabled && !prevAdminAllowed) ||
+    !sameRoleMessageOverride(existing.roleMessages?.admin, updatedRule.roleMessages?.admin);
+  const perUserModified =
+    !sameStringSet(existing.allowUserIds, updatedRule.allowUserIds) ||
+    !sameStringSet(existing.denyUserIds, updatedRule.denyUserIds);
+  const hasStaffInLists =
+    updatedRule.allowUserIds.some((id) => staffIds.has(id)) ||
+    updatedRule.denyUserIds.some((id) => staffIds.has(id));
+
+  return {
+    ok: true,
+    settings: nextSettings,
+    rule: updatedRule,
+    ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists
+  };
+}
+
+export async function batchUpdateVisibilityRules(
+  kv: KVNamespace,
+  patches: Array<{ section: VisibilitySectionKey } & VisibilityRulePatch>,
+  actor: PublicUser,
+  allUsers: StoredUserRecord[]
+): Promise<
+  | {
+      ok: true;
+      rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
+      updatedSections: VisibilitySectionKey[];
+      ownerOnlyAudit: boolean;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  if (!Array.isArray(patches) || patches.length === 0) {
+    return { ok: false, status: 400, error: "未提供要儲存的版塊設定 / No section updates provided." };
+  }
+  const rules = await getVisibilityRules(kv);
+  const isActorOwner = actor.role === "owner";
+  const staffIds = new Set<string>(["admin"]);
+  for (const u of allUsers) {
+    if (u.role === "admin") staffIds.add(u.id);
+  }
+
+  // Validate ALL patches before persisting any change (atomic permission check)
+  for (const p of patches) {
+    if (!isVisibilitySectionKey(p.section)) {
+      return { ok: false, status: 400, error: `無效的版塊代號：${String(p.section)}` };
+    }
+    const existing = rules[p.section];
+    if (!isActorOwner) {
+      const actorEval = evaluateSectionVisibility(existing, actor);
+      if (!actorEval.visible) {
+        if (actorEval.displayMode === "hidden") {
+          return { ok: false, status: 404, error: "Not found" };
+        }
+        return {
+          ok: false,
+          status: 403,
+          error: "部分版塊已鎖定唯讀，無法儲存 / One or more sections are locked read-only."
+        };
+      }
+      if (Array.isArray(p.allowedRoles) && p.allowedRoles.includes("admin")) {
+        return {
+          ok: false,
+          status: 403,
+          error: "權限不足：管理員不可修改 Admin 身份組權限 / Forbidden: cannot modify admin role toggle."
+        };
+      }
+      if (
+        p.roleMessages &&
+        typeof p.roleMessages === "object" &&
+        Object.prototype.hasOwnProperty.call(p.roleMessages, "admin")
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          error: "權限不足：管理員不可修改 Admin 身份組提示詞 / Forbidden: cannot modify admin role messages."
+        };
+      }
+      const touched = [
+        ...(Array.isArray(p.allowUserIds) ? p.allowUserIds : []),
+        ...(Array.isArray(p.denyUserIds) ? p.denyUserIds : [])
+      ];
+      for (const rawId of touched) {
+        const clean = String(rawId || "").trim();
+        if (clean && staffIds.has(clean)) {
+          return {
+            ok: false,
+            status: 403,
+            error: "權限不足：管理員不可將 Admin 或 Owner 加入成員例外 / Forbidden: cannot target admin or owner."
+          };
+        }
+      }
+    }
+  }
+
+  let latestRules = rules;
+  let anyOwnerOnly = false;
+  const updatedSections: VisibilitySectionKey[] = [];
+
+  for (const p of patches) {
+    const res = await updateVisibilityRule(kv, p.section, p, actor, allUsers);
+    if (!res.ok) return res;
+    latestRules = res.rules;
+    if (res.ownerOnlyAudit) anyOwnerOnly = true;
+    updatedSections.push(p.section);
+  }
+
+  return {
+    ok: true,
+    rules: latestRules,
+    updatedSections,
+    ownerOnlyAudit: anyOwnerOnly
+  };
+}
