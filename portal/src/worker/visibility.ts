@@ -1,7 +1,11 @@
 import type {
   AdminVisibilityItem,
+  HighlightTone,
+  ItemHighlightBadge,
+  PinnedNoticeBanner,
   PublicUser,
   SectionVisibilityState,
+  SuggestionBoardSettings,
   VisibilityDisplayMode,
   VisibilityMap,
   VisibilityRole,
@@ -17,6 +21,9 @@ import {
   DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
   DEFAULT_SERVER_CONN_ROLE_MESSAGES,
+  DEFAULT_SUGGESTION_BLOCKED_EN,
+  DEFAULT_SUGGESTION_BLOCKED_ZH,
+  DEFAULT_SUGGESTION_BOARD_SETTINGS,
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 } from "../shared/visibilityDefaults";
@@ -29,6 +36,9 @@ export {
   DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
   DEFAULT_SERVER_CONN_ROLE_MESSAGES,
+  DEFAULT_SUGGESTION_BLOCKED_EN,
+  DEFAULT_SUGGESTION_BLOCKED_ZH,
+  DEFAULT_SUGGESTION_BOARD_SETTINGS,
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 };
@@ -47,6 +57,7 @@ export function createDefaultVisibilityRule(section: VisibilitySectionKey): Visi
       enabled: true,
       displayMode: "notice",
       hideMessage: false,
+      showAuthButtons: true,
       messageZh: msg.zh,
       messageEn: msg.en,
       roleMessages: {
@@ -63,6 +74,7 @@ export function createDefaultVisibilityRule(section: VisibilitySectionKey): Visi
     enabled: false,
     displayMode: "notice",
     hideMessage: false,
+    showAuthButtons: false,
     messageZh: msg.zh,
     messageEn: msg.en,
     allowedRoles: ["admin"],
@@ -152,6 +164,7 @@ function normalizeStoredRule(section: VisibilitySectionKey, raw: unknown): Visib
     enabled: Boolean(r.enabled),
     displayMode,
     hideMessage: Boolean(r.hideMessage),
+    showAuthButtons: r.showAuthButtons !== undefined ? Boolean(r.showAuthButtons) : Boolean(def.showAuthButtons),
     messageZh,
     messageEn,
     ...(roleMessages ? { roleMessages } : {}),
@@ -223,11 +236,13 @@ function buildMaskedState(
   if (rule.displayMode === "hidden") {
     return { visible: false, displayMode: "hidden" };
   }
+  const authFlag = rule.showAuthButtons ? { showAuthButtons: true as const } : {};
   if (rule.hideMessage) {
     return {
       visible: false,
       displayMode: "notice",
       hideMessage: true,
+      ...authFlag,
       messageZh: "",
       messageEn: ""
     };
@@ -236,6 +251,7 @@ function buildMaskedState(
   return {
     visible: false,
     displayMode: "notice",
+    ...authFlag,
     messageZh,
     messageEn
   };
@@ -364,6 +380,7 @@ export function buildAdminVisibilityView(
         enabled: r.enabled,
         displayMode: r.displayMode,
         hideMessage: Boolean(r.hideMessage),
+        showAuthButtons: Boolean(r.showAuthButtons),
         messageZh: r.messageZh,
         messageEn: r.messageEn,
         ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
@@ -398,6 +415,7 @@ export function buildAdminVisibilityView(
         enabled: true,
         displayMode: "notice",
         hideMessage: Boolean(r.hideMessage),
+        showAuthButtons: Boolean(r.showAuthButtons),
         messageZh: resolved.messageZh,
         messageEn: resolved.messageEn,
         readOnly: true,
@@ -412,6 +430,7 @@ export function buildAdminVisibilityView(
       enabled: r.enabled,
       displayMode: r.displayMode,
       hideMessage: Boolean(r.hideMessage),
+      showAuthButtons: Boolean(r.showAuthButtons),
       messageZh: r.messageZh,
       messageEn: r.messageEn,
       ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
@@ -435,6 +454,7 @@ export interface VisibilityRulePatch {
   enabled?: boolean;
   displayMode?: VisibilityDisplayMode;
   hideMessage?: boolean;
+  showAuthButtons?: boolean;
   messageZh?: string;
   messageEn?: string;
   roleMessages?: VisibilityRoleMessagePatch | null;
@@ -628,12 +648,17 @@ export async function updateVisibilityRule(
 
   const nextHideMessage =
     patch.hideMessage !== undefined ? Boolean(patch.hideMessage) : Boolean(existing.hideMessage);
+  const nextShowAuthButtons =
+    patch.showAuthButtons !== undefined
+      ? Boolean(patch.showAuthButtons)
+      : Boolean(existing.showAuthButtons);
 
   const updatedRule: VisibilityRuleRecord = {
     section,
     enabled: nextEnabled,
     displayMode: nextDisplayMode,
     hideMessage: nextHideMessage,
+    showAuthButtons: nextShowAuthButtons,
     messageZh: nextMessageZh,
     messageEn: nextMessageEn,
     ...(nextRoleMessages ? { roleMessages: nextRoleMessages } : {}),
@@ -802,6 +827,8 @@ function normalizePackItemRule(raw: unknown): PackItemVisibilityRule {
     typeof r.messageEn === "string" && r.messageEn.trim() ? r.messageEn.trim().slice(0, 240) : def.messageEn;
   const roleMessages = sanitizeRoleMessages(r.roleMessages);
 
+  const highlight = sanitizeItemHighlightBadge(r.highlight);
+
   return {
     enabled: Boolean(r.enabled),
     displayMode,
@@ -812,6 +839,7 @@ function normalizePackItemRule(raw: unknown): PackItemVisibilityRule {
     allowedRoles: sanitizeRoleList(r.allowedRoles, def.allowedRoles),
     allowUserIds: sanitizeUserIdList(r.allowUserIds),
     denyUserIds: sanitizeUserIdList(r.denyUserIds),
+    ...(highlight ? { highlight } : {}),
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : undefined,
     updatedBy: typeof r.updatedBy === "string" ? r.updatedBy : undefined
   };
@@ -867,6 +895,8 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       typeof parsed.mergedInstallTerminalMessageEn === "string" && parsed.mergedInstallTerminalMessageEn.trim()
         ? parsed.mergedInstallTerminalMessageEn.trim().slice(0, 240)
         : DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+    const pinnedNoticeMods = sanitizePinnedNoticeBanner(parsed.pinnedNoticeMods);
+    const pinnedNoticeRps = sanitizePinnedNoticeBanner(parsed.pinnedNoticeRps);
     const categories = sanitizePackCategories(parsed.categories);
     const validCatIds = new Set(categories.map((c) => c.id));
     const itemCategories = sanitizeItemCategories(parsed.itemCategories, validCatIds);
@@ -880,6 +910,8 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       mergeInstallTerminalLocks: Boolean(parsed.mergeInstallTerminalLocks),
       mergedInstallTerminalMessageZh,
       mergedInstallTerminalMessageEn,
+      ...(pinnedNoticeMods ? { pinnedNoticeMods } : {}),
+      ...(pinnedNoticeRps ? { pinnedNoticeRps } : {}),
       categories,
       itemCategories,
       items
@@ -1006,14 +1038,16 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
       });
       continue;
     }
+    const activeHighlight = resolveActiveItemHighlight(rule?.highlight);
+    const enrichedItem: T = activeHighlight ? { ...item, highlight: activeHighlight } : item;
     bucket.push({
       isLocked: false,
       isOptional: Boolean(item.optional),
       sortName: item.name.toLowerCase(),
       customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
       pathKey: item.path,
-      entry: { kind: "item", item },
-      rawItem: item
+      entry: { kind: "item", item: enrichedItem },
+      rawItem: enrichedItem
     });
   }
 
@@ -1256,6 +1290,7 @@ export function buildAdminPackItemEntries(
         messageZh: r.messageZh,
         messageEn: r.messageEn,
         ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
+        ...(r.highlight ? { highlight: r.highlight } : {}),
         readOnly: false,
         allowedRoles: [...r.allowedRoles],
         allowUserIds: [...r.allowUserIds],
@@ -1298,6 +1333,7 @@ export function buildAdminPackItemEntries(
       messageZh: r.messageZh,
       messageEn: r.messageEn,
       ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
+      ...(r.highlight ? { highlight: r.highlight } : {}),
       readOnly: false,
       allowedRoles: r.allowedRoles.filter((role) => role !== "admin"),
       allowUserIds: r.allowUserIds.filter((id) => !staffIds.has(id)),
@@ -1313,7 +1349,7 @@ export function buildAdminPackItemEntries(
 export async function updatePackItemVisibilityRule(
   kv: KVNamespace,
   itemPath: string,
-  patch: VisibilityRulePatch & { categoryId?: string | null },
+  patch: VisibilityRulePatch & { categoryId?: string | null; highlight?: ItemHighlightBadge | null },
   actor: PublicUser,
   allUsers: StoredUserRecord[]
 ): Promise<
@@ -1468,6 +1504,11 @@ export async function updatePackItemVisibilityRule(
   const nextHideMessage =
     patch.hideMessage !== undefined ? Boolean(patch.hideMessage) : Boolean(existing.hideMessage);
 
+  const nextHighlight =
+    patch.highlight !== undefined
+      ? sanitizeItemHighlightBadge(patch.highlight, existing.highlight)
+      : existing.highlight;
+
   const updatedRule: PackItemVisibilityRule = {
     enabled: nextEnabled,
     displayMode: nextDisplayMode,
@@ -1478,6 +1519,7 @@ export async function updatePackItemVisibilityRule(
     allowedRoles: nextAllowedRoles,
     allowUserIds: nextAllowUserIds,
     denyUserIds: nextDenyUserIds,
+    ...(nextHighlight ? { highlight: nextHighlight } : {}),
     updatedAt: new Date().toISOString(),
     updatedBy: actor.displayName
   };
@@ -1621,3 +1663,194 @@ export async function batchUpdateVisibilityRules(
     ownerOnlyAudit: anyOwnerOnly
   };
 }
+
+// ─── v1.6.3: Pinned Notices, Item Highlights & Custom Suggestion Board Rules ───
+
+function sanitizeHighlightTone(raw: unknown): HighlightTone {
+  if (raw === "warning" || raw === "danger" || raw === "featured") return raw;
+  return "info";
+}
+
+export function sanitizePinnedNoticeBanner(raw: unknown): PinnedNoticeBanner | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Partial<PinnedNoticeBanner>;
+  const messageZh = typeof obj.messageZh === "string" ? obj.messageZh.trim().slice(0, 240) : "";
+  const messageEn = typeof obj.messageEn === "string" ? obj.messageEn.trim().slice(0, 240) : "";
+  const enabled = Boolean(obj.enabled) && Boolean(messageZh || messageEn);
+  return {
+    enabled,
+    tone: sanitizeHighlightTone(obj.tone),
+    messageZh,
+    messageEn
+  };
+}
+
+export function sanitizeItemHighlightBadge(
+  raw: unknown,
+  existing?: ItemHighlightBadge,
+  nowMs: number = Date.now()
+): ItemHighlightBadge | undefined {
+  if (raw === null) return undefined;
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Partial<ItemHighlightBadge>;
+  const labelZh = typeof obj.labelZh === "string" ? obj.labelZh.trim().slice(0, 80) : "";
+  const labelEn = typeof obj.labelEn === "string" ? obj.labelEn.trim().slice(0, 80) : "";
+  const enabled = Boolean(obj.enabled) && Boolean(labelZh || labelEn);
+  const rawExpire = Number(obj.expireDays);
+  const expireDays: 0 | 3 | 7 | 14 =
+    rawExpire === 3 || rawExpire === 7 || rawExpire === 14 ? rawExpire : 0;
+
+  let createdAt =
+    typeof obj.createdAt === "string" && obj.createdAt.trim()
+      ? obj.createdAt.trim()
+      : existing?.createdAt || new Date(nowMs).toISOString();
+  let expiresAt: string | undefined;
+
+  if (enabled && expireDays > 0) {
+    // Recompute expiry when enabling fresh, changing expireDays, or if missing
+    const shouldRefreshExpiry =
+      !existing?.enabled ||
+      existing.expireDays !== expireDays ||
+      !existing.expiresAt ||
+      (typeof obj.expiresAt === "string" && obj.expiresAt.trim() === "");
+    if (shouldRefreshExpiry) {
+      createdAt = new Date(nowMs).toISOString();
+      expiresAt = new Date(nowMs + expireDays * 86_400_000).toISOString();
+    } else if (typeof obj.expiresAt === "string" && !Number.isNaN(Date.parse(obj.expiresAt))) {
+      expiresAt = obj.expiresAt;
+    } else {
+      expiresAt = existing?.expiresAt;
+    }
+  } else {
+    expiresAt = undefined;
+  }
+
+  return {
+    enabled,
+    tone: sanitizeHighlightTone(obj.tone),
+    labelZh,
+    labelEn,
+    expireDays,
+    createdAt,
+    ...(expiresAt ? { expiresAt } : {})
+  };
+}
+
+/**
+ * Returns the highlight badge ONLY if enabled, non-empty, and not expired.
+ * Callers must also ensure the owning item is visible before attaching it.
+ */
+export function resolveActiveItemHighlight(
+  badge: ItemHighlightBadge | undefined,
+  nowMs: number = Date.now()
+): ItemHighlightBadge | undefined {
+  if (!badge || !badge.enabled) return undefined;
+  if (!badge.labelZh?.trim() && !badge.labelEn?.trim()) return undefined;
+  if (badge.expiresAt) {
+    const expMs = Date.parse(badge.expiresAt);
+    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+      return undefined;
+    }
+  }
+  return badge;
+}
+
+export const SUGGESTION_BOARD_SETTINGS_KEY = "portal:suggestions_settings:v1";
+
+export function createDefaultSuggestionBoardSettings(): SuggestionBoardSettings {
+  return {
+    allowSubmitRoles: [...DEFAULT_SUGGESTION_BOARD_SETTINGS.allowSubmitRoles],
+    blockedMessageZh: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedMessageZh,
+    blockedMessageEn: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedMessageEn,
+    blockedShowAuthButtons: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedShowAuthButtons,
+    anonymizeRoles: [...DEFAULT_SUGGESTION_BOARD_SETTINGS.anonymizeRoles]
+  };
+}
+
+export function sanitizeSuggestionBoardSettings(
+  raw: unknown,
+  fallback?: SuggestionBoardSettings
+): SuggestionBoardSettings {
+  const base = fallback || createDefaultSuggestionBoardSettings();
+  if (!raw || typeof raw !== "object") return { ...base, allowSubmitRoles: [...base.allowSubmitRoles], anonymizeRoles: [...base.anonymizeRoles] };
+  const obj = raw as Partial<SuggestionBoardSettings>;
+
+  let allowSubmitRoles = [...base.allowSubmitRoles];
+  if (Array.isArray(obj.allowSubmitRoles)) {
+    const set = new Set<"approved" | "pending">();
+    for (const r of obj.allowSubmitRoles) {
+      if (r === "approved" || r === "pending") set.add(r);
+    }
+    allowSubmitRoles = Array.from(set);
+  }
+
+  let anonymizeRoles = [...base.anonymizeRoles];
+  if (Array.isArray(obj.anonymizeRoles)) {
+    const set = new Set<"guest" | "pending" | "approved">();
+    for (const r of obj.anonymizeRoles) {
+      if (r === "guest" || r === "pending" || r === "approved") set.add(r);
+    }
+    anonymizeRoles = Array.from(set);
+  }
+
+  const blockedMessageZh =
+    obj.blockedMessageZh !== undefined
+      ? String(obj.blockedMessageZh).trim().slice(0, 240) || DEFAULT_SUGGESTION_BLOCKED_ZH
+      : base.blockedMessageZh;
+  const blockedMessageEn =
+    obj.blockedMessageEn !== undefined
+      ? String(obj.blockedMessageEn).trim().slice(0, 240) || DEFAULT_SUGGESTION_BLOCKED_EN
+      : base.blockedMessageEn;
+
+  const blockedShowAuthButtons =
+    obj.blockedShowAuthButtons !== undefined
+      ? Boolean(obj.blockedShowAuthButtons)
+      : base.blockedShowAuthButtons;
+
+  return {
+    allowSubmitRoles,
+    blockedMessageZh,
+    blockedMessageEn,
+    blockedShowAuthButtons,
+    anonymizeRoles
+  };
+}
+
+export async function getSuggestionBoardSettings(kv: KVNamespace): Promise<SuggestionBoardSettings> {
+  const raw = await kv.get(SUGGESTION_BOARD_SETTINGS_KEY);
+  if (!raw) return createDefaultSuggestionBoardSettings();
+  try {
+    return sanitizeSuggestionBoardSettings(JSON.parse(raw));
+  } catch {
+    return createDefaultSuggestionBoardSettings();
+  }
+}
+
+export async function saveSuggestionBoardSettings(
+  kv: KVNamespace,
+  settings: SuggestionBoardSettings
+): Promise<void> {
+  await kv.put(SUGGESTION_BOARD_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function canUserSubmitSuggestion(
+  user: PublicUser | null,
+  settings: SuggestionBoardSettings
+): boolean {
+  if (!user) return false;
+  if (user.role === "owner" || user.role === "admin" || user.id === "admin") return true;
+  if (user.status === "disabled") return false;
+  if (user.status === "approved") return settings.allowSubmitRoles.includes("approved");
+  if (user.status === "pending") return settings.allowSubmitRoles.includes("pending");
+  return false;
+}
+
+export function shouldAnonymizeSuggestionForUser(
+  user: PublicUser | null,
+  settings: SuggestionBoardSettings
+): boolean {
+  const role = resolveUserVisibilityRole(user);
+  if (role === "owner" || role === "admin") return false;
+  return settings.anonymizeRoles.includes(role);
+}
+

@@ -521,7 +521,7 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
   it("retains v1.4.1 changelog history and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
     const v141 = PORTAL_CHANGELOG.find((r) => r.version === "v1.4.1");
     expect(v141).toBeDefined();
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.2");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.3");
     expect(v141!.itemsZh.length).toBeGreaterThanOrEqual(4);
     expect(v141!.itemsEn.length).toBeGreaterThanOrEqual(4);
 

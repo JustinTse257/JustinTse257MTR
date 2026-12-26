@@ -40,11 +40,39 @@ export interface VisibilityRoleMessageOverride {
 
 export type VisibilityRoleMessages = Partial<Record<VisibilityRole, VisibilityRoleMessageOverride>>;
 
+export type HighlightTone = "info" | "warning" | "danger" | "featured";
+
+export interface PinnedNoticeBanner {
+  enabled: boolean;
+  tone: HighlightTone;
+  messageZh: string;
+  messageEn: string;
+}
+
+export interface ItemHighlightBadge {
+  enabled: boolean;
+  tone: HighlightTone;
+  labelZh: string;
+  labelEn: string;
+  expireDays?: 0 | 3 | 7 | 14;
+  createdAt?: string;
+  expiresAt?: string;
+}
+
+export interface SuggestionBoardSettings {
+  allowSubmitRoles: Array<"approved" | "pending">;
+  blockedMessageZh: string;
+  blockedMessageEn: string;
+  blockedShowAuthButtons: boolean;
+  anonymizeRoles: Array<"guest" | "pending" | "approved">;
+}
+
 export interface VisibilityRuleRecord {
   section: VisibilitySectionKey;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
   hideMessage?: boolean;
+  showAuthButtons?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -57,7 +85,14 @@ export interface VisibilityRuleRecord {
 
 export type SectionVisibilityState =
   | { visible: true }
-  | { visible: false; displayMode: "notice"; hideMessage?: boolean; messageZh: string; messageEn: string }
+  | {
+      visible: false;
+      displayMode: "notice";
+      hideMessage?: boolean;
+      showAuthButtons?: boolean;
+      messageZh: string;
+      messageEn: string;
+    }
   | { visible: false; displayMode: "hidden" };
 
 export type VisibilityMap = Record<VisibilitySectionKey, SectionVisibilityState>;
@@ -67,6 +102,7 @@ export interface AdminVisibilityItem {
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
   hideMessage?: boolean;
+  showAuthButtons?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -109,6 +145,7 @@ export interface PackItemVisibilityRule {
   allowedRoles: VisibilityRole[];
   allowUserIds: string[];
   denyUserIds: string[];
+  highlight?: ItemHighlightBadge;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -123,6 +160,8 @@ export interface PackDisplaySettings {
   mergeInstallTerminalLocks?: boolean;
   mergedInstallTerminalMessageZh?: string;
   mergedInstallTerminalMessageEn?: string;
+  pinnedNoticeMods?: PinnedNoticeBanner;
+  pinnedNoticeRps?: PinnedNoticeBanner;
   categories?: PackCategory[];
   itemCategories?: Record<string, string>;
   items: Record<string, PackItemVisibilityRule>;
@@ -141,6 +180,7 @@ export interface AdminPackItemVisibilityEntry {
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
+  highlight?: ItemHighlightBadge;
   readOnly: boolean;
   lockedNotice?: boolean;
   allowedRoles?: VisibilityRole[];
@@ -160,6 +200,8 @@ export interface AdminPackDisplayResponse {
   mergeInstallTerminalLocks: boolean;
   mergedInstallTerminalMessageZh: string;
   mergedInstallTerminalMessageEn: string;
+  pinnedNoticeMods?: PinnedNoticeBanner;
+  pinnedNoticeRps?: PinnedNoticeBanner;
   categories: PackCategory[];
   items: AdminPackItemVisibilityEntry[];
   isOwner: boolean;
@@ -274,6 +316,7 @@ export interface PortalConfig {
   aternosModsUrl: string;
   visibility?: VisibilityMap;
   installTerminalMerge?: InstallTerminalMergeSettings;
+  suggestionBoard?: SuggestionBoardSettings;
 }
 
 export interface ServerConnectionRecord {
@@ -322,6 +365,7 @@ export interface PackModItem {
   descriptionZh?: string;
   descriptionEn?: string;
   categoryId?: string;
+  highlight?: ItemHighlightBadge;
 }
 
 export interface PackResourcePackItem {
@@ -342,6 +386,7 @@ export interface PackResourcePackItem {
   descriptionZh?: string;
   descriptionEn?: string;
   categoryId?: string;
+  highlight?: ItemHighlightBadge;
 }
 
 export interface PackInventory {
@@ -356,6 +401,10 @@ export interface PackInventory {
   sortMode?: PackSortMode;
   mergeAdjacentLocked?: boolean;
   categories?: PackCategory[];
+  pinnedNotices?: {
+    mods?: PinnedNoticeBanner;
+    resourcepacks?: PinnedNoticeBanner;
+  };
   displayEntries?: {
     mods: PackDisplayEntry<PackModItem>[];
     resourcePacks: PackDisplayEntry<PackResourcePackItem>[];

@@ -190,6 +190,7 @@ describe("v1.5.1 Unmasked Role Copy vs Enabled Mask Notice", () => {
     expect(guestJson).toEqual({
       visible: false,
       displayMode: "notice",
+      showAuthButtons: true,
       messageZh: "登入並通過審批後即可查看伺服器連線位址",
       messageEn: "Sign in and get approved to view the server address."
     });
@@ -204,6 +205,7 @@ describe("v1.5.1 Unmasked Role Copy vs Enabled Mask Notice", () => {
     expect(pendingJson).toEqual({
       visible: false,
       displayMode: "notice",
+      showAuthButtons: true,
       messageZh: "帳號審批通過後即可查看伺服器連線位址",
       messageEn: "Your account is pending approval. The server address will appear once approved."
     });
@@ -384,7 +386,7 @@ describe("v1.5.1 UI Precision, Drag Handle Sorting & Compliance", () => {
   });
 
   it("updates changelog to v1.6.0 while retaining v1.5.1 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.2");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.3");
     const v151 = PORTAL_CHANGELOG.find((r) => r.version === "v1.5.1");
     expect(v151).toBeDefined();
     expect(v151!.itemsZh.length).toBeGreaterThanOrEqual(3);

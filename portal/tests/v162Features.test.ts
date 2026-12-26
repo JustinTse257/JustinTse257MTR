@@ -62,9 +62,9 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
     expect(panelSource).toContain("預覽中（已停用）");
     expect(panelSource).toContain("Preview (Read-Only)");
 
-    // All three editable form zones wrapped in disabled fieldsets
+    // All four editable form zones wrapped in disabled fieldsets
     const fieldsetCount = (panelSource.match(/<fieldset className="vis-fieldset" disabled=\{writeDisabled\}>/g) || []).length;
-    expect(fieldsetCount).toBe(3);
+    expect(fieldsetCount).toBe(4);
 
     // Every local mutator guards early on writeDisabled so dirtySections cannot change during preview/offline
     expect(panelSource).toMatch(/const patchLocal[\s\S]{0,160}if \(writeDisabled\) return;/);
@@ -92,7 +92,7 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
     expect(panelSource).toContain("handleCopyTerminalSettings");
 
     const fnStart = panelSource.indexOf("const handleCopyTerminalSettings");
-    const fnBody = panelSource.slice(fnStart, fnStart + 1400);
+    const fnBody = panelSource.slice(fnStart, fnStart + 1700);
     expect(fnBody).toContain("enabled: src.enabled");
     expect(fnBody).toContain("displayMode: src.displayMode");
     expect(fnBody).toContain("hideMessage: Boolean(src.hideMessage)");
@@ -106,10 +106,11 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   });
 
   it("bumps changelog to v1.6.2 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.2");
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.6.2");
-    expect(PORTAL_CHANGELOG[0].itemsZh.length).toBeGreaterThanOrEqual(3);
-    expect(PORTAL_CHANGELOG[0].itemsEn.length).toBeGreaterThanOrEqual(3);
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.3");
+    const v162 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.2");
+    expect(v162).toBeDefined();
+    expect(v162!.itemsZh.length).toBeGreaterThanOrEqual(3);
+    expect(v162!.itemsEn.length).toBeGreaterThanOrEqual(3);
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|turnstile|unpkg\.com|jsdelivr\.net/i);
   });
 });

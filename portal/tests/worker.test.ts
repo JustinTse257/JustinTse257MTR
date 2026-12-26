@@ -2470,6 +2470,7 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
     expect(guestJson).toEqual({
       visible: false,
       displayMode: "notice",
+      showAuthButtons: true,
       messageZh: "登入並通過審批後即可查看伺服器連線位址",
       messageEn: "Sign in and get approved to view the server address."
     });
@@ -2509,6 +2510,7 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
     expect(JSON.parse(pendingText)).toEqual({
       visible: false,
       displayMode: "notice",
+      showAuthButtons: true,
       messageZh: "帳號審批通過後即可查看伺服器連線位址",
       messageEn: "Your account is pending approval. The server address will appear once approved."
     });

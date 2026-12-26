@@ -600,6 +600,7 @@ describe("v1.4.0 Masked API Zero Data & Zero Rule Leakage", () => {
     expect(srvData).toEqual({
       visible: false,
       displayMode: "notice",
+      showAuthButtons: true,
       messageZh: "伺服器搬遷中",
       messageEn: "Server migrating"
     });

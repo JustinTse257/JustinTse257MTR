@@ -4164,3 +4164,107 @@ html.vis-dragging * {
   gap: 0.5rem;
 }
 
+/* v1.6.3: Unified narrow-screen server IP layout (ZH & EN identical), pinned notices & item highlights */
+@media (max-width: 520px) {
+  .server-addr-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .server-addr-row .server-addr-value-wrap {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .server-addr-row > .btn,
+  .server-addr-row > button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.pinned-notice-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.68rem 0.95rem;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid transparent;
+  margin-bottom: 0.25rem;
+}
+
+.item-highlight-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.3;
+  border: 1px solid transparent;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 0.25rem;
+}
+
+.tone-info {
+  background: #e8f3ff;
+  border-color: #93c5fd;
+  color: #0b4a8b;
+}
+
+.tone-warning {
+  background: #fff7db;
+  border-color: #f2c94c;
+  color: #7a4b00;
+}
+
+.tone-danger {
+  background: #ffecee;
+  border-color: #f59aa4;
+  color: #9f1239;
+}
+
+.tone-featured {
+  background: linear-gradient(135deg, #f3e8ff 0%, #fef3c7 100%);
+  border-color: #c4b5fd;
+  color: #5b21b6;
+}
+
+.tpl-input-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.tpl-input-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tpl-preview-line {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin: 0.2rem 0 0;
+}
+
+.vis-suggestion-settings-card {
+  margin-top: 0.25rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--bg-soft));
+}
+
+.vis-pinned-notices-card {
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--bg-soft));
+}
+
+

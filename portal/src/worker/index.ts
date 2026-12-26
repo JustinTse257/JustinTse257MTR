@@ -7,12 +7,15 @@ import type {
   DraftSourceType,
   DraftVisibility,
   BatchModrinthLookupHit,
+  ItemHighlightBadge,
   PackCategory,
   PackSortMode,
+  PinnedNoticeBanner,
   PortalConfig,
   PublicUser,
   ServerConnectionResponse,
   SessionResponse,
+  SuggestionBoardSettings,
   SuggestionStatus,
   SuggestionType,
   VisibilitySectionKey
@@ -102,17 +105,23 @@ import {
   buildAdminPackItemEntries,
   buildAdminVisibilityView,
   buildOrderedDisplayEntries,
+  canUserSubmitSuggestion,
   DEFAULT_MERGED_INSTALL_TERMINAL_EN,
   DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   evaluateAllVisibility,
   evaluateSectionVisibility,
   getEffectiveSectionVisibility,
   getPackDisplaySettings,
+  getSuggestionBoardSettings,
   getVisibilityRules,
   isVisibilitySectionKey,
   sanitizeItemCategories,
   sanitizePackCategories,
+  sanitizePinnedNoticeBanner,
+  sanitizeSuggestionBoardSettings,
   savePackDisplaySettings,
+  saveSuggestionBoardSettings,
+  shouldAnonymizeSuggestionForUser,
   updatePackItemVisibilityRule,
   updateVisibilityRule,
   type VisibilityRulePatch
@@ -654,10 +663,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
   try {
     // 1. Public Portal Config & Bootstrap (zero secrets exposed; enforces visibility masking & owner-only View As)
     if ((path === "/api/config" || path === "/api/bootstrap") && method === "GET") {
-      const [realUser, rules, displaySettings] = await Promise.all([
+      const [realUser, rules, displaySettings, suggestionBoard] = await Promise.all([
         resolveSessionUser(request, env),
         getVisibilityRules(env.PORTAL_KV),
-        getPackDisplaySettings(env.PORTAL_KV)
+        getPackDisplaySettings(env.PORTAL_KV),
+        getSuggestionBoardSettings(env.PORTAL_KV)
       ]);
       const { effectiveUser, previewActive } = await resolveEffectivePreviewUser(request, env, realUser);
       const visibility = evaluateAllVisibility(rules, effectiveUser);
@@ -686,7 +696,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           enabled: Boolean(displaySettings.mergeInstallTerminalLocks),
           messageZh: displaySettings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
           messageEn: displaySettings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-        }
+        },
+        suggestionBoard
       };
       if (path === "/api/bootstrap") {
         return json({
@@ -968,12 +979,21 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           })
         : { visibleItems: [], displayEntries: [] };
 
+      const pinnedNotices: { mods?: PinnedNoticeBanner; resourcepacks?: PinnedNoticeBanner } = {};
+      if (modsVis.visible && displaySettings.pinnedNoticeMods?.enabled) {
+        pinnedNotices.mods = displaySettings.pinnedNoticeMods;
+      }
+      if (rpVis.visible && displaySettings.pinnedNoticeRps?.enabled) {
+        pinnedNotices.resourcepacks = displaySettings.pinnedNoticeRps;
+      }
+
       return json({
         visible: true,
         visibility: { mods: modsVis, resourcepacks: rpVis },
         sortMode: displaySettings.sortMode,
         mergeAdjacentLocked: displaySettings.mergeAdjacentLocked,
         categories: displaySettings.categories,
+        ...(pinnedNotices.mods || pinnedNotices.resourcepacks ? { pinnedNotices } : {}),
         displayEntries: {
           mods: modBuilt.displayEntries,
           resourcePacks: rpBuilt.displayEntries
@@ -1052,9 +1072,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
     // 5. Public Suggestions Board (Visibility + Privacy-redacted) + Authenticated Member Submission
     if (path === "/api/suggestions" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
-      const [realUser, rules] = await Promise.all([
+      const [realUser, rules, boardSettings] = await Promise.all([
         resolveSessionUser(request, env),
-        getVisibilityRules(env.PORTAL_KV)
+        getVisibilityRules(env.PORTAL_KV),
+        getSuggestionBoardSettings(env.PORTAL_KV)
       ]);
       const { effectiveUser: user } = await resolveEffectivePreviewUser(request, env, realUser);
       const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
@@ -1063,11 +1084,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       }
 
       const allowForce = force && isStaff(realUser);
-      const canSeeIdentities = isVerifiedMember(user);
+      const anonymize = shouldAnonymizeSuggestionForUser(user, boardSettings);
 
       const rawItems = await listSuggestions(env, allowForce);
-      if (!canSeeIdentities) {
-        // Privacy redaction: guests & pending members cannot see real display names, IDs, avatars, or upvoter names
+      if (anonymize) {
+        // Privacy redaction per admin-configured anonymizeRoles (supports View As preview)
         const redacted = rawItems.map((item) => ({
           ...item,
           submitterName: "已驗證會員",
@@ -1077,7 +1098,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           isAnonymous: true,
           upvoters: []
         }));
-        return json({ visible: true, items: redacted });
+        return json({ visible: true, items: redacted, settings: boardSettings });
       }
 
       const avatarLookup = await buildUserAvatarLookup(env.PORTAL_KV);
@@ -1094,17 +1115,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           isAnonymous: false
         };
       });
-      return json({ visible: true, items });
+      return json({ visible: true, items, settings: boardSettings });
     }
 
-    // 5a. Authenticated Approved Member / Admin / Owner: streaming suggestion attachment upload (95 MB cap, 5/day KV limit)
+    // 5a. Authenticated Member / Admin / Owner: streaming suggestion attachment upload (95 MB cap, 5/day KV limit)
     if (path === "/api/suggestions/upload" && method === "POST") {
-      const [user, rules] = await Promise.all([
+      const [user, rules, boardSettings] = await Promise.all([
         resolveSessionUser(request, env),
-        getVisibilityRules(env.PORTAL_KV)
+        getVisibilityRules(env.PORTAL_KV),
+        getSuggestionBoardSettings(env.PORTAL_KV)
       ]);
       if (!user) {
-        return json({ error: "請先登入已批核會員帳號才能上傳檔案 / Please sign in with an approved member account." }, 401);
+        return json({ error: "請先登入會員帳號才能上傳檔案 / Please sign in with a member account." }, 401);
       }
       const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
       if (!vis.visible) {
@@ -1116,9 +1138,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           403
         );
       }
-      if (!isVerifiedMember(user)) {
+      if (!canUserSubmitSuggestion(user, boardSettings)) {
         return json(
-          { error: "你的帳號仍在等待管理員批核，暫時未能上傳檔案 / Your account is pending admin approval." },
+          { error: `${boardSettings.blockedMessageZh} / ${boardSettings.blockedMessageEn}` },
           403
         );
       }
@@ -1161,12 +1183,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
     }
 
     if (path === "/api/suggestions" && method === "POST") {
-      const [user, rules] = await Promise.all([
+      const [user, rules, boardSettings] = await Promise.all([
         resolveSessionUser(request, env),
-        getVisibilityRules(env.PORTAL_KV)
+        getVisibilityRules(env.PORTAL_KV),
+        getSuggestionBoardSettings(env.PORTAL_KV)
       ]);
       if (!user) {
-        return json({ error: "請先登入已批核會員帳號 / Please sign in with an approved member account." }, 401);
+        return json({ error: "請先登入會員帳號 / Please sign in with a member account." }, 401);
       }
       const vis = getEffectiveSectionVisibility(rules, "suggestions", user);
       if (!vis.visible) {
@@ -1178,9 +1201,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           403
         );
       }
-      if (!isVerifiedMember(user)) {
+      if (!canUserSubmitSuggestion(user, boardSettings)) {
         return json(
-          { error: "你的帳號仍在等待管理員批核，暫時未能提交建議 / Your account is pending admin approval." },
+          { error: `${boardSettings.blockedMessageZh} / ${boardSettings.blockedMessageEn}` },
           403
         );
       }
@@ -2232,6 +2255,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             settings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
           mergedInstallTerminalMessageEn:
             settings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+          ...(settings.pinnedNoticeMods ? { pinnedNoticeMods: settings.pinnedNoticeMods } : {}),
+          ...(settings.pinnedNoticeRps ? { pinnedNoticeRps: settings.pinnedNoticeRps } : {}),
           categories: sanitizePackCategories(settings.categories),
           items,
           isOwner: isOwner(user)
@@ -2249,6 +2274,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeInstallTerminalLocks?: boolean;
           mergedInstallTerminalMessageZh?: string;
           mergedInstallTerminalMessageEn?: string;
+          pinnedNoticeMods?: PinnedNoticeBanner | null;
+          pinnedNoticeRps?: PinnedNoticeBanner | null;
           categories?: PackCategory[];
           itemCategories?: Record<string, string>;
         }>(request);
@@ -2289,6 +2316,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           body.mergedInstallTerminalMessageEn !== undefined
             ? String(body.mergedInstallTerminalMessageEn).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_EN
             : current.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+        const nextPinnedMods =
+          body.pinnedNoticeMods !== undefined
+            ? body.pinnedNoticeMods === null
+              ? undefined
+              : sanitizePinnedNoticeBanner(body.pinnedNoticeMods)
+            : current.pinnedNoticeMods;
+        const nextPinnedRps =
+          body.pinnedNoticeRps !== undefined
+            ? body.pinnedNoticeRps === null
+              ? undefined
+              : sanitizePinnedNoticeBanner(body.pinnedNoticeRps)
+            : current.pinnedNoticeRps;
         const nextCategories =
           body.categories !== undefined
             ? sanitizePackCategories(body.categories)
@@ -2311,6 +2350,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
               : Boolean(current.mergeInstallTerminalLocks),
           mergedInstallTerminalMessageZh: nextMergedTermZh,
           mergedInstallTerminalMessageEn: nextMergedTermEn,
+          pinnedNoticeMods: nextPinnedMods,
+          pinnedNoticeRps: nextPinnedRps,
           categories: nextCategories,
           itemCategories: nextItemCategories
         };
@@ -2341,13 +2382,206 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             mergeInstallTerminalLocks: nextSettings.mergeInstallTerminalLocks,
             mergedInstallTerminalMessageZh: nextSettings.mergedInstallTerminalMessageZh,
             mergedInstallTerminalMessageEn: nextSettings.mergedInstallTerminalMessageEn,
+            ...(nextSettings.pinnedNoticeMods ? { pinnedNoticeMods: nextSettings.pinnedNoticeMods } : {}),
+            ...(nextSettings.pinnedNoticeRps ? { pinnedNoticeRps: nextSettings.pinnedNoticeRps } : {}),
             categories: nextSettings.categories
           }
         });
       }
 
+      if (path === "/api/admin/pack-display/batch" && (method === "PUT" || method === "PATCH")) {
+        const body = await readJsonBody<{
+          settings?: {
+            sortMode?: PackSortMode;
+            customOrderMods?: string[];
+            customOrderRps?: string[];
+            mergeAdjacentLocked?: boolean;
+            mergedLockedTemplateZh?: string;
+            mergedLockedTemplateEn?: string;
+            mergeInstallTerminalLocks?: boolean;
+            mergedInstallTerminalMessageZh?: string;
+            mergedInstallTerminalMessageEn?: string;
+            pinnedNoticeMods?: PinnedNoticeBanner | null;
+            pinnedNoticeRps?: PinnedNoticeBanner | null;
+            categories?: PackCategory[];
+            itemCategories?: Record<string, string>;
+          };
+          items?: Array<
+            { path: string; categoryId?: string | null; highlight?: ItemHighlightBadge | null } & VisibilityRulePatch
+          >;
+        }>(request);
+        if (!body || typeof body !== "object") {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+
+        const [allUsers, inventory] = await Promise.all([
+          listAllUsers(env.PORTAL_KV),
+          getPackInventory(env, false)
+        ]);
+
+        let current = await getPackDisplaySettings(env.PORTAL_KV);
+        if (body.settings && typeof body.settings === "object") {
+          const sb = body.settings;
+          const cleanPaths = (arr?: string[]) =>
+            Array.isArray(arr)
+              ? Array.from(
+                  new Set(
+                    arr
+                      .map((x) => String(x || "").trim())
+                      .filter((x) => x && x.length <= 240 && !x.includes(".."))
+                  )
+                ).slice(0, 500)
+              : undefined;
+          const nextCategories =
+            sb.categories !== undefined
+              ? sanitizePackCategories(sb.categories)
+              : sanitizePackCategories(current.categories);
+          const validCatIds = new Set(nextCategories.map((c) => c.id));
+          const rawItemCats = sb.itemCategories !== undefined ? sb.itemCategories : current.itemCategories;
+          const nextItemCategories = sanitizeItemCategories(rawItemCats, validCatIds);
+          const nextSortMode: PackSortMode =
+            sb.sortMode === "name_asc" ||
+            sb.sortMode === "custom" ||
+            sb.sortMode === "category" ||
+            sb.sortMode === "default"
+              ? sb.sortMode
+              : current.sortMode;
+          current = {
+            ...current,
+            sortMode: nextSortMode,
+            customOrderMods: cleanPaths(sb.customOrderMods) ?? current.customOrderMods,
+            customOrderRps: cleanPaths(sb.customOrderRps) ?? current.customOrderRps,
+            mergeAdjacentLocked:
+              sb.mergeAdjacentLocked !== undefined ? Boolean(sb.mergeAdjacentLocked) : current.mergeAdjacentLocked,
+            mergedLockedTemplateZh:
+              sb.mergedLockedTemplateZh !== undefined
+                ? String(sb.mergedLockedTemplateZh).trim().slice(0, 120) || "{count} 個籌備中項目"
+                : current.mergedLockedTemplateZh || "{count} 個籌備中項目",
+            mergedLockedTemplateEn:
+              sb.mergedLockedTemplateEn !== undefined
+                ? String(sb.mergedLockedTemplateEn).trim().slice(0, 120) || "{count} items in preparation"
+                : current.mergedLockedTemplateEn || "{count} items in preparation",
+            mergeInstallTerminalLocks:
+              sb.mergeInstallTerminalLocks !== undefined
+                ? Boolean(sb.mergeInstallTerminalLocks)
+                : Boolean(current.mergeInstallTerminalLocks),
+            mergedInstallTerminalMessageZh:
+              sb.mergedInstallTerminalMessageZh !== undefined
+                ? String(sb.mergedInstallTerminalMessageZh).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
+                : current.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+            mergedInstallTerminalMessageEn:
+              sb.mergedInstallTerminalMessageEn !== undefined
+                ? String(sb.mergedInstallTerminalMessageEn).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+                : current.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+            pinnedNoticeMods:
+              sb.pinnedNoticeMods !== undefined
+                ? sb.pinnedNoticeMods === null
+                  ? undefined
+                  : sanitizePinnedNoticeBanner(sb.pinnedNoticeMods)
+                : current.pinnedNoticeMods,
+            pinnedNoticeRps:
+              sb.pinnedNoticeRps !== undefined
+                ? sb.pinnedNoticeRps === null
+                  ? undefined
+                  : sanitizePinnedNoticeBanner(sb.pinnedNoticeRps)
+                : current.pinnedNoticeRps,
+            categories: nextCategories,
+            itemCategories: nextItemCategories
+          };
+          await savePackDisplaySettings(env.PORTAL_KV, current);
+        }
+
+        const itemPatches = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
+        let latestSettings = current;
+        let updatedItemCount = 0;
+        let anyOwnerOnly = false;
+        for (const itemPatch of itemPatches) {
+          if (!itemPatch || typeof itemPatch.path !== "string" || !itemPatch.path.trim()) continue;
+          const res = await updatePackItemVisibilityRule(env.PORTAL_KV, itemPatch.path, itemPatch, user, allUsers);
+          if (!res.ok) {
+            return json({ error: res.error }, res.status);
+          }
+          latestSettings = res.settings;
+          updatedItemCount += 1;
+          if (res.ownerOnlyAudit) anyOwnerOnly = true;
+        }
+
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "visibility_update",
+          summaryZh: anyOwnerOnly
+            ? `批次儲存清單設定與 ${updatedItemCount} 個項目（含權限細項）`
+            : `批次儲存清單設定與 ${updatedItemCount} 個項目`,
+          summaryEn: anyOwnerOnly
+            ? `Batch saved pack display settings and ${updatedItemCount} item(s) (restricted scope)`
+            : `Batch saved pack display settings and ${updatedItemCount} item(s)`,
+          details: {
+            sortMode: latestSettings.sortMode,
+            updatedItemCount,
+            settingsIncluded: Boolean(body.settings)
+          },
+          ownerOnly: anyOwnerOnly
+        });
+
+        return json({
+          ok: true,
+          updatedItemCount,
+          settings: {
+            sortMode: latestSettings.sortMode,
+            customOrderMods: latestSettings.customOrderMods,
+            customOrderRps: latestSettings.customOrderRps,
+            mergeAdjacentLocked: latestSettings.mergeAdjacentLocked,
+            mergedLockedTemplateZh: latestSettings.mergedLockedTemplateZh,
+            mergedLockedTemplateEn: latestSettings.mergedLockedTemplateEn,
+            mergeInstallTerminalLocks: Boolean(latestSettings.mergeInstallTerminalLocks),
+            mergedInstallTerminalMessageZh:
+              latestSettings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+            mergedInstallTerminalMessageEn:
+              latestSettings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+            ...(latestSettings.pinnedNoticeMods ? { pinnedNoticeMods: latestSettings.pinnedNoticeMods } : {}),
+            ...(latestSettings.pinnedNoticeRps ? { pinnedNoticeRps: latestSettings.pinnedNoticeRps } : {}),
+            categories: sanitizePackCategories(latestSettings.categories)
+          },
+          items: buildAdminPackItemEntries(
+            inventory.mods,
+            inventory.resourcePacks,
+            latestSettings,
+            user,
+            allUsers
+          )
+        });
+      }
+
+      if (path === "/api/admin/suggestion-settings" && method === "GET") {
+        const settings = await getSuggestionBoardSettings(env.PORTAL_KV);
+        return json({ settings });
+      }
+
+      if (path === "/api/admin/suggestion-settings" && (method === "PATCH" || method === "PUT")) {
+        const body = await readJsonBody<Partial<SuggestionBoardSettings>>(request);
+        if (!body || typeof body !== "object") {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+        const current = await getSuggestionBoardSettings(env.PORTAL_KV);
+        const next = sanitizeSuggestionBoardSettings(body, current);
+        await saveSuggestionBoardSettings(env.PORTAL_KV, next);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "visibility_update",
+          summaryZh: `更新建議板設定（允許提交：${next.allowSubmitRoles.join("/") || "僅管理員"}，匿名對象：${next.anonymizeRoles.join("/") || "無"}）`,
+          summaryEn: `Updated suggestion board settings (submit: ${next.allowSubmitRoles.join("/") || "staff"}, anonymize: ${next.anonymizeRoles.join("/") || "none"})`,
+          details: {
+            allowSubmitRoles: next.allowSubmitRoles,
+            anonymizeRoles: next.anonymizeRoles,
+            blockedShowAuthButtons: next.blockedShowAuthButtons
+          },
+          ownerOnly: false
+        });
+        return json({ ok: true, settings: next });
+      }
+
       if (path === "/api/admin/pack-display/items" && (method === "PUT" || method === "PATCH")) {
-        const body = await readJsonBody<{ path?: string; categoryId?: string | null } & VisibilityRulePatch>(request);
+        const body = await readJsonBody<
+          { path?: string; categoryId?: string | null; highlight?: ItemHighlightBadge | null } & VisibilityRulePatch
+        >(request);
         if (!body || typeof body.path !== "string" || !body.path.trim()) {
           return json({ error: "請提供項目 path / Item path is required." }, 400);
         }

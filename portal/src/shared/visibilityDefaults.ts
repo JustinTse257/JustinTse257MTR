@@ -82,3 +82,22 @@ export const DEFAULT_PACK_CATEGORIES: readonly PackCategory[] = [
   { id: "mtr-decor", nameZh: "站牌與裝飾包", nameEn: "Signs & Decor", order: 5 },
   { id: "general-pack", nameZh: "一般材質／音效包", nameEn: "General Textures & Audio", order: 6 }
 ];
+
+export const DEFAULT_SUGGESTION_BLOCKED_ZH = "登入並通過管理員批核後即可提交建議與投票。";
+export const DEFAULT_SUGGESTION_BLOCKED_EN =
+  "Sign in with an approved member account to submit suggestions and vote.";
+
+export const DEFAULT_SUGGESTION_BOARD_SETTINGS = {
+  allowSubmitRoles: ["approved"] as Array<"approved" | "pending">,
+  blockedMessageZh: DEFAULT_SUGGESTION_BLOCKED_ZH,
+  blockedMessageEn: DEFAULT_SUGGESTION_BLOCKED_EN,
+  blockedShowAuthButtons: true,
+  anonymizeRoles: ["guest", "pending"] as Array<"guest" | "pending" | "approved">
+};
+
+export const HIGHLIGHT_PRESETS = [
+  { key: "new_mod", tone: "featured" as const, zh: "✨ 新模組", en: "✨ New" },
+  { key: "updated", tone: "info" as const, zh: "🔄 已更新", en: "🔄 Updated" },
+  { key: "recommended", tone: "warning" as const, zh: "⭐ 推薦", en: "⭐ Recommended" }
+] as const;
+

@@ -372,6 +372,7 @@ export const api = {
       allowedRoles?: import("../shared/types").VisibilityRole[];
       allowUserIds?: string[];
       denyUserIds?: string[];
+      showAuthButtons?: boolean;
     }
   ) =>
     req<{ ok: boolean; sections: import("../shared/types").AdminVisibilityItem[] }>(
@@ -406,6 +407,7 @@ export const api = {
       enabled?: boolean;
       displayMode?: import("../shared/types").VisibilityDisplayMode;
       hideMessage?: boolean;
+      showAuthButtons?: boolean;
       messageZh?: string;
       messageEn?: string;
       roleMessages?: Partial<
@@ -441,6 +443,8 @@ export const api = {
     mergeInstallTerminalLocks?: boolean;
     mergedInstallTerminalMessageZh?: string;
     mergedInstallTerminalMessageEn?: string;
+    pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner | null;
+    pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner | null;
     categories?: import("../shared/types").PackCategory[];
     itemCategories?: Record<string, string>;
   }) =>
@@ -456,11 +460,72 @@ export const api = {
         mergeInstallTerminalLocks: boolean;
         mergedInstallTerminalMessageZh: string;
         mergedInstallTerminalMessageEn: string;
+        pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner;
+        pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner;
         categories: import("../shared/types").PackCategory[];
       };
     }>("/api/admin/pack-display/settings", {
       method: "PATCH",
       body: JSON.stringify(patch)
+    }),
+
+  adminBatchUpdatePackDisplay: (payload: {
+    settings?: {
+      sortMode?: import("../shared/types").PackSortMode;
+      customOrderMods?: string[];
+      customOrderRps?: string[];
+      mergeAdjacentLocked?: boolean;
+      mergedLockedTemplateZh?: string;
+      mergedLockedTemplateEn?: string;
+      mergeInstallTerminalLocks?: boolean;
+      mergedInstallTerminalMessageZh?: string;
+      mergedInstallTerminalMessageEn?: string;
+      pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner | null;
+      pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner | null;
+      categories?: import("../shared/types").PackCategory[];
+      itemCategories?: Record<string, string>;
+    };
+    items?: Array<{
+      path: string;
+      categoryId?: string | null;
+      enabled?: boolean;
+      displayMode?: import("../shared/types").VisibilityDisplayMode;
+      hideMessage?: boolean;
+      messageZh?: string;
+      messageEn?: string;
+      roleMessages?: Partial<
+        Record<
+          import("../shared/types").VisibilityRole,
+          { messageZh?: string | null; messageEn?: string | null } | null
+        >
+      > | null;
+      allowedRoles?: import("../shared/types").VisibilityRole[];
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+      highlight?: import("../shared/types").ItemHighlightBadge | null;
+    }>;
+  }) =>
+    req<{
+      ok: boolean;
+      updatedItemCount: number;
+      settings: {
+        sortMode: import("../shared/types").PackSortMode;
+        customOrderMods: string[];
+        customOrderRps: string[];
+        mergeAdjacentLocked: boolean;
+        mergedLockedTemplateZh: string;
+        mergedLockedTemplateEn: string;
+        mergeInstallTerminalLocks: boolean;
+        mergedInstallTerminalMessageZh: string;
+        mergedInstallTerminalMessageEn: string;
+        pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner;
+        pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner;
+        categories: import("../shared/types").PackCategory[];
+      };
+      items: import("../shared/types").AdminPackItemVisibilityEntry[];
+    }>("/api/admin/pack-display/batch", {
+      method: "PUT",
+      body: JSON.stringify(payload)
     }),
 
   adminUpdatePackItemVisibility: (payload: {
@@ -480,6 +545,7 @@ export const api = {
     allowedRoles?: import("../shared/types").VisibilityRole[];
     allowUserIds?: string[];
     denyUserIds?: string[];
+    highlight?: import("../shared/types").ItemHighlightBadge | null;
   }) =>
     req<{
       ok: boolean;
@@ -489,6 +555,18 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload)
     }),
+
+  adminGetSuggestionSettings: () =>
+    req<{ settings: import("../shared/types").SuggestionBoardSettings }>("/api/admin/suggestion-settings"),
+
+  adminUpdateSuggestionSettings: (patch: Partial<import("../shared/types").SuggestionBoardSettings>) =>
+    req<{ ok: boolean; settings: import("../shared/types").SuggestionBoardSettings }>(
+      "/api/admin/suggestion-settings",
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch)
+      }
+    ),
 
   adminListDrafts: () =>
     req<{ items: import("../shared/types").PackDraftItem[] }>("/api/admin/drafts"),

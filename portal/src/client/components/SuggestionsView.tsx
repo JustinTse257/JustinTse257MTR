@@ -42,6 +42,7 @@ interface SuggestionsViewProps {
   suggestions: SuggestionItem[];
   draftPolls?: import("../../shared/types").PublicDraftPoll[];
   visibility?: SectionVisibilityState;
+  suggestionBoard?: import("../../shared/types").SuggestionBoardSettings;
   loading: boolean;
   isOffline?: boolean;
   isPreviewing?: boolean;
@@ -74,6 +75,7 @@ export function SuggestionsView({
   suggestions,
   draftPolls = [],
   visibility,
+  suggestionBoard,
   loading,
   isOffline = false,
   isPreviewing = false,
@@ -143,10 +145,20 @@ export function SuggestionsView({
     };
   }, []);
 
+  const allowSubmitRoles = suggestionBoard?.allowSubmitRoles || ["approved"];
   const canSubmit = Boolean(
-    user && (user.role === "owner" || user.role === "admin" || user.status === "approved")
+    user &&
+      (user.role === "owner" ||
+        user.role === "admin" ||
+        (user.status === "approved" && allowSubmitRoles.includes("approved")) ||
+        (user.status === "pending" && allowSubmitRoles.includes("pending")))
   );
   const isPendingMember = Boolean(user && user.role === "member" && user.status === "pending");
+  const blockedMessage =
+    lang === "zh"
+      ? suggestionBoard?.blockedMessageZh || t.suggestNeedLogin
+      : suggestionBoard?.blockedMessageEn || t.suggestNeedLogin;
+  const blockedShowAuth = suggestionBoard ? suggestionBoard.blockedShowAuthButtons : true;
 
   const selectedMod = useMemo(() => {
     return (pack?.mods || []).find((m) => m.path === selectedModPath) || null;
@@ -585,6 +597,35 @@ export function SuggestionsView({
           messageEn={visibility.messageEn}
           hideMessage={visibility.hideMessage}
           variant="board"
+          action={
+            !user && visibility.showAuthButtons ? (
+              <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary btn-nowrap"
+                  disabled={isOffline || isPreviewing}
+                  title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                  onClick={() => onOpenAuth("login")}
+                >
+                  {t.authTabLogin}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap"
+                  disabled={isOffline || isPreviewing}
+                  title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                  onClick={() => onOpenAuth("register")}
+                >
+                  {t.authTabRegister}
+                </button>
+                {isPreviewing && (
+                  <span className="muted-xs">
+                    {lang === "zh" ? "（預覽模式唯讀）" : "(Preview read-only)"}
+                  </span>
+                )}
+              </div>
+            ) : undefined
+          }
         />
       </section>
     );
@@ -599,45 +640,60 @@ export function SuggestionsView({
 
           {!user ? (
             <div className="auth-gate">
-              <p>{t.suggestNeedLogin}</p>
-              <div className="row-gap wrap-row">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-nowrap"
-                  disabled={isOffline}
-                  onClick={() => onOpenAuth("login")}
-                >
-                  {t.submitLogin}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-nowrap"
-                  disabled={isOffline}
-                  onClick={() => onOpenAuth("register")}
-                >
-                  {t.memberRegisterTitle}
-                </button>
-              </div>
+              <p>{blockedMessage}</p>
+              {blockedShowAuth && (
+                <div className="row-gap wrap-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-nowrap"
+                    disabled={isOffline || isPreviewing}
+                    title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                    onClick={() => onOpenAuth("login")}
+                  >
+                    {t.submitLogin}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-nowrap"
+                    disabled={isOffline || isPreviewing}
+                    title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                    onClick={() => onOpenAuth("register")}
+                  >
+                    {t.memberRegisterTitle}
+                  </button>
+                  {isPreviewing && (
+                    <span className="muted-xs">
+                      {lang === "zh" ? "（預覽模式唯讀，登入／註冊已停用）" : "(Preview read-only — auth disabled)"}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-          ) : isPendingMember ? (
-            <div className="alert alert-warn">
-              <div className="alert-title-row">
-                <ClockIcon size={16} />
-                <strong>{t.pendingBannerTitle}</strong>
+          ) : !canSubmit ? (
+            isPendingMember ? (
+              <div className="alert alert-warn">
+                <div className="alert-title-row">
+                  <ClockIcon size={16} />
+                  <strong>{t.pendingBannerTitle}</strong>
+                </div>
+                <p>{blockedMessage}</p>
+                <div className="copy-box-inline">
+                  <code className="copy-preview">{notifyAdminMsg}</code>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary btn-nowrap"
+                    onClick={() => onCopy(notifyAdminMsg)}
+                  >
+                    <CopyIcon size={13} />
+                    <span>{t.copyNotifyAdmin}</span>
+                  </button>
+                </div>
               </div>
-              <p>{t.pendingBannerDesc}</p>
-              <div className="copy-box-inline">
-                <code className="copy-preview">{notifyAdminMsg}</code>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary btn-nowrap"
-                  onClick={() => onCopy(notifyAdminMsg)}
-                >
-                  <CopyIcon size={13} />
-                  <span>{t.copyNotifyAdmin}</span>
-                </button>
+            ) : (
+              <div className="auth-gate">
+                <p>{blockedMessage}</p>
               </div>
-            </div>
+            )
           ) : (
             <div className="stack-md">
               <div className="submitter-pill">

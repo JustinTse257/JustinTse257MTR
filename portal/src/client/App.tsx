@@ -972,12 +972,13 @@ export function App() {
                 hideMessage={maintVis.hideMessage}
                 variant="maintenance"
                 action={
-                  !effectiveUser ? (
+                  !effectiveUser && maintVis.showAuthButtons ? (
                     <div className="row-gap wrap-row" style={{ justifyContent: "center" }}>
                       <button
                         type="button"
                         className="btn btn-sm btn-primary btn-nowrap"
                         disabled={isOffline || isPreviewing}
+                        title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
                         onClick={() => openAuthModal("login")}
                       >
                         {t.authTabLogin}
@@ -1054,6 +1055,7 @@ export function App() {
                 suggestions={suggestions}
                 draftPolls={draftPolls}
                 visibility={suggestionsVis}
+                suggestionBoard={config.suggestionBoard}
                 loading={loadingSuggestions}
                 isOffline={isOffline}
                 isPreviewing={isPreviewing}

@@ -70,6 +70,46 @@ export function PublicHome({
   const installMacVis = visibility?.install_sync_macos;
   const installWinVis = visibility?.install_sync_windows;
   const terminalMerge = config.installTerminalMerge;
+
+  const renderLockAuthActions = (show?: boolean) =>
+    !user && show ? (
+      <div className="row-gap wrap-row center-row">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary btn-nowrap"
+          disabled={isOffline || isPreviewing}
+          title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+          onClick={() => onOpenAuth("login")}
+        >
+          {t.authTabLogin}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-secondary btn-nowrap"
+          disabled={isOffline || isPreviewing}
+          title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+          onClick={() => onOpenAuth("register")}
+        >
+          {t.authTabRegister}
+        </button>
+        {isPreviewing && (
+          <span className="muted-xs">
+            {lang === "zh" ? "（預覽模式唯讀）" : "(Preview read-only)"}
+          </span>
+        )}
+      </div>
+    ) : undefined;
+
+  const renderItemHighlight = (highlight?: import("../../shared/types").ItemHighlightBadge) => {
+    if (!highlight || !highlight.enabled) return null;
+    const text = lang === "zh" ? highlight.labelZh || highlight.labelEn : highlight.labelEn || highlight.labelZh;
+    if (!text) return null;
+    return (
+      <div className={`item-highlight-strip tone-${highlight.tone}`}>
+        <span>{text}</span>
+      </div>
+    );
+  };
   const modsVis = visibility?.mods || pack?.visibility?.mods;
   const rpsVis = visibility?.resourcepacks || pack?.visibility?.resourcepacks;
   const suggestionsVis = visibility?.suggestions;
@@ -195,42 +235,42 @@ export function PublicHome({
           </div>
 
           {serverVis && !serverVis.visible && serverVis.displayMode === "notice" ? (
-            <div className="stack-sm">
-              <VisibilityNoticeOverlay
-                lang={lang}
-                hideMessage={serverVis.hideMessage}
-                messageZh={serverVis.messageZh}
-                messageEn={serverVis.messageEn}
-                variant="card"
-              />
-              {!user && (
-                <div className="row-gap wrap-row center-row">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary btn-nowrap"
-                    disabled={isOffline || isPreviewing}
-                    title={isPreviewing ? (lang === "zh" ? "預覽視角為唯讀模式" : "Read-only in preview mode") : undefined}
-                    onClick={() => onOpenAuth("login")}
-                  >
-                    {t.authTabLogin}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary btn-nowrap"
-                    disabled={isOffline || isPreviewing}
-                    title={isPreviewing ? (lang === "zh" ? "預覽視角為唯讀模式" : "Read-only in preview mode") : undefined}
-                    onClick={() => onOpenAuth("register")}
-                  >
-                    {t.authTabRegister}
-                  </button>
-                  {isPreviewing && (
-                    <span className="muted-xs">
-                      {lang === "zh" ? "（預覽視角中，登入／註冊已停用）" : "(Auth disabled during View As preview)"}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+            <VisibilityNoticeOverlay
+              lang={lang}
+              hideMessage={serverVis.hideMessage}
+              messageZh={serverVis.messageZh}
+              messageEn={serverVis.messageEn}
+              variant="card"
+              action={
+                !user && serverVis.showAuthButtons ? (
+                  <div className="row-gap wrap-row center-row">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary btn-nowrap"
+                      disabled={isOffline || isPreviewing}
+                      title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                      onClick={() => onOpenAuth("login")}
+                    >
+                      {t.authTabLogin}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary btn-nowrap"
+                      disabled={isOffline || isPreviewing}
+                      title={isPreviewing ? (lang === "zh" ? "預覽模式唯讀" : "Read-only in preview mode") : undefined}
+                      onClick={() => onOpenAuth("register")}
+                    >
+                      {t.authTabRegister}
+                    </button>
+                    {isPreviewing && (
+                      <span className="muted-xs">
+                        {lang === "zh" ? "（預覽模式唯讀）" : "(Preview read-only)"}
+                      </span>
+                    )}
+                  </div>
+                ) : undefined
+              }
+            />
           ) : (
             <div className="stack-sm">
               {!serverInfo || !serverInfo.authorized ? (
@@ -343,6 +383,7 @@ export function PublicHome({
               messageZh={installVis.messageZh}
               messageEn={installVis.messageEn}
               variant="commands"
+              action={renderLockAuthActions(installVis.showAuthButtons)}
             />
           ) : (
             <>
@@ -395,6 +436,7 @@ export function PublicHome({
                         messageZh={bothBlank ? "" : terminalMerge.messageZh}
                         messageEn={bothBlank ? "" : terminalMerge.messageEn}
                         variant="commands"
+                        action={renderLockAuthActions(Boolean(macNotice.showAuthButtons || winNotice.showAuthButtons))}
                       />
                     </div>
                   );
@@ -423,6 +465,7 @@ export function PublicHome({
                             messageZh={macNotice.messageZh}
                             messageEn={macNotice.messageEn}
                             variant="terminal"
+                            action={renderLockAuthActions(macNotice.showAuthButtons)}
                           />
                         </div>
                       ) : (
@@ -477,6 +520,7 @@ export function PublicHome({
                             messageZh={winNotice.messageZh}
                             messageEn={winNotice.messageEn}
                             variant="terminal"
+                            action={renderLockAuthActions(winNotice.showAuthButtons)}
                           />
                         </div>
                       ) : (
@@ -551,6 +595,24 @@ export function PublicHome({
       {/* Live Mods & Resource Packs Inventory (respects independent mods & resourcepacks visibility) */}
       {!(isModsHidden && isRpsHidden) && (
         <section className="card">
+          {(() => {
+            const activeBanner =
+              tab === "mods"
+                ? (!modsVis || modsVis.visible ? pack?.pinnedNotices?.mods : undefined)
+                : (!rpsVis || rpsVis.visible ? pack?.pinnedNotices?.resourcepacks : undefined);
+            if (!activeBanner || !activeBanner.enabled) return null;
+            const text =
+              lang === "zh"
+                ? activeBanner.messageZh || activeBanner.messageEn
+                : activeBanner.messageEn || activeBanner.messageZh;
+            if (!text) return null;
+            return (
+              <div className={`pinned-notice-banner tone-${activeBanner.tone}`} role="note">
+                <span>{text}</span>
+              </div>
+            );
+          })()}
+
           <div className="section-toolbar pack-toolbar">
             <div className="tablist pack-tablist" role="tablist" aria-label="Pack Inventory">
               {!isModsHidden && (
@@ -615,6 +677,7 @@ export function PublicHome({
                 messageZh={modsVis.messageZh}
                 messageEn={modsVis.messageEn}
                 variant="grid"
+                action={renderLockAuthActions(modsVis.showAuthButtons)}
               />
             ) : loading && !pack ? (
               <div className="empty-state">{t.loading}</div>
@@ -630,6 +693,7 @@ export function PublicHome({
                       const isExpanded = Boolean(expandedDesc[mod.path]);
                       return (
                         <article key={mod.path} className="item-card">
+                          {renderItemHighlight(mod.highlight)}
                           <div className="item-card-top">
                             <h3 className="item-name">{mod.name}</h3>
                             <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
@@ -736,6 +800,7 @@ export function PublicHome({
                     const isExpanded = Boolean(expandedDesc[mod.path]);
                     return (
                       <article key={mod.path} className="item-card">
+                        {renderItemHighlight(mod.highlight)}
                         <div className="item-card-top">
                           <h3 className="item-name">{mod.name}</h3>
                           <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
@@ -804,6 +869,7 @@ export function PublicHome({
               messageZh={rpsVis.messageZh}
               messageEn={rpsVis.messageEn}
               variant="grid"
+              action={renderLockAuthActions(rpsVis.showAuthButtons)}
             />
           ) : loading && !pack ? (
             <div className="empty-state">{t.loading}</div>
@@ -823,6 +889,7 @@ export function PublicHome({
                     const isExpanded = Boolean(expandedDesc[rp.path]);
                     return (
                       <article key={rp.path} className="item-card">
+                        {renderItemHighlight(rp.highlight)}
                         <div className="item-card-top">
                           <h3 className="item-name">{rp.name}</h3>
                           <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
@@ -928,6 +995,7 @@ export function PublicHome({
                   const isExpanded = Boolean(expandedDesc[rp.path]);
                   return (
                     <article key={rp.path} className="item-card">
+                      {renderItemHighlight(rp.highlight)}
                       <div className="item-card-top">
                         <h3 className="item-name">{rp.name}</h3>
                         <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>

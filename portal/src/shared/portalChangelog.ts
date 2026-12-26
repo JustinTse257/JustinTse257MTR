@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.6.2";
+export const CURRENT_PORTAL_VERSION = "v1.6.3";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.6.3",
+    date: "2026-12",
+    titleZh: "窄屏 IP 排版統一、遮罩登入按鈕、建議板全自訂、批次儲存與公告提示條",
+    titleEn: "Narrow IP Layout Fix, Auth Buttons on Masks, Custom Suggestions, Batch Save & Notices",
+    itemsZh: [
+      "手機窄屏（≤ 520px）伺服器連線位址卡強制將「一鍵複製／Copy」按鈕換行排於位址下方，徹底解決英文版因 Copy 較短擠壓截斷伺服器位址的問題；全部版塊遮蓋新增 showAuthButtons 開關（server_connection 預設開啟，其餘預設關閉），且 Guest 預覽視角下全站登入／註冊按鈕統一停用唯讀。",
+      "建議板全自定義（存於 PORTAL_KV）：支援設定允許提交的身份組（approved／可選開放 pending，管理員永遠允許且不開放訪客）、自訂未達提交權限提示卡雙語文字與是否顯示登入／註冊按鈕（附一鍵重設預設文字），以及獨立設定自動匿名對象（guest／pending／approved，預設匿名訪客與待批核，支援 View As 預覽）。",
+      "升級「整合包項目管理」頂部與底部為「一次儲存全部設定與已修改項目」按鈕（新增 /api/admin/pack-display/batch），個別 Mod／資源包項目標題列追蹤並顯示「未儲存」徽章；保留單張儲存與預覽／離線唯讀鎖定。合併鎖定卡中英文模板新增「+ 插入數量」快捷按鈕與範例數量 3 即時預覽。",
+      "新增模組／資源包獨立「置頂公告提示條」（4 種色系、雙語文字、「同步最新發佈摘要」快捷按鈕，顯示於搜尋列上方）及單一項目「醒目提示條」（快捷標籤 ✨ 新模組／🔄 已更新／⭐ 推薦、4 種色系與 3/7/14 日自動過期；項目被遮蓋鎖定時後端絕不外洩）。"
+    ],
+    itemsEn: [
+      "Unified narrow-screen (<= 520px) server address cards so Copy buttons always wrap below the address in both Chinese and English without truncating hostnames. Added showAuthButtons to all section masks (default on for server_connection only), with all auth buttons strictly disabled in Guest preview mode.",
+      "Added full Suggestions Board customization in PORTAL_KV: configurable submit roles (approved and optional pending; staff always allowed, guests never), customizable bilingual blocked prompt card with auth button toggle & reset, and configurable auto-anonymization targets (guest/pending/approved, respecting View As preview).",
+      "Upgraded Pack Items Management top and bottom save buttons to Save All Settings & Modified Items (via PUT /api/admin/pack-display/batch) with per-item Unsaved badges while retaining single-item save and strict read-only preview/offline locks. Added + Insert Count buttons and live sample (3) preview to merged lock card templates.",
+      "Added independent Pinned Top Notice Banners for Mods and Resource Packs (4 tones, bilingual copy, Sync Latest Release Summary button, shown above the search bar) and per-item Highlight Strips (presets, 4 tones, optional 3/7/14-day auto-expiry, strictly withheld whenever the item is locked or hidden)."
+    ]
+  },
   {
     version: "v1.6.2",
     date: "2026-12",

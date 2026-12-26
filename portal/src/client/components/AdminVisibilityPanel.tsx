@@ -2,13 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   AdminPackItemVisibilityEntry,
   AdminVisibilityItem,
+  HighlightTone,
   Lang,
   PackCategory,
   PackInventory,
   PackModItem,
   PackResourcePackItem,
   PackSortMode,
+  PinnedNoticeBanner,
   PublicUser,
+  SuggestionBoardSettings,
   VisibilityDisplayMode,
   VisibilityRole,
   VisibilityRoleMessages,
@@ -20,7 +23,11 @@ import {
   DEFAULT_MERGED_INSTALL_TERMINAL_EN,
   DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
-  DEFAULT_VISIBILITY_MESSAGES
+  DEFAULT_SUGGESTION_BLOCKED_EN,
+  DEFAULT_SUGGESTION_BLOCKED_ZH,
+  DEFAULT_SUGGESTION_BOARD_SETTINGS,
+  DEFAULT_VISIBILITY_MESSAGES,
+  HIGHLIGHT_PRESETS
 } from "../../shared/visibilityDefaults";
 import { api } from "../api";
 import {
@@ -152,7 +159,16 @@ function countRoleOverrides(roleMessages: VisibilityRoleMessages | undefined, ro
 function serializeRuleComparable(
   item: Pick<
     AdminVisibilityItem,
-    "enabled" | "displayMode" | "hideMessage" | "messageZh" | "messageEn" | "allowedRoles" | "allowUserIds" | "denyUserIds" | "roleMessages"
+    | "enabled"
+    | "displayMode"
+    | "hideMessage"
+    | "showAuthButtons"
+    | "messageZh"
+    | "messageEn"
+    | "allowedRoles"
+    | "allowUserIds"
+    | "denyUserIds"
+    | "roleMessages"
   >,
   roles: readonly VisibilityRole[]
 ): string {
@@ -166,12 +182,34 @@ function serializeRuleComparable(
     enabled: item.enabled,
     displayMode: item.displayMode,
     hideMessage: Boolean(item.hideMessage),
+    showAuthButtons: Boolean(item.showAuthButtons),
     messageZh: item.messageZh.trim(),
     messageEn: item.messageEn.trim(),
     allowedRoles: [...(item.allowedRoles || [])].filter((r) => roles.includes(r)).sort(),
     allowUserIds: [...(item.allowUserIds || [])].sort(),
     denyUserIds: [...(item.denyUserIds || [])].sort(),
     roleMessages: rm
+  });
+}
+
+function serializePackItemComparable(
+  item: AdminPackItemVisibilityEntry,
+  roles: readonly VisibilityRole[]
+): string {
+  const base = serializeRuleComparable(item, roles);
+  const hl = item.highlight
+    ? {
+        enabled: Boolean(item.highlight.enabled),
+        tone: item.highlight.tone || "info",
+        labelZh: item.highlight.labelZh?.trim() || "",
+        labelEn: item.highlight.labelEn?.trim() || "",
+        expireDays: item.highlight.expireDays || 0
+      }
+    : null;
+  return JSON.stringify({
+    base,
+    categoryId: item.categoryId || "",
+    highlight: hl
   });
 }
 
@@ -292,6 +330,28 @@ export function AdminVisibilityPanel({
   const [newCatZh, setNewCatZh] = useState("");
   const [newCatEn, setNewCatEn] = useState("");
   const [packItems, setPackItems] = useState<AdminPackItemVisibilityEntry[]>([]);
+  const [savedItemSnapshots, setSavedItemSnapshots] = useState<Record<string, string>>({});
+  const [pinnedNoticeMods, setPinnedNoticeMods] = useState<PinnedNoticeBanner>({
+    enabled: false,
+    tone: "info",
+    messageZh: "",
+    messageEn: ""
+  });
+  const [pinnedNoticeRps, setPinnedNoticeRps] = useState<PinnedNoticeBanner>({
+    enabled: false,
+    tone: "info",
+    messageZh: "",
+    messageEn: ""
+  });
+  const [syncingSummaryTarget, setSyncingSummaryTarget] = useState<"mods" | "rps" | null>(null);
+  const [sugSettings, setSugSettings] = useState<SuggestionBoardSettings>(() => ({
+    allowSubmitRoles: [...DEFAULT_SUGGESTION_BOARD_SETTINGS.allowSubmitRoles],
+    blockedMessageZh: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedMessageZh,
+    blockedMessageEn: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedMessageEn,
+    blockedShowAuthButtons: DEFAULT_SUGGESTION_BOARD_SETTINGS.blockedShowAuthButtons,
+    anonymizeRoles: [...DEFAULT_SUGGESTION_BOARD_SETTINGS.anonymizeRoles]
+  }));
+  const [savingSugSettings, setSavingSugSettings] = useState(false);
   const [savingDisplaySettings, setSavingDisplaySettings] = useState(false);
   const [savingItemPath, setSavingItemPath] = useState<string | null>(null);
   const [itemResetPending, setItemResetPending] = useState<Record<string, boolean>>({});
@@ -341,12 +401,26 @@ export function AdminVisibilityPanel({
     [availableRoles]
   );
 
+  const snapshotPackItems = useCallback(
+    (list: AdminPackItemVisibilityEntry[]) => {
+      const snaps: Record<string, string> = {};
+      for (const it of list) {
+        if (!it.readOnly) {
+          snaps[it.path] = serializePackItemComparable(it, availableRoles);
+        }
+      }
+      return snaps;
+    },
+    [availableRoles]
+  );
+
   const loadVisibility = useCallback(async () => {
     setLoading(true);
     try {
-      const [visRes, pdRes] = await Promise.all([
+      const [visRes, pdRes, sugRes] = await Promise.all([
         api.adminListVisibility(),
-        api.adminGetPackDisplay().catch(() => null)
+        api.adminGetPackDisplay().catch(() => null),
+        api.adminGetSuggestionSettings().catch(() => null)
       ]);
       const list = visRes.sections || [];
       setSections(list);
@@ -364,13 +438,24 @@ export function AdminVisibilityPanel({
         setMergedInstallTerminalEn(
           pdRes.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
         );
+        setPinnedNoticeMods(
+          pdRes.pinnedNoticeMods || { enabled: false, tone: "info", messageZh: "", messageEn: "" }
+        );
+        setPinnedNoticeRps(
+          pdRes.pinnedNoticeRps || { enabled: false, tone: "info", messageZh: "", messageEn: "" }
+        );
         setCustomOrderMods(pdRes.customOrderMods || []);
         setCustomOrderRps(pdRes.customOrderRps || []);
         if (Array.isArray(pdRes.categories)) {
           setCategories(pdRes.categories);
         }
-        setPackItems(pdRes.items || []);
+        const loadedItems = pdRes.items || [];
+        setPackItems(loadedItems);
+        setSavedItemSnapshots(snapshotPackItems(loadedItems));
         setItemResetPending({});
+      }
+      if (sugRes?.settings) {
+        setSugSettings(sugRes.settings);
       }
     } catch (err) {
       if (typeof navigator === "undefined" || navigator.onLine) {
@@ -379,7 +464,7 @@ export function AdminVisibilityPanel({
     } finally {
       setLoading(false);
     }
-  }, [onToast, snapshotAll]);
+  }, [onToast, snapshotAll, snapshotPackItems]);
 
   useEffect(() => {
     void loadVisibility();
@@ -528,6 +613,7 @@ export function AdminVisibilityPanel({
       enabled: src.enabled,
       displayMode: src.displayMode,
       hideMessage: Boolean(src.hideMessage),
+      showAuthButtons: Boolean(src.showAuthButtons),
       allowedRoles: [...(src.allowedRoles || [])],
       allowUserIds: [...(src.allowUserIds || [])],
       denyUserIds: [...(src.denyUserIds || [])],
@@ -571,6 +657,7 @@ export function AdminVisibilityPanel({
         enabled: item.enabled,
         displayMode: item.displayMode,
         hideMessage: Boolean(item.hideMessage),
+        showAuthButtons: Boolean(item.showAuthButtons),
         messageZh: item.messageZh,
         messageEn: item.messageEn,
         roleMessages: buildRoleMessagesPatch(
@@ -627,6 +714,7 @@ export function AdminVisibilityPanel({
         enabled: item.enabled,
         displayMode: item.displayMode,
         hideMessage: Boolean(item.hideMessage),
+        showAuthButtons: Boolean(item.showAuthButtons),
         messageZh: item.messageZh,
         messageEn: item.messageEn,
         roleMessages: buildRoleMessagesPatch(
@@ -908,30 +996,128 @@ export function AdminVisibilityPanel({
     );
   };
 
+  const editablePackItems = useMemo(() => packItems.filter((it) => !it.readOnly), [packItems]);
+  const dirtyPackItems = useMemo(
+    () =>
+      editablePackItems.filter(
+        (it) => serializePackItemComparable(it, availableRoles) !== (savedItemSnapshots[it.path] || "")
+      ),
+    [editablePackItems, savedItemSnapshots, availableRoles]
+  );
+  const dirtyItemKeySet = useMemo(() => new Set(dirtyPackItems.map((it) => it.path)), [dirtyPackItems]);
+
+  const handleSaveSuggestionSettings = async () => {
+    if (writeDisabled) return;
+    setSavingSugSettings(true);
+    try {
+      const res = await api.adminUpdateSuggestionSettings(sugSettings);
+      if (res.settings) setSugSettings(res.settings);
+      onVisibilityChanged();
+      onToast(
+        lang === "zh" ? "已儲存建議板自訂規則" : "Saved custom suggestions board rules",
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save suggestion settings", "err");
+    } finally {
+      setSavingSugSettings(false);
+    }
+  };
+
+  const handleSyncLatestSummary = async (target: "mods" | "rps") => {
+    if (writeDisabled) return;
+    setSyncingSummaryTarget(target);
+    try {
+      const res = await api.getChangelog(1, 3, "summary");
+      const latest = res.items?.[0];
+      const setBanner = target === "mods" ? setPinnedNoticeMods : setPinnedNoticeRps;
+      if (!latest || !("summaryZh" in latest)) {
+        onToast(
+          lang === "zh" ? "暫無近期發佈摘要可同步" : "No recent release summary found",
+          "err"
+        );
+        return;
+      }
+      const nextZh = `${latest.summaryZh}，重開遊戲即自動同步`;
+      const nextEn = `${latest.summaryEn} — restart game to auto-sync.`;
+      setBanner((prev) => ({
+        ...prev,
+        enabled: true,
+        messageZh: nextZh.slice(0, 240),
+        messageEn: nextEn.slice(0, 240)
+      }));
+      onToast(
+        lang === "zh" ? "已預填最新發佈摘要，可微調後儲存" : "Prefilled latest release summary — review and save",
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to load latest summary", "err");
+    } finally {
+      setSyncingSummaryTarget(null);
+    }
+  };
+
   const handleSaveDisplaySettings = async () => {
     if (writeDisabled) return;
     setSavingDisplaySettings(true);
     try {
-      const res = await api.adminUpdatePackDisplaySettings({
-        sortMode,
-        mergeAdjacentLocked,
-        mergedLockedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
-        mergedLockedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
-        mergeInstallTerminalLocks,
-        mergedInstallTerminalMessageZh:
-          mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-        mergedInstallTerminalMessageEn:
-          mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
-        customOrderMods,
-        customOrderRps,
-        categories: categories.map((c, idx) => ({ ...c, order: idx }))
+      const itemPayloads = dirtyPackItems.map((entry) => ({
+        path: entry.path,
+        categoryId: entry.categoryId || null,
+        enabled: entry.enabled,
+        displayMode: entry.displayMode,
+        hideMessage: Boolean(entry.hideMessage),
+        messageZh: entry.messageZh,
+        messageEn: entry.messageEn,
+        roleMessages: buildRoleMessagesPatch(
+          entry.roleMessages,
+          availableRoles,
+          isOwner,
+          Boolean(itemResetPending[entry.path])
+        ),
+        allowedRoles: entry.allowedRoles || [],
+        allowUserIds: entry.allowUserIds || [],
+        denyUserIds: entry.denyUserIds || [],
+        highlight: entry.highlight || null
+      }));
+      const res = await api.adminBatchUpdatePackDisplay({
+        settings: {
+          sortMode,
+          mergeAdjacentLocked,
+          mergedLockedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
+          mergedLockedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
+          mergeInstallTerminalLocks,
+          mergedInstallTerminalMessageZh:
+            mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+          mergedInstallTerminalMessageEn:
+            mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+          pinnedNoticeMods,
+          pinnedNoticeRps,
+          customOrderMods,
+          customOrderRps,
+          categories: categories.map((c, idx) => ({ ...c, order: idx }))
+        },
+        items: itemPayloads
       });
       if (Array.isArray(res.settings?.categories)) {
         setCategories(res.settings.categories);
       }
+      if (res.settings?.pinnedNoticeMods) setPinnedNoticeMods(res.settings.pinnedNoticeMods);
+      if (res.settings?.pinnedNoticeRps) setPinnedNoticeRps(res.settings.pinnedNoticeRps);
+      if (Array.isArray(res.items)) {
+        setPackItems(res.items);
+        setSavedItemSnapshots(snapshotPackItems(res.items));
+        setItemResetPending({});
+      }
       onVisibilityChanged();
       onToast(
-        lang === "zh" ? "已儲存清單排列模式、類別與鎖定合併設定" : "Saved sorting, categories & locked merging settings",
+        lang === "zh"
+          ? res.updatedItemCount > 0
+            ? `已一次儲存全部設定與 ${res.updatedItemCount} 個已修改項目！`
+            : "已儲存清單排列模式、置頂公告條、類別與合併設定"
+          : res.updatedItemCount > 0
+            ? `Saved all settings and ${res.updatedItemCount} modified item(s)!`
+            : "Saved sorting, pinned notices, categories & merging settings",
         "ok"
       );
     } catch (err) {
@@ -1003,15 +1189,18 @@ export function AdminVisibilityPanel({
         ),
         allowedRoles: entry.allowedRoles || [],
         allowUserIds: entry.allowUserIds || [],
-        denyUserIds: entry.denyUserIds || []
+        denyUserIds: entry.denyUserIds || [],
+        highlight: entry.highlight || null
       });
-      setPackItems(res.items || []);
+      const nextItems = res.items || [];
+      setPackItems(nextItems);
+      setSavedItemSnapshots(snapshotPackItems(nextItems));
       setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
       onVisibilityChanged();
       onToast(
         lang === "zh"
-          ? `已儲存項目「${entry.name}」的可見度設定`
-          : `Saved visibility for "${entry.name}"`,
+          ? `已儲存項目「${entry.name}」的可見度與提示設定`
+          : `Saved visibility & highlight for "${entry.name}"`,
         "ok"
       );
     } catch (err) {
@@ -1020,6 +1209,38 @@ export function AdminVisibilityPanel({
       setSavingItemPath(null);
     }
   };
+
+  const saveAllItemsButton = (
+    <button
+      type="button"
+      className="btn btn-sm btn-primary btn-nowrap"
+      disabled={savingDisplaySettings || writeDisabled}
+      onClick={() => void handleSaveDisplaySettings()}
+    >
+      <CheckIcon size={13} />
+      <span>
+        {savingDisplaySettings
+          ? lang === "zh"
+            ? "儲存中..."
+            : "Saving..."
+          : isOffline
+            ? lang === "zh"
+              ? "離線中（已暫停）"
+              : "Offline (Paused)"
+            : isPreviewing
+              ? lang === "zh"
+                ? "預覽中（已停用）"
+                : "Preview (Read-Only)"
+              : lang === "zh"
+                ? dirtyPackItems.length > 0
+                  ? `一次儲存全部設定與已修改項目 (${dirtyPackItems.length})`
+                  : "一次儲存全部設定與已修改項目"
+                : dirtyPackItems.length > 0
+                  ? `Save All Settings & Modified Items (${dirtyPackItems.length})`
+                  : "Save All Settings & Modified Items"}
+      </span>
+    </button>
+  );
 
   const batchButton = (
     <button
@@ -1358,6 +1579,23 @@ export function AdminVisibilityPanel({
                                   : "Hide notice text (show lock icon & blur mask only)"}
                               </span>
                             </label>
+                            <label className="checkbox-row vis-hide-msg-toggle">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(item.showAuthButtons)}
+                                onChange={(e) =>
+                                  patchLocal(item.section, (cur) => ({
+                                    ...cur,
+                                    showAuthButtons: e.target.checked
+                                  }))
+                                }
+                              />
+                              <span>
+                                {lang === "zh"
+                                  ? "對未登入訪客顯示登入／註冊按鈕"
+                                  : "Show Sign In / Register buttons to guests"}
+                              </span>
+                            </label>
                             {!item.hideMessage && (
                               <>
                             <div className="field-grid-2">
@@ -1690,6 +1928,156 @@ export function AdminVisibilityPanel({
             </button>
           </div>
         </div>
+
+        <div className="vis-suggestion-settings-card stack-sm" aria-labelledby="vis-sug-settings-heading">
+          <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
+            <div className="min-w-0">
+              <strong id="vis-sug-settings-heading">
+                {lang === "zh" ? "建議板自訂規則（提交權限／提示字／自動匿名）" : "Suggestions Board Custom Rules"}
+              </strong>
+              <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
+                {lang === "zh"
+                  ? "管理員與擁有者永遠允許提交與查看實名；絕不開放未登入訪客提交以防洗版。"
+                  : "Admins and Owners can always submit and view identities. Guests are never allowed to submit."}
+              </p>
+            </div>
+          </div>
+
+          <fieldset className="vis-fieldset" disabled={writeDisabled}>
+            <div className="field-grid-2">
+              <div className="field">
+                <span>{lang === "zh" ? "允許提交建議的身份組" : "Roles Allowed to Submit"}</span>
+                <div className="vis-role-chips">
+                  {(["approved", "pending"] as const).map((role) => {
+                    const checked = sugSettings.allowSubmitRoles.includes(role);
+                    return (
+                      <label key={role} className="toggle-pill toggle-pill-xs">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSugSettings((prev) => {
+                              const next = new Set(prev.allowSubmitRoles);
+                              if (next.has(role)) next.delete(role);
+                              else next.add(role);
+                              return { ...prev, allowSubmitRoles: Array.from(next) };
+                            })
+                          }
+                        />
+                        <span>{lang === "zh" ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="field">
+                <span>{lang === "zh" ? "自動匿名對象（隱藏提交人名稱）" : "Auto-Anonymize Submitter For"}</span>
+                <div className="vis-role-chips">
+                  {(["guest", "pending", "approved"] as const).map((role) => {
+                    const checked = sugSettings.anonymizeRoles.includes(role);
+                    return (
+                      <label key={role} className="toggle-pill toggle-pill-xs">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSugSettings((prev) => {
+                              const next = new Set(prev.anonymizeRoles);
+                              if (next.has(role)) next.delete(role);
+                              else next.add(role);
+                              return { ...prev, anonymizeRoles: Array.from(next) };
+                            })
+                          }
+                        />
+                        <span>{lang === "zh" ? ROLE_LABELS[role].shortZh : ROLE_LABELS[role].shortEn}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="field-grid-2">
+              <div className="field">
+                <label htmlFor="sug-blocked-zh" className="muted-xs">
+                  {lang === "zh" ? "未達提交權限提示文字（中文）" : "Blocked Prompt (ZH)"}
+                </label>
+                <input
+                  id="sug-blocked-zh"
+                  type="text"
+                  className="input input-sm"
+                  maxLength={240}
+                  value={sugSettings.blockedMessageZh}
+                  onChange={(e) => setSugSettings((prev) => ({ ...prev, blockedMessageZh: e.target.value }))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="sug-blocked-en" className="muted-xs">
+                  {lang === "zh" ? "未達提交權限提示文字（英文）" : "Blocked Prompt (EN)"}
+                </label>
+                <input
+                  id="sug-blocked-en"
+                  type="text"
+                  className="input input-sm"
+                  maxLength={240}
+                  value={sugSettings.blockedMessageEn}
+                  onChange={(e) => setSugSettings((prev) => ({ ...prev, blockedMessageEn: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={sugSettings.blockedShowAuthButtons}
+                onChange={(e) =>
+                  setSugSettings((prev) => ({ ...prev, blockedShowAuthButtons: e.target.checked }))
+                }
+              />
+              <span>
+                {lang === "zh"
+                  ? "未登入時於提示卡片顯示「登入／註冊」按鈕"
+                  : "Show Sign In / Register buttons to guests"}
+              </span>
+            </label>
+          </fieldset>
+
+          <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost btn-nowrap"
+              disabled={writeDisabled}
+              onClick={() =>
+                setSugSettings((prev) => ({
+                  ...prev,
+                  blockedMessageZh: DEFAULT_SUGGESTION_BLOCKED_ZH,
+                  blockedMessageEn: DEFAULT_SUGGESTION_BLOCKED_EN
+                }))
+              }
+            >
+              <RefreshIcon size={12} />
+              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Copy"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary btn-nowrap"
+              disabled={savingSugSettings || writeDisabled}
+              onClick={() => void handleSaveSuggestionSettings()}
+            >
+              <CheckIcon size={13} />
+              <span>
+                {savingSugSettings
+                  ? lang === "zh"
+                    ? "儲存中..."
+                    : "Saving..."
+                  : lang === "zh"
+                    ? "儲存建議板設定"
+                    : "Save Board Settings"}
+              </span>
+            </button>
+          </div>
+        </div>
       </section>
       )}
 
@@ -1743,23 +2131,7 @@ export function AdminVisibilityPanel({
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-sm btn-primary btn-nowrap"
-              disabled={savingDisplaySettings || writeDisabled}
-              onClick={() => void handleSaveDisplaySettings()}
-            >
-              <CheckIcon size={13} />
-              <span>
-                {savingDisplaySettings
-                  ? lang === "zh"
-                    ? "儲存中..."
-                    : "Saving..."
-                  : lang === "zh"
-                    ? "儲存排序、類別與合併設定"
-                    : "Save Display Settings"}
-              </span>
-            </button>
+            {saveAllItemsButton}
           </div>
         </div>
 
@@ -1827,33 +2199,161 @@ export function AdminVisibilityPanel({
                 <label htmlFor="merged-tpl-zh" className="muted-xs">
                   {lang === "zh" ? "中文模板" : "Chinese Template"}
                 </label>
-                <input
-                  id="merged-tpl-zh"
-                  type="text"
-                  className="input input-sm"
-                  maxLength={120}
-                  value={mergedTemplateZh}
-                  onChange={(e) => setMergedTemplateZh(e.target.value)}
-                  placeholder="{count} 個籌備中項目"
-                />
+                <div className="tpl-input-row">
+                  <input
+                    id="merged-tpl-zh"
+                    type="text"
+                    className="input input-sm"
+                    maxLength={120}
+                    value={mergedTemplateZh}
+                    onChange={(e) => setMergedTemplateZh(e.target.value)}
+                    placeholder="{count} 個籌備中項目"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary btn-nowrap"
+                    onClick={() =>
+                      setMergedTemplateZh((prev) => (prev.includes("{count}") ? prev : `${prev}{count}`))
+                    }
+                  >
+                    + 插入數量
+                  </button>
+                </div>
+                <p className="tpl-preview-line">
+                  預覽：{(mergedTemplateZh.trim() || "{count} 個籌備中項目").replaceAll("{count}", "3")}
+                </p>
               </div>
               <div className="field">
                 <label htmlFor="merged-tpl-en" className="muted-xs">
                   {lang === "zh" ? "英文模板" : "English Template"}
                 </label>
-                <input
-                  id="merged-tpl-en"
-                  type="text"
-                  className="input input-sm"
-                  maxLength={120}
-                  value={mergedTemplateEn}
-                  onChange={(e) => setMergedTemplateEn(e.target.value)}
-                  placeholder="{count} items in preparation"
-                />
+                <div className="tpl-input-row">
+                  <input
+                    id="merged-tpl-en"
+                    type="text"
+                    className="input input-sm"
+                    maxLength={120}
+                    value={mergedTemplateEn}
+                    onChange={(e) => setMergedTemplateEn(e.target.value)}
+                    placeholder="{count} items in preparation"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary btn-nowrap"
+                    onClick={() =>
+                      setMergedTemplateEn((prev) => (prev.includes("{count}") ? prev : `${prev}{count}`))
+                    }
+                  >
+                    + {lang === "zh" ? "插入數量" : "Insert Count"}
+                  </button>
+                </div>
+                <p className="tpl-preview-line">
+                  Preview: {(mergedTemplateEn.trim() || "{count} items in preparation").replaceAll("{count}", "3")}
+                </p>
               </div>
             </div>
           </div>
         )}
+
+        {/* v1.6.3: Pinned Notice Banners for Mods & Resource Packs */}
+        <details className="vis-sub-accordion vis-pinned-notices-card">
+          <summary className="vis-sub-summary">
+            <ChevronDownIcon size={14} className="vis-accordion-chevron" />
+            <span>
+              {lang === "zh"
+                ? "清單頂部置頂公告提示條（模組／資源包獨立設定）"
+                : "Pinned Top Notice Banners (Independent for Mods & Packs)"}
+            </span>
+          </summary>
+          <div className="vis-sub-body stack-md">
+            {(["mods", "rps"] as const).map((target) => {
+              const banner = target === "mods" ? pinnedNoticeMods : pinnedNoticeRps;
+              const setBanner = target === "mods" ? setPinnedNoticeMods : setPinnedNoticeRps;
+              const titleZh = target === "mods" ? "模組清單置頂公告條" : "資源包清單置頂公告條";
+              const titleEn = target === "mods" ? "Mods List Pinned Notice" : "Resource Packs Pinned Notice";
+              return (
+                <div key={target} className="optional-box stack-sm">
+                  <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={banner.enabled}
+                        onChange={(e) => setBanner((prev) => ({ ...prev, enabled: e.target.checked }))}
+                      />
+                      <strong>{lang === "zh" ? titleZh : titleEn}</strong>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-secondary btn-nowrap"
+                      disabled={syncingSummaryTarget === target || writeDisabled}
+                      onClick={() => void handleSyncLatestSummary(target)}
+                    >
+                      <RefreshIcon size={12} />
+                      <span>
+                        {syncingSummaryTarget === target
+                          ? lang === "zh"
+                            ? "讀取中..."
+                            : "Loading..."
+                          : lang === "zh"
+                            ? "同步最新發佈摘要"
+                            : "Sync Latest Release Summary"}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`pin-tone-${target}`} className="muted-xs">
+                      {lang === "zh" ? "樣式色系" : "Style Tone"}
+                    </label>
+                    <select
+                      id={`pin-tone-${target}`}
+                      className="input input-sm"
+                      style={{ maxWidth: 240 }}
+                      value={banner.tone}
+                      onChange={(e) =>
+                        setBanner((prev) => ({ ...prev, tone: e.target.value as HighlightTone }))
+                      }
+                    >
+                      <option value="info">{lang === "zh" ? "資訊藍 (info)" : "Info Blue"}</option>
+                      <option value="warning">{lang === "zh" ? "注意黃 (warning)" : "Warning Amber"}</option>
+                      <option value="danger">{lang === "zh" ? "重點紅 (danger)" : "Danger Red"}</option>
+                      <option value="featured">{lang === "zh" ? "新品紫金 (featured)" : "Featured Gold"}</option>
+                    </select>
+                  </div>
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor={`pin-zh-${target}`} className="muted-xs">
+                        {lang === "zh" ? "中文公告文字" : "Chinese Message"}
+                      </label>
+                      <input
+                        id={`pin-zh-${target}`}
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={banner.messageZh}
+                        onChange={(e) => setBanner((prev) => ({ ...prev, messageZh: e.target.value }))}
+                        placeholder={lang === "zh" ? "例如：已更新 MTR 擴展，重開遊戲即自動同步" : "Chinese notice"}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`pin-en-${target}`} className="muted-xs">
+                        {lang === "zh" ? "英文公告文字" : "English Message"}
+                      </label>
+                      <input
+                        id={`pin-en-${target}`}
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={banner.messageEn}
+                        onChange={(e) => setBanner((prev) => ({ ...prev, messageEn: e.target.value }))}
+                        placeholder="e.g. Updated addons — restart game to auto-sync."
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
 
         {/* v1.6.0: Manage Custom Categories (Add / Rename / Delete / Reorder) */}
         <details className="vis-sub-accordion cat-manager-accordion">
@@ -2001,10 +2501,11 @@ export function AdminVisibilityPanel({
               const isDragging = dragPath === entry.path;
               const isDropBefore = dropTarget?.path === entry.path && dropTarget.position === "before";
               const isDropAfter = dropTarget?.path === entry.path && dropTarget.position === "after";
+              const isItemDirty = dirtyItemKeySet.has(entry.path);
               const cardNode = (
                 <details
                   key={entry.path}
-                  className={`vis-admin-card vis-accordion-card ${entry.enabled ? "vis-admin-card-active" : ""}`}
+                  className={`vis-admin-card vis-accordion-card ${entry.enabled ? "vis-admin-card-active" : ""} ${isItemDirty ? "vis-admin-card-dirty" : ""}`}
                 >
                   <summary className="vis-accordion-summary">
                     <ChevronDownIcon size={15} className="vis-accordion-chevron" />
@@ -2032,6 +2533,11 @@ export function AdminVisibilityPanel({
                         <span className={`badge ${entry.enabled ? "badge-danger" : "badge-neutral"}`}>
                           {entry.enabled ? (lang === "zh" ? "已遮蓋" : "Masked") : lang === "zh" ? "正常顯示" : "Open"}
                         </span>
+                        {isItemDirty && (
+                          <span className="badge badge-warn-subtle">
+                            {lang === "zh" ? "未儲存" : "Unsaved"}
+                          </span>
+                        )}
                       </div>
                       <p className="vis-summary-line muted-xs">
                         {entry.enabled
@@ -2432,6 +2938,157 @@ export function AdminVisibilityPanel({
                         </div>
                       </div>
                     )}
+
+                    <div className="optional-box stack-sm">
+                      <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(entry.highlight?.enabled)}
+                            onChange={(e) =>
+                              patchPackItemLocal(entry.path, (cur) => ({
+                                ...cur,
+                                highlight: {
+                                  tone: cur.highlight?.tone || "info",
+                                  labelZh: cur.highlight?.labelZh || "",
+                                  labelEn: cur.highlight?.labelEn || "",
+                                  expireDays: cur.highlight?.expireDays || 0,
+                                  enabled: e.target.checked
+                                }
+                              }))
+                            }
+                          />
+                          <span>
+                            {lang === "zh" ? "醒目提示條（遮蓋鎖定時絕不外洩）" : "Item Highlight Strip (hidden when locked)"}
+                          </span>
+                        </label>
+                        {entry.highlight?.enabled && (
+                          <div className="row-gap wrap-row">
+                            {HIGHLIGHT_PRESETS.map((preset) => (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                className="btn btn-xs btn-ghost btn-nowrap"
+                                onClick={() =>
+                                  patchPackItemLocal(entry.path, (cur) => ({
+                                    ...cur,
+                                    highlight: {
+                                      enabled: true,
+                                      tone: preset.tone,
+                                      labelZh: preset.zh,
+                                      labelEn: preset.en,
+                                      expireDays: cur.highlight?.expireDays || 0
+                                    }
+                                  }))
+                                }
+                              >
+                                {lang === "zh" ? preset.zh : preset.en}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {entry.highlight?.enabled && (
+                        <div className="stack-sm">
+                          <div className="field-grid-2">
+                            <div className="field">
+                              <label htmlFor={`item-hl-tone-${entry.path}`} className="muted-xs">
+                                {lang === "zh" ? "色系" : "Tone"}
+                              </label>
+                              <select
+                                id={`item-hl-tone-${entry.path}`}
+                                className="input input-sm"
+                                value={entry.highlight.tone || "info"}
+                                onChange={(e) =>
+                                  patchPackItemLocal(entry.path, (cur) => ({
+                                    ...cur,
+                                    highlight: {
+                                      ...(cur.highlight || { enabled: true, labelZh: "", labelEn: "", expireDays: 0 }),
+                                      tone: e.target.value as HighlightTone
+                                    }
+                                  }))
+                                }
+                              >
+                                <option value="info">{lang === "zh" ? "資訊藍 (info)" : "Info Blue"}</option>
+                                <option value="warning">{lang === "zh" ? "注意黃 (warning)" : "Warning Amber"}</option>
+                                <option value="danger">{lang === "zh" ? "重點紅 (danger)" : "Danger Red"}</option>
+                                <option value="featured">{lang === "zh" ? "新品紫金 (featured)" : "Featured Gold"}</option>
+                              </select>
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`item-hl-exp-${entry.path}`} className="muted-xs">
+                                {lang === "zh" ? "自動過期" : "Auto Expiry"}
+                              </label>
+                              <select
+                                id={`item-hl-exp-${entry.path}`}
+                                className="input input-sm"
+                                value={String(entry.highlight.expireDays || 0)}
+                                onChange={(e) =>
+                                  patchPackItemLocal(entry.path, (cur) => ({
+                                    ...cur,
+                                    highlight: {
+                                      ...(cur.highlight || { enabled: true, tone: "info", labelZh: "", labelEn: "" }),
+                                      expireDays: (Number(e.target.value) as 0 | 3 | 7 | 14) || 0,
+                                      expiresAt: ""
+                                    }
+                                  }))
+                                }
+                              >
+                                <option value="0">{lang === "zh" ? "不限期" : "Never"}</option>
+                                <option value="3">{lang === "zh" ? "3 日後自動隱藏" : "Auto-hide in 3 days"}</option>
+                                <option value="7">{lang === "zh" ? "7 日後自動隱藏" : "Auto-hide in 7 days"}</option>
+                                <option value="14">{lang === "zh" ? "14 日後自動隱藏" : "Auto-hide in 14 days"}</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div className="field-grid-2">
+                            <div className="field">
+                              <label htmlFor={`item-hl-zh-${entry.path}`} className="muted-xs">
+                                {lang === "zh" ? "中文提示文字" : "Chinese Label"}
+                              </label>
+                              <input
+                                id={`item-hl-zh-${entry.path}`}
+                                type="text"
+                                className="input input-sm"
+                                maxLength={80}
+                                value={entry.highlight.labelZh}
+                                onChange={(e) =>
+                                  patchPackItemLocal(entry.path, (cur) => ({
+                                    ...cur,
+                                    highlight: {
+                                      ...(cur.highlight || { enabled: true, tone: "info", labelEn: "", expireDays: 0 }),
+                                      labelZh: e.target.value
+                                    }
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`item-hl-en-${entry.path}`} className="muted-xs">
+                                {lang === "zh" ? "英文提示文字" : "English Label"}
+                              </label>
+                              <input
+                                id={`item-hl-en-${entry.path}`}
+                                type="text"
+                                className="input input-sm"
+                                maxLength={80}
+                                value={entry.highlight.labelEn}
+                                onChange={(e) =>
+                                  patchPackItemLocal(entry.path, (cur) => ({
+                                    ...cur,
+                                    highlight: {
+                                      ...(cur.highlight || { enabled: true, tone: "info", labelZh: "", expireDays: 0 }),
+                                      labelEn: e.target.value
+                                    }
+                                  }))
+                                }
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                     </fieldset>
 
                     <div className="vis-admin-footer">
@@ -2507,6 +3164,19 @@ export function AdminVisibilityPanel({
             })}
           </div>
         )}
+
+        <div className="vis-batch-footer">
+          <span className="muted-sm">
+            {dirtyPackItems.length > 0
+              ? lang === "zh"
+                ? `尚有 ${dirtyPackItems.length} 個項目未儲存`
+                : `${dirtyPackItems.length} item(s) have unsaved changes`
+              : lang === "zh"
+                ? "所有項目與設定已就緒，可隨時一次儲存"
+                : "Ready to save all settings and modified items"}
+          </span>
+          {saveAllItemsButton}
+        </div>
       </section>
       )}
     </div>
