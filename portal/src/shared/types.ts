@@ -24,6 +24,8 @@ export type VisibilitySectionKey =
   | "site_maintenance"
   | "server_connection"
   | "install_sync"
+  | "install_sync_macos"
+  | "install_sync_windows"
   | "mods"
   | "resourcepacks"
   | "suggestions";
@@ -42,6 +44,7 @@ export interface VisibilityRuleRecord {
   section: VisibilitySectionKey;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
+  hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -54,7 +57,7 @@ export interface VisibilityRuleRecord {
 
 export type SectionVisibilityState =
   | { visible: true }
-  | { visible: false; displayMode: "notice"; messageZh: string; messageEn: string }
+  | { visible: false; displayMode: "notice"; hideMessage?: boolean; messageZh: string; messageEn: string }
   | { visible: false; displayMode: "hidden" };
 
 export type VisibilityMap = Record<VisibilitySectionKey, SectionVisibilityState>;
@@ -63,6 +66,7 @@ export interface AdminVisibilityItem {
   section: VisibilitySectionKey;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
+  hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -73,6 +77,12 @@ export interface AdminVisibilityItem {
   denyUserIds?: string[];
   updatedAt?: string;
   updatedBy?: string;
+}
+
+export interface InstallTerminalMergeSettings {
+  enabled: boolean;
+  messageZh: string;
+  messageEn: string;
 }
 
 export type PackPublishState = "required" | "optional" | "draft";
@@ -92,6 +102,7 @@ export interface PackCategory {
 export interface PackItemVisibilityRule {
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
+  hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -109,6 +120,9 @@ export interface PackDisplaySettings {
   mergeAdjacentLocked: boolean;
   mergedLockedTemplateZh?: string;
   mergedLockedTemplateEn?: string;
+  mergeInstallTerminalLocks?: boolean;
+  mergedInstallTerminalMessageZh?: string;
+  mergedInstallTerminalMessageEn?: string;
   categories?: PackCategory[];
   itemCategories?: Record<string, string>;
   items: Record<string, PackItemVisibilityRule>;
@@ -123,6 +137,7 @@ export interface AdminPackItemVisibilityEntry {
   categoryId?: string;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
+  hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
   roleMessages?: VisibilityRoleMessages;
@@ -142,6 +157,9 @@ export interface AdminPackDisplayResponse {
   mergeAdjacentLocked: boolean;
   mergedLockedTemplateZh?: string;
   mergedLockedTemplateEn?: string;
+  mergeInstallTerminalLocks: boolean;
+  mergedInstallTerminalMessageZh: string;
+  mergedInstallTerminalMessageEn: string;
   categories: PackCategory[];
   items: AdminPackItemVisibilityEntry[];
   isOwner: boolean;
@@ -160,6 +178,7 @@ export type PackDisplayEntry<T> =
   | {
       kind: "locked";
       token: string;
+      hideMessage?: boolean;
       messageZh: string;
       messageEn: string;
       source?: "item" | "teaser";
@@ -254,6 +273,7 @@ export interface PortalConfig {
   repoUrl: string;
   aternosModsUrl: string;
   visibility?: VisibilityMap;
+  installTerminalMerge?: InstallTerminalMergeSettings;
 }
 
 export interface ServerConnectionRecord {
@@ -570,6 +590,7 @@ export type BatchOperation =
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;
+      categoryId?: string;
     }
   | {
       op: "modrinth_update";
@@ -588,6 +609,7 @@ export type BatchOperation =
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;
+      categoryId?: string;
     }
   | {
       op: "url_add_rp_auto" | "url_add_rp_optional";
@@ -596,6 +618,7 @@ export type BatchOperation =
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;
+      categoryId?: string;
     }
   | {
       op: "url_add_mod";
@@ -605,6 +628,7 @@ export type BatchOperation =
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;
+      categoryId?: string;
     }
   | {
       op: "set_optional";

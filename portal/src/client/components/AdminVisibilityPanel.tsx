@@ -17,6 +17,8 @@ import type {
 import {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+  DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
   DEFAULT_VISIBILITY_MESSAGES
 } from "../../shared/visibilityDefaults";
@@ -78,10 +80,22 @@ const SECTION_META: Record<
     descEn: "Controls the Server Connection card on Home and /api/server-info"
   },
   install_sync: {
-    zh: "首頁一鍵同步指令卡",
-    en: "One-Line Sync Instructions",
-    descZh: "控制首頁 macOS / Windows 一鍵安裝指令區塊",
-    descEn: "Controls the macOS / Windows one-line sync command section on Home"
+    zh: "首頁一鍵同步指令卡（整體）",
+    en: "One-Line Sync Card (Whole)",
+    descZh: "控制整個一鍵同步區塊（包含版本標籤與安裝指南）",
+    descEn: "Controls the entire One-Line Sync section including version header and guide"
+  },
+  install_sync_macos: {
+    zh: "macOS 終端機指令框",
+    en: "macOS Terminal Command Box",
+    descZh: "獨立控制 macOS 終端機安裝指令框（保留啟動器指南與 Windows 框）",
+    descEn: "Independently masks the macOS terminal box while keeping the guide and Windows box"
+  },
+  install_sync_windows: {
+    zh: "Windows PowerShell 指令框",
+    en: "Windows PowerShell Command Box",
+    descZh: "獨立控制 Windows PowerShell 安裝指令框（保留啟動器指南與 macOS 框）",
+    descEn: "Independently masks the Windows box while keeping the guide and macOS box"
   },
   mods: {
     zh: "模組清單頁",
@@ -128,7 +142,7 @@ function countRoleOverrides(roleMessages: VisibilityRoleMessages | undefined, ro
 function serializeRuleComparable(
   item: Pick<
     AdminVisibilityItem,
-    "enabled" | "displayMode" | "messageZh" | "messageEn" | "allowedRoles" | "allowUserIds" | "denyUserIds" | "roleMessages"
+    "enabled" | "displayMode" | "hideMessage" | "messageZh" | "messageEn" | "allowedRoles" | "allowUserIds" | "denyUserIds" | "roleMessages"
   >,
   roles: readonly VisibilityRole[]
 ): string {
@@ -141,6 +155,7 @@ function serializeRuleComparable(
   return JSON.stringify({
     enabled: item.enabled,
     displayMode: item.displayMode,
+    hideMessage: Boolean(item.hideMessage),
     messageZh: item.messageZh.trim(),
     messageEn: item.messageEn.trim(),
     allowedRoles: [...(item.allowedRoles || [])].filter((r) => roles.includes(r)).sort(),
@@ -163,9 +178,13 @@ export function buildVisibilitySummary(
         ? lang === "zh"
           ? "直接隱藏"
           : "Hidden"
-        : lang === "zh"
-          ? "提示鎖定"
-          : "Notice lock"
+        : item.hideMessage
+          ? lang === "zh"
+            ? "空白鎖定"
+            : "Blank lock"
+          : lang === "zh"
+            ? "提示鎖定"
+            : "Notice lock"
     );
     const allowed = (item.allowedRoles || []).filter((r) => visibleRoles.includes(r));
     if (allowed.length > 0) {
@@ -251,6 +270,10 @@ export function AdminVisibilityPanel({
   const [mergeAdjacentLocked, setMergeAdjacentLocked] = useState(true);
   const [mergedTemplateZh, setMergedTemplateZh] = useState("{count} 個籌備中項目");
   const [mergedTemplateEn, setMergedTemplateEn] = useState("{count} items in preparation");
+  const [mergeInstallTerminalLocks, setMergeInstallTerminalLocks] = useState(false);
+  const [mergedInstallTerminalZh, setMergedInstallTerminalZh] = useState(DEFAULT_MERGED_INSTALL_TERMINAL_ZH);
+  const [mergedInstallTerminalEn, setMergedInstallTerminalEn] = useState(DEFAULT_MERGED_INSTALL_TERMINAL_EN);
+  const [savingTerminalMerge, setSavingTerminalMerge] = useState(false);
   const [customOrderMods, setCustomOrderMods] = useState<string[]>([]);
   const [customOrderRps, setCustomOrderRps] = useState<string[]>([]);
   const [categories, setCategories] = useState<PackCategory[]>(() =>
@@ -324,6 +347,13 @@ export function AdminVisibilityPanel({
         setMergeAdjacentLocked(pdRes.mergeAdjacentLocked);
         setMergedTemplateZh(pdRes.mergedLockedTemplateZh || "{count} 個籌備中項目");
         setMergedTemplateEn(pdRes.mergedLockedTemplateEn || "{count} items in preparation");
+        setMergeInstallTerminalLocks(Boolean(pdRes.mergeInstallTerminalLocks));
+        setMergedInstallTerminalZh(
+          pdRes.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
+        );
+        setMergedInstallTerminalEn(
+          pdRes.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+        );
         setCustomOrderMods(pdRes.customOrderMods || []);
         setCustomOrderRps(pdRes.customOrderRps || []);
         if (Array.isArray(pdRes.categories)) {
@@ -449,6 +479,7 @@ export function AdminVisibilityPanel({
     const def = DEFAULT_VISIBILITY_MESSAGES[section];
     patchLocal(section, (cur) => ({
       ...cur,
+      hideMessage: false,
       messageZh: def.zh,
       messageEn: def.en,
       roleMessages: undefined
@@ -486,6 +517,7 @@ export function AdminVisibilityPanel({
       const res = await api.adminUpdateVisibility(item.section, {
         enabled: item.enabled,
         displayMode: item.displayMode,
+        hideMessage: Boolean(item.hideMessage),
         messageZh: item.messageZh,
         messageEn: item.messageEn,
         roleMessages: buildRoleMessagesPatch(
@@ -541,6 +573,7 @@ export function AdminVisibilityPanel({
         section: item.section,
         enabled: item.enabled,
         displayMode: item.displayMode,
+        hideMessage: Boolean(item.hideMessage),
         messageZh: item.messageZh,
         messageEn: item.messageEn,
         roleMessages: buildRoleMessagesPatch(
@@ -826,6 +859,11 @@ export function AdminVisibilityPanel({
         mergeAdjacentLocked,
         mergedLockedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
         mergedLockedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
+        mergeInstallTerminalLocks,
+        mergedInstallTerminalMessageZh:
+          mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+        mergedInstallTerminalMessageEn:
+          mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
         customOrderMods,
         customOrderRps,
         categories: categories.map((c, idx) => ({ ...c, order: idx }))
@@ -845,6 +883,40 @@ export function AdminVisibilityPanel({
     }
   };
 
+  const handleSaveTerminalMerge = async () => {
+    if (writeDisabled) return;
+    setSavingTerminalMerge(true);
+    try {
+      const res = await api.adminUpdatePackDisplaySettings({
+        mergeInstallTerminalLocks,
+        mergedInstallTerminalMessageZh:
+          mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+        mergedInstallTerminalMessageEn:
+          mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+      });
+      if (res.settings) {
+        setMergeInstallTerminalLocks(Boolean(res.settings.mergeInstallTerminalLocks));
+        setMergedInstallTerminalZh(
+          res.settings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
+        );
+        setMergedInstallTerminalEn(
+          res.settings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+        );
+      }
+      onVisibilityChanged();
+      onToast(
+        lang === "zh"
+          ? "已儲存雙系統終端機指令框合併鎖定設定"
+          : "Saved dual-OS install terminal merge settings",
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save terminal merge settings", "err");
+    } finally {
+      setSavingTerminalMerge(false);
+    }
+  };
+
   const patchPackItemLocal = (
     itemPath: string,
     updater: (cur: AdminPackItemVisibilityEntry) => AdminPackItemVisibilityEntry
@@ -861,6 +933,7 @@ export function AdminVisibilityPanel({
         categoryId: entry.categoryId || null,
         enabled: entry.enabled,
         displayMode: entry.displayMode,
+        hideMessage: Boolean(entry.hideMessage),
         messageZh: entry.messageZh,
         messageEn: entry.messageEn,
         roleMessages: buildRoleMessagesPatch(
@@ -1199,6 +1272,26 @@ export function AdminVisibilityPanel({
 
                         {item.displayMode === "notice" && (
                           <>
+                            <label className="checkbox-row vis-hide-msg-toggle">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(item.hideMessage)}
+                                onChange={(e) => {
+                                  setResetPendingMap((prev) => ({ ...prev, [item.section]: false }));
+                                  patchLocal(item.section, (cur) => ({
+                                    ...cur,
+                                    hideMessage: e.target.checked
+                                  }));
+                                }}
+                              />
+                              <span>
+                                {lang === "zh"
+                                  ? "隱藏提示文字，僅顯示鎖頭與模糊遮罩"
+                                  : "Hide notice text (show lock icon & blur mask only)"}
+                              </span>
+                            </label>
+                            {!item.hideMessage && (
+                              <>
                             <div className="field-grid-2">
                               <div className="field">
                                 <label htmlFor={`vis-zh-${item.section}`}>
@@ -1342,6 +1435,8 @@ export function AdminVisibilityPanel({
                                 </div>
                               </div>
                             </details>
+                              </>
+                            )}
                           </>
                         )}
                       </div>
@@ -1404,6 +1499,99 @@ export function AdminVisibilityPanel({
             {batchButton}
           </div>
         )}
+
+        <div className="vis-terminal-merge-card stack-sm" aria-labelledby="vis-terminal-merge-heading">
+          <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
+            <div className="min-w-0">
+              <strong id="vis-terminal-merge-heading">
+                {lang === "zh"
+                  ? "雙系統終端機指令框合併鎖定卡"
+                  : "Merge Dual-OS Install Terminal Lock Cards"}
+              </strong>
+              <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
+                {lang === "zh"
+                  ? "當 macOS 與 Windows 兩個終端機指令框同時處於「提示鎖定」狀態時，自動合併為單張磨砂鎖定卡顯示。"
+                  : "When both macOS and Windows terminal command boxes are set to Notice Lock, merge them into a single frosted lock card."}
+              </p>
+            </div>
+            <label className="checkbox-row btn-nowrap">
+              <input
+                type="checkbox"
+                checked={mergeInstallTerminalLocks}
+                disabled={writeDisabled}
+                onChange={(e) => setMergeInstallTerminalLocks(e.target.checked)}
+              />
+              <span>
+                {lang === "zh" ? "兩格同時鎖定時合併為單張鎖定卡" : "Merge when both are locked"}
+              </span>
+            </label>
+          </div>
+
+          {mergeInstallTerminalLocks && (
+            <div className="field-grid-2">
+              <div className="field">
+                <label htmlFor="vis-merged-term-zh">
+                  {lang === "zh" ? "合併鎖定中文提示詞" : "Merged Lock Notice (ZH)"}
+                </label>
+                <input
+                  id="vis-merged-term-zh"
+                  type="text"
+                  className="input input-sm"
+                  maxLength={240}
+                  value={mergedInstallTerminalZh}
+                  disabled={writeDisabled}
+                  onChange={(e) => setMergedInstallTerminalZh(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="vis-merged-term-en">
+                  {lang === "zh" ? "合併鎖定英文提示詞" : "Merged Lock Notice (EN)"}
+                </label>
+                <input
+                  id="vis-merged-term-en"
+                  type="text"
+                  className="input input-sm"
+                  maxLength={240}
+                  value={mergedInstallTerminalEn}
+                  disabled={writeDisabled}
+                  onChange={(e) => setMergedInstallTerminalEn(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost btn-nowrap"
+              disabled={writeDisabled}
+              onClick={() => {
+                setMergedInstallTerminalZh(DEFAULT_MERGED_INSTALL_TERMINAL_ZH);
+                setMergedInstallTerminalEn(DEFAULT_MERGED_INSTALL_TERMINAL_EN);
+              }}
+            >
+              <RefreshIcon size={12} />
+              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Copy"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary btn-nowrap"
+              disabled={savingTerminalMerge || writeDisabled}
+              onClick={() => void handleSaveTerminalMerge()}
+            >
+              <CheckIcon size={13} />
+              <span>
+                {savingTerminalMerge
+                  ? lang === "zh"
+                    ? "儲存中..."
+                    : "Saving..."
+                  : lang === "zh"
+                    ? "儲存合併設定"
+                    : "Save Merge Settings"}
+              </span>
+            </button>
+          </div>
+        </div>
       </section>
       )}
 
@@ -2064,40 +2252,60 @@ export function AdminVisibilityPanel({
 
                     {entry.displayMode === "notice" && (
                       <div className="stack-sm">
-                        <div className="field-grid-2">
-                          <div className="field">
-                            <label htmlFor={`item-zh-${entry.path}`}>
-                              {lang === "zh" ? "預設中文提示字" : "Default Chinese Notice"}
-                            </label>
-                            <input
-                              id={`item-zh-${entry.path}`}
-                              type="text"
-                              className="input input-sm"
-                              maxLength={240}
-                              value={entry.messageZh}
-                              onChange={(e) => {
-                                setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
-                                patchPackItemLocal(entry.path, (cur) => ({ ...cur, messageZh: e.target.value }));
-                              }}
-                            />
+                        <label className="checkbox-row vis-hide-msg-toggle">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(entry.hideMessage)}
+                            onChange={(e) => {
+                              setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
+                              patchPackItemLocal(entry.path, (cur) => ({
+                                ...cur,
+                                hideMessage: e.target.checked
+                              }));
+                            }}
+                          />
+                          <span>
+                            {lang === "zh"
+                              ? "隱藏提示文字，僅顯示鎖頭與模糊遮罩"
+                              : "Hide notice text (show lock icon & blur mask only)"}
+                          </span>
+                        </label>
+                        {!entry.hideMessage && (
+                          <div className="field-grid-2">
+                            <div className="field">
+                              <label htmlFor={`item-zh-${entry.path}`}>
+                                {lang === "zh" ? "預設中文提示字" : "Default Chinese Notice"}
+                              </label>
+                              <input
+                                id={`item-zh-${entry.path}`}
+                                type="text"
+                                className="input input-sm"
+                                maxLength={240}
+                                value={entry.messageZh}
+                                onChange={(e) => {
+                                  setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
+                                  patchPackItemLocal(entry.path, (cur) => ({ ...cur, messageZh: e.target.value }));
+                                }}
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`item-en-${entry.path}`}>
+                                {lang === "zh" ? "預設英文提示字" : "Default English Notice"}
+                              </label>
+                              <input
+                                id={`item-en-${entry.path}`}
+                                type="text"
+                                className="input input-sm"
+                                maxLength={240}
+                                value={entry.messageEn}
+                                onChange={(e) => {
+                                  setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
+                                  patchPackItemLocal(entry.path, (cur) => ({ ...cur, messageEn: e.target.value }));
+                                }}
+                              />
+                            </div>
                           </div>
-                          <div className="field">
-                            <label htmlFor={`item-en-${entry.path}`}>
-                              {lang === "zh" ? "預設英文提示字" : "Default English Notice"}
-                            </label>
-                            <input
-                              id={`item-en-${entry.path}`}
-                              type="text"
-                              className="input input-sm"
-                              maxLength={240}
-                              value={entry.messageEn}
-                              onChange={(e) => {
-                                setItemResetPending((prev) => ({ ...prev, [entry.path]: false }));
-                                patchPackItemLocal(entry.path, (cur) => ({ ...cur, messageEn: e.target.value }));
-                              }}
-                            />
-                          </div>
-                        </div>
+                        )}
 
                         <div className="vis-override-head">
                           <span className="muted-xs">
@@ -2109,6 +2317,7 @@ export function AdminVisibilityPanel({
                             onClick={() => {
                               patchPackItemLocal(entry.path, (cur) => ({
                                 ...cur,
+                                hideMessage: false,
                                 messageZh: DEFAULT_ITEM_ZH,
                                 messageEn: DEFAULT_ITEM_EN,
                                 roleMessages: undefined

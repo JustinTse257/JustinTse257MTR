@@ -969,6 +969,7 @@ export function App() {
                 title={t.siteName}
                 messageZh={maintVis.messageZh}
                 messageEn={maintVis.messageEn}
+                hideMessage={maintVis.hideMessage}
                 variant="maintenance"
                 action={
                   !effectiveUser ? (

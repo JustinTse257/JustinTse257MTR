@@ -4,6 +4,8 @@ export const VISIBILITY_SECTIONS: readonly VisibilitySectionKey[] = [
   "site_maintenance",
   "server_connection",
   "install_sync",
+  "install_sync_macos",
+  "install_sync_windows",
   "mods",
   "resourcepacks",
   "suggestions"
@@ -35,6 +37,14 @@ export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: str
     zh: "內容籌備中，稍後開放",
     en: "Content is being prepared. Check back soon."
   },
+  install_sync_macos: {
+    zh: "macOS 安裝指令維護中，暫未開放",
+    en: "macOS sync command is temporarily unavailable."
+  },
+  install_sync_windows: {
+    zh: "Windows 安裝指令維護中，暫未開放",
+    en: "Windows sync command is temporarily unavailable."
+  },
   mods: {
     zh: "內容籌備中，稍後開放",
     en: "Content is being prepared. Check back soon."
@@ -48,6 +58,9 @@ export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: str
     en: "Content is being prepared. Check back soon."
   }
 };
+
+export const DEFAULT_MERGED_INSTALL_TERMINAL_ZH = "一鍵同步指令維護中，暫未開放";
+export const DEFAULT_MERGED_INSTALL_TERMINAL_EN = "One-line sync commands are temporarily unavailable.";
 
 export const DEFAULT_SERVER_CONN_ROLE_MESSAGES: VisibilityRoleMessages = {
   guest: {

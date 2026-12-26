@@ -13,6 +13,8 @@ import type {
 import {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+  DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
   DEFAULT_SERVER_CONN_ROLE_MESSAGES,
   DEFAULT_VISIBILITY_MESSAGES,
@@ -23,6 +25,8 @@ import type { StoredUserRecord } from "./types";
 export {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+  DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   DEFAULT_PACK_CATEGORIES,
   DEFAULT_SERVER_CONN_ROLE_MESSAGES,
   DEFAULT_VISIBILITY_MESSAGES,
@@ -42,6 +46,7 @@ export function createDefaultVisibilityRule(section: VisibilitySectionKey): Visi
       section,
       enabled: true,
       displayMode: "notice",
+      hideMessage: false,
       messageZh: msg.zh,
       messageEn: msg.en,
       roleMessages: {
@@ -57,6 +62,7 @@ export function createDefaultVisibilityRule(section: VisibilitySectionKey): Visi
     section,
     enabled: false,
     displayMode: "notice",
+    hideMessage: false,
     messageZh: msg.zh,
     messageEn: msg.en,
     allowedRoles: ["admin"],
@@ -70,6 +76,8 @@ export function createDefaultVisibilityRules(): Record<VisibilitySectionKey, Vis
     site_maintenance: createDefaultVisibilityRule("site_maintenance"),
     server_connection: createDefaultVisibilityRule("server_connection"),
     install_sync: createDefaultVisibilityRule("install_sync"),
+    install_sync_macos: createDefaultVisibilityRule("install_sync_macos"),
+    install_sync_windows: createDefaultVisibilityRule("install_sync_windows"),
     mods: createDefaultVisibilityRule("mods"),
     resourcepacks: createDefaultVisibilityRule("resourcepacks"),
     suggestions: createDefaultVisibilityRule("suggestions")
@@ -143,6 +151,7 @@ function normalizeStoredRule(section: VisibilitySectionKey, raw: unknown): Visib
     section,
     enabled: Boolean(r.enabled),
     displayMode,
+    hideMessage: Boolean(r.hideMessage),
     messageZh,
     messageEn,
     ...(roleMessages ? { roleMessages } : {}),
@@ -214,6 +223,15 @@ function buildMaskedState(
   if (rule.displayMode === "hidden") {
     return { visible: false, displayMode: "hidden" };
   }
+  if (rule.hideMessage) {
+    return {
+      visible: false,
+      displayMode: "notice",
+      hideMessage: true,
+      messageZh: "",
+      messageEn: ""
+    };
+  }
   const { messageZh, messageEn } = resolveMaskedMessageForRole(rule, role);
   return {
     visible: false,
@@ -257,7 +275,8 @@ export function evaluateSectionVisibility(
 }
 
 /**
- * Evaluates effective visibility for a target section, respecting `site_maintenance` first.
+ * Evaluates effective visibility for a target section, respecting `site_maintenance` first
+ * and `install_sync` before `install_sync_macos` / `install_sync_windows`.
  * Owner always bypasses site_maintenance and every section rule.
  */
 export function getEffectiveSectionVisibility(
@@ -272,6 +291,12 @@ export function getEffectiveSectionVisibility(
   if (section === "site_maintenance") {
     return { visible: true };
   }
+  if (section === "install_sync_macos" || section === "install_sync_windows") {
+    const parent = evaluateSectionVisibility(rules.install_sync, user);
+    if (!parent.visible) {
+      return parent;
+    }
+  }
   return evaluateSectionVisibility(rules[section], user);
 }
 
@@ -284,10 +309,17 @@ export function evaluateAllVisibility(
   user: PublicUser | null
 ): VisibilityMap {
   const maint = evaluateSectionVisibility(rules.site_maintenance, user);
+  const installSync = !maint.visible ? maint : evaluateSectionVisibility(rules.install_sync, user);
   return {
     site_maintenance: maint,
     server_connection: !maint.visible ? maint : evaluateSectionVisibility(rules.server_connection, user),
-    install_sync: !maint.visible ? maint : evaluateSectionVisibility(rules.install_sync, user),
+    install_sync: installSync,
+    install_sync_macos: !installSync.visible
+      ? installSync
+      : evaluateSectionVisibility(rules.install_sync_macos, user),
+    install_sync_windows: !installSync.visible
+      ? installSync
+      : evaluateSectionVisibility(rules.install_sync_windows, user),
     mods: !maint.visible ? maint : evaluateSectionVisibility(rules.mods, user),
     resourcepacks: !maint.visible ? maint : evaluateSectionVisibility(rules.resourcepacks, user),
     suggestions: !maint.visible ? maint : evaluateSectionVisibility(rules.suggestions, user)
@@ -325,12 +357,13 @@ export function buildAdminVisibilityView(
 ): AdminVisibilityItem[] {
   if (actor.role === "owner") {
     return VISIBILITY_SECTIONS.map((section) => {
-      const r = rules[section];
+      const r = rules[section] ?? createDefaultVisibilityRule(section);
       const cleanedRoleMsgs = sanitizeRoleMessages(r.roleMessages);
       return {
         section: r.section,
         enabled: r.enabled,
         displayMode: r.displayMode,
+        hideMessage: Boolean(r.hideMessage),
         messageZh: r.messageZh,
         messageEn: r.messageEn,
         ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
@@ -351,7 +384,7 @@ export function buildAdminVisibilityView(
 
   const items: AdminVisibilityItem[] = [];
   for (const section of VISIBILITY_SECTIONS) {
-    const r = rules[section];
+    const r = rules[section] ?? createDefaultVisibilityRule(section);
     const evalState = evaluateSectionVisibility(r, actor);
     if (!evalState.visible) {
       if (evalState.displayMode === "hidden") {
@@ -359,11 +392,12 @@ export function buildAdminVisibilityView(
         continue;
       }
       // Read-only locked notice — return ONLY the message resolved for this admin; zero leakage of rules/overrides/staff
-      const resolved = resolveMaskedMessageForRole(r, "admin");
+      const resolved = r.hideMessage ? { messageZh: "", messageEn: "" } : resolveMaskedMessageForRole(r, "admin");
       items.push({
         section: r.section,
         enabled: true,
         displayMode: "notice",
+        hideMessage: Boolean(r.hideMessage),
         messageZh: resolved.messageZh,
         messageEn: resolved.messageEn,
         readOnly: true,
@@ -377,6 +411,7 @@ export function buildAdminVisibilityView(
       section: r.section,
       enabled: r.enabled,
       displayMode: r.displayMode,
+      hideMessage: Boolean(r.hideMessage),
       messageZh: r.messageZh,
       messageEn: r.messageEn,
       ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
@@ -399,6 +434,7 @@ export type VisibilityRoleMessagePatch = Partial<
 export interface VisibilityRulePatch {
   enabled?: boolean;
   displayMode?: VisibilityDisplayMode;
+  hideMessage?: boolean;
   messageZh?: string;
   messageEn?: string;
   roleMessages?: VisibilityRoleMessagePatch | null;
@@ -590,10 +626,14 @@ export async function updateVisibilityRule(
   const denySet = new Set(nextDenyUserIds);
   nextAllowUserIds = nextAllowUserIds.filter((id) => !denySet.has(id));
 
+  const nextHideMessage =
+    patch.hideMessage !== undefined ? Boolean(patch.hideMessage) : Boolean(existing.hideMessage);
+
   const updatedRule: VisibilityRuleRecord = {
     section,
     enabled: nextEnabled,
     displayMode: nextDisplayMode,
+    hideMessage: nextHideMessage,
     messageZh: nextMessageZh,
     messageEn: nextMessageEn,
     ...(nextRoleMessages ? { roleMessages: nextRoleMessages } : {}),
@@ -729,6 +769,9 @@ export function createDefaultPackDisplaySettings(): PackDisplaySettings {
     mergeAdjacentLocked: true,
     mergedLockedTemplateZh: DEFAULT_MERGED_LOCKED_TEMPLATE_ZH,
     mergedLockedTemplateEn: DEFAULT_MERGED_LOCKED_TEMPLATE_EN,
+    mergeInstallTerminalLocks: false,
+    mergedInstallTerminalMessageZh: DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+    mergedInstallTerminalMessageEn: DEFAULT_MERGED_INSTALL_TERMINAL_EN,
     categories: cloneDefaultPackCategories(),
     itemCategories: {},
     items: {}
@@ -739,6 +782,7 @@ export function createDefaultPackItemRule(): PackItemVisibilityRule {
   return {
     enabled: false,
     displayMode: "notice",
+    hideMessage: false,
     messageZh: DEFAULT_ITEM_NOTICE_ZH,
     messageEn: DEFAULT_ITEM_NOTICE_EN,
     allowedRoles: ["admin"],
@@ -761,6 +805,7 @@ function normalizePackItemRule(raw: unknown): PackItemVisibilityRule {
   return {
     enabled: Boolean(r.enabled),
     displayMode,
+    hideMessage: Boolean(r.hideMessage),
     messageZh,
     messageEn,
     ...(roleMessages ? { roleMessages } : {}),
@@ -814,6 +859,14 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       typeof parsed.mergedLockedTemplateEn === "string" && parsed.mergedLockedTemplateEn.trim()
         ? parsed.mergedLockedTemplateEn.trim().slice(0, 120)
         : DEFAULT_MERGED_LOCKED_TEMPLATE_EN;
+    const mergedInstallTerminalMessageZh =
+      typeof parsed.mergedInstallTerminalMessageZh === "string" && parsed.mergedInstallTerminalMessageZh.trim()
+        ? parsed.mergedInstallTerminalMessageZh.trim().slice(0, 240)
+        : DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+    const mergedInstallTerminalMessageEn =
+      typeof parsed.mergedInstallTerminalMessageEn === "string" && parsed.mergedInstallTerminalMessageEn.trim()
+        ? parsed.mergedInstallTerminalMessageEn.trim().slice(0, 240)
+        : DEFAULT_MERGED_INSTALL_TERMINAL_EN;
     const categories = sanitizePackCategories(parsed.categories);
     const validCatIds = new Set(categories.map((c) => c.id));
     const itemCategories = sanitizeItemCategories(parsed.itemCategories, validCatIds);
@@ -824,6 +877,9 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       mergeAdjacentLocked: parsed.mergeAdjacentLocked !== false,
       mergedLockedTemplateZh,
       mergedLockedTemplateEn,
+      mergeInstallTerminalLocks: Boolean(parsed.mergeInstallTerminalLocks),
+      mergedInstallTerminalMessageZh,
+      mergedInstallTerminalMessageEn,
       categories,
       itemCategories,
       items
@@ -856,6 +912,17 @@ function resolveItemMaskedMessage(
   };
 }
 
+function buildItemNoticeState(
+  rule: PackItemVisibilityRule,
+  role: "owner" | VisibilityRole
+): SectionVisibilityState {
+  if (rule.displayMode === "hidden") return { visible: false, displayMode: "hidden" };
+  if (rule.hideMessage) {
+    return { visible: false, displayMode: "notice", hideMessage: true, messageZh: "", messageEn: "" };
+  }
+  return { visible: false, displayMode: "notice", ...resolveItemMaskedMessage(rule, role) };
+}
+
 export function evaluatePackItemVisibility(
   rule: PackItemVisibilityRule | undefined,
   user: PublicUser | null
@@ -865,8 +932,7 @@ export function evaluatePackItemVisibility(
   if (!rule || !rule.enabled) return { visible: true };
   const userId = user?.id;
   if (userId && rule.denyUserIds.includes(userId)) {
-    if (rule.displayMode === "hidden") return { visible: false, displayMode: "hidden" };
-    return { visible: false, displayMode: "notice", ...resolveItemMaskedMessage(rule, role) };
+    return buildItemNoticeState(rule, role);
   }
   if (userId && rule.allowUserIds.includes(userId)) {
     return { visible: true };
@@ -874,8 +940,7 @@ export function evaluatePackItemVisibility(
   if (rule.allowedRoles.includes(role)) {
     return { visible: true };
   }
-  if (rule.displayMode === "hidden") return { visible: false, displayMode: "hidden" };
-  return { visible: false, displayMode: "notice", ...resolveItemMaskedMessage(rule, role) };
+  return buildItemNoticeState(rule, role);
 }
 
 export interface TeaserSlot {
@@ -933,6 +998,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
         entry: {
           kind: "locked",
           token: `locked-${kind}-${lockSeq}`,
+          ...(vis.hideMessage ? { hideMessage: true } : {}),
           messageZh: vis.messageZh,
           messageEn: vis.messageEn,
           source: "item"
@@ -1186,6 +1252,7 @@ export function buildAdminPackItemEntries(
         ...src,
         enabled: r.enabled,
         displayMode: r.displayMode,
+        hideMessage: Boolean(r.hideMessage),
         messageZh: r.messageZh,
         messageEn: r.messageEn,
         ...(cleanedRoleMsgs ? { roleMessages: cleanedRoleMsgs } : {}),
@@ -1204,7 +1271,7 @@ export function buildAdminPackItemEntries(
       if (evalState.displayMode === "hidden") {
         continue; // Stealth omit
       }
-      const resolved = resolveItemMaskedMessage(r, "admin");
+      const resolved = r.hideMessage ? { messageZh: "", messageEn: "" } : resolveItemMaskedMessage(r, "admin");
       out.push({
         path: src.path,
         name: src.name,
@@ -1213,6 +1280,7 @@ export function buildAdminPackItemEntries(
         optional: src.optional,
         enabled: true,
         displayMode: "notice",
+        hideMessage: Boolean(r.hideMessage),
         messageZh: resolved.messageZh,
         messageEn: resolved.messageEn,
         readOnly: true,
@@ -1226,6 +1294,7 @@ export function buildAdminPackItemEntries(
       ...src,
       enabled: r.enabled,
       displayMode: r.displayMode,
+      hideMessage: Boolean(r.hideMessage),
       messageZh: r.messageZh,
       messageEn: r.messageEn,
       ...(filteredRoleMsgs ? { roleMessages: filteredRoleMsgs } : {}),
@@ -1396,9 +1465,13 @@ export async function updatePackItemVisibilityRule(
   const denySet = new Set(nextDenyUserIds);
   nextAllowUserIds = nextAllowUserIds.filter((id) => !denySet.has(id));
 
+  const nextHideMessage =
+    patch.hideMessage !== undefined ? Boolean(patch.hideMessage) : Boolean(existing.hideMessage);
+
   const updatedRule: PackItemVisibilityRule = {
     enabled: nextEnabled,
     displayMode: nextDisplayMode,
+    hideMessage: nextHideMessage,
     messageZh: nextMessageZh,
     messageEn: nextMessageEn,
     ...(nextRoleMessages ? { roleMessages: nextRoleMessages } : {}),

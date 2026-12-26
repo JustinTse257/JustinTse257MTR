@@ -102,6 +102,8 @@ import {
   buildAdminPackItemEntries,
   buildAdminVisibilityView,
   buildOrderedDisplayEntries,
+  DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+  DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
   evaluateAllVisibility,
   evaluateSectionVisibility,
   getEffectiveSectionVisibility,
@@ -484,6 +486,8 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       }
       const optDefault = rec.optional_default === undefined ? true : Boolean(rec.optional_default);
       const optDesc = typeof rec.optional_description === "string" ? rec.optional_description.trim().slice(0, 200) : undefined;
+      const rawCat = typeof rec.categoryId === "string" ? rec.categoryId.trim().toLowerCase() : "";
+      const categoryId = rawCat && /^[a-z0-9_-]{1,48}$/.test(rawCat) && rawCat !== "__uncategorized__" ? rawCat : undefined;
 
       if (op === "modrinth_add") {
         out.push({
@@ -492,6 +496,7 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
           name: typeof rec.name === "string" ? rec.name : undefined,
           side: isResourcePackOp ? undefined : side,
           meta_folder: mf,
+          ...(categoryId ? { categoryId } : {}),
           ...(optional ? { optional: true, optional_default: optDefault, optional_description: optDesc } : {})
         });
       } else if (op === "modrinth_update") {
@@ -514,6 +519,7 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
           url,
           name: typeof rec.name === "string" ? rec.name : undefined,
           side,
+          ...(categoryId ? { categoryId } : {}),
           ...(optional ? { optional: true, optional_default: optDefault, optional_description: optDesc } : {})
         });
       } else if (op === "url_add_rp_auto" || op === "url_add_rp_optional") {
@@ -521,12 +527,123 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
           op,
           url,
           name: typeof rec.name === "string" ? rec.name : undefined,
+          ...(categoryId ? { categoryId } : {}),
           ...(optional ? { optional: true, optional_default: optDefault, optional_description: optDesc } : {})
         });
       }
     }
   }
   return { ok: true, operations: out };
+}
+
+function slugifyPackFileStem(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\.(jar|zip|pw\.toml)$/i, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+/**
+ * Persists categoryId carried by newly published batch-sync add operations into PORTAL_KV itemCategories.
+ * Uses matching live inventory path if available, otherwise derives the canonical `.pw.toml` path.
+ */
+async function syncCategoriesAfterBatchPublish(
+  kv: KVNamespace,
+  env: Env,
+  operations: BatchOperation[]
+): Promise<number> {
+  const pending = operations.filter(
+    (
+      op
+    ): op is Extract<
+      BatchOperation,
+      { op: "modrinth_add" | "curseforge_add" | "url_add_mod" | "url_add_rp_auto" | "url_add_rp_optional" }
+    > =>
+      (op.op === "modrinth_add" ||
+        op.op === "curseforge_add" ||
+        op.op === "url_add_mod" ||
+        op.op === "url_add_rp_auto" ||
+        op.op === "url_add_rp_optional") &&
+      typeof op.categoryId === "string" &&
+      op.categoryId.trim().length > 0
+  );
+  if (pending.length === 0) return 0;
+
+  const settings = await getPackDisplaySettings(kv);
+  const validCatIds = new Set(sanitizePackCategories(settings.categories).map((c) => c.id));
+  const nextItemCategories: Record<string, string> = { ...(settings.itemCategories || {}) };
+
+  let inventoryMods: Array<{ path: string; name: string; filename: string; slug: string }> = [];
+  let inventoryRps: Array<{ path: string; name: string; filename: string }> = [];
+  try {
+    const inv = await getPackInventory(env, false);
+    inventoryMods = inv.mods;
+    inventoryRps = inv.resourcePacks;
+  } catch {
+    // Fallback to deterministic path derivation in offline/mocked tests
+  }
+
+  let updatedCount = 0;
+  for (const op of pending) {
+    const catId = op.categoryId!.trim().toLowerCase();
+    if (!validCatIds.has(catId)) continue;
+
+    const isRp =
+      op.op === "url_add_rp_auto" ||
+      op.op === "url_add_rp_optional" ||
+      (op.op === "modrinth_add" &&
+        (op.meta_folder === "config/paxi/resourcepacks" || op.meta_folder === "resourcepacks"));
+    const folder =
+      op.op === "url_add_rp_auto"
+        ? "config/paxi/resourcepacks"
+        : op.op === "url_add_rp_optional"
+          ? "resourcepacks"
+          : op.op === "modrinth_add" && op.meta_folder
+            ? op.meta_folder
+            : "mods";
+
+    const opNameLow = (op.name || "").trim().toLowerCase();
+    const urlTail = op.url.split("?")[0].split("/").pop() || "";
+    const urlTailLow = decodeURIComponent(urlTail).toLowerCase();
+
+    let resolvedPath: string | undefined;
+    if (isRp) {
+      const hit = inventoryRps.find(
+        (r) =>
+          (opNameLow && r.name.toLowerCase() === opNameLow) ||
+          (urlTailLow && r.filename.toLowerCase() === urlTailLow)
+      );
+      resolvedPath = hit?.path;
+    } else {
+      const hit = inventoryMods.find(
+        (m) =>
+          (opNameLow && (m.name.toLowerCase() === opNameLow || m.slug.toLowerCase() === opNameLow)) ||
+          (urlTailLow && m.filename.toLowerCase() === urlTailLow)
+      );
+      resolvedPath = hit?.path;
+    }
+
+    if (!resolvedPath) {
+      const stem = slugifyPackFileStem(op.name || urlTail || "item");
+      if (stem) resolvedPath = `${folder}/${stem}.pw.toml`;
+    }
+
+    if (resolvedPath && resolvedPath.length <= 240 && !resolvedPath.includes("..")) {
+      nextItemCategories[resolvedPath] = catId;
+      updatedCount += 1;
+    }
+  }
+
+  if (updatedCount > 0) {
+    await savePackDisplaySettings(kv, {
+      ...settings,
+      itemCategories: nextItemCategories
+    });
+  }
+  return updatedCount;
 }
 
 export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUntilContext): Promise<Response> {
@@ -537,13 +654,15 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
   try {
     // 1. Public Portal Config & Bootstrap (zero secrets exposed; enforces visibility masking & owner-only View As)
     if ((path === "/api/config" || path === "/api/bootstrap") && method === "GET") {
-      const [realUser, rules] = await Promise.all([
+      const [realUser, rules, displaySettings] = await Promise.all([
         resolveSessionUser(request, env),
-        getVisibilityRules(env.PORTAL_KV)
+        getVisibilityRules(env.PORTAL_KV),
+        getPackDisplaySettings(env.PORTAL_KV)
       ]);
       const { effectiveUser, previewActive } = await resolveEffectivePreviewUser(request, env, realUser);
       const visibility = evaluateAllVisibility(rules, effectiveUser);
-      const installVisible = visibility.site_maintenance.visible && visibility.install_sync.visible;
+      const macVisible = visibility.install_sync_macos.visible;
+      const winVisible = visibility.install_sync_windows.visible;
 
       const owner = env.GITHUB_OWNER || "JustinTse257";
       const repo = env.GITHUB_REPO || "JustinTse257MTR";
@@ -553,16 +672,21 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         mcVersion: "1.19.4",
         fabricLoaderMin: "0.18.4",
         mtrVersion: "3.2.2-hotfix-1",
-        macInstallCmd: installVisible
+        macInstallCmd: macVisible
           ? "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash"
           : "",
-        winInstallCmd: installVisible
+        winInstallCmd: winVisible
           ? "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex"
           : "",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
         repoUrl: `https://github.com/${owner}/${repo}`,
         aternosModsUrl: "https://aternos.org/addons/",
-        visibility
+        visibility,
+        installTerminalMerge: {
+          enabled: Boolean(displaySettings.mergeInstallTerminalLocks),
+          messageZh: displaySettings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+          messageEn: displaySettings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+        }
       };
       if (path === "/api/bootstrap") {
         return json({
@@ -1831,6 +1955,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         });
         await appendPublicChangelog(env.PORTAL_KV, enrichedOps);
         const draftCleanup = await cleanupDraftsAfterBatchPublish(env.PORTAL_KV, enrichedOps);
+        const categoriesSynced = await syncCategoriesAfterBatchPublish(env.PORTAL_KV, env, enrichedOps);
 
         // Asynchronously generate bilingual descriptions via Workers AI for newly added items (never overwrites manual)
         if (env.AI) {
@@ -1839,7 +1964,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           else await aiTask;
         }
 
-        return json({ ok: true, triggered: true, ...dispatched, draftCleanup });
+        return json({ ok: true, triggered: true, ...dispatched, draftCleanup, categoriesSynced });
       }
 
       // Admin/Owner: resolve player suggestion (approve / update / decline -> 7-day soft-delete trash)
@@ -2102,6 +2227,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked: settings.mergeAdjacentLocked,
           mergedLockedTemplateZh: settings.mergedLockedTemplateZh,
           mergedLockedTemplateEn: settings.mergedLockedTemplateEn,
+          mergeInstallTerminalLocks: Boolean(settings.mergeInstallTerminalLocks),
+          mergedInstallTerminalMessageZh:
+            settings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+          mergedInstallTerminalMessageEn:
+            settings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
           categories: sanitizePackCategories(settings.categories),
           items,
           isOwner: isOwner(user)
@@ -2116,6 +2246,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked?: boolean;
           mergedLockedTemplateZh?: string;
           mergedLockedTemplateEn?: string;
+          mergeInstallTerminalLocks?: boolean;
+          mergedInstallTerminalMessageZh?: string;
+          mergedInstallTerminalMessageEn?: string;
           categories?: PackCategory[];
           itemCategories?: Record<string, string>;
         }>(request);
@@ -2148,6 +2281,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           body.mergedLockedTemplateEn !== undefined
             ? String(body.mergedLockedTemplateEn).trim().slice(0, 120) || "{count} items in preparation"
             : current.mergedLockedTemplateEn || "{count} items in preparation";
+        const nextMergedTermZh =
+          body.mergedInstallTerminalMessageZh !== undefined
+            ? String(body.mergedInstallTerminalMessageZh).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
+            : current.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+        const nextMergedTermEn =
+          body.mergedInstallTerminalMessageEn !== undefined
+            ? String(body.mergedInstallTerminalMessageEn).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+            : current.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
         const nextCategories =
           body.categories !== undefined
             ? sanitizePackCategories(body.categories)
@@ -2164,6 +2305,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             body.mergeAdjacentLocked !== undefined ? Boolean(body.mergeAdjacentLocked) : current.mergeAdjacentLocked,
           mergedLockedTemplateZh: nextTemplateZh,
           mergedLockedTemplateEn: nextTemplateEn,
+          mergeInstallTerminalLocks:
+            body.mergeInstallTerminalLocks !== undefined
+              ? Boolean(body.mergeInstallTerminalLocks)
+              : Boolean(current.mergeInstallTerminalLocks),
+          mergedInstallTerminalMessageZh: nextMergedTermZh,
+          mergedInstallTerminalMessageEn: nextMergedTermEn,
           categories: nextCategories,
           itemCategories: nextItemCategories
         };
@@ -2176,6 +2323,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           details: {
             sortMode: nextSortMode,
             mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
+            mergeInstallTerminalLocks: nextSettings.mergeInstallTerminalLocks,
             categoryCount: nextCategories.length
           },
           ownerOnly: false
@@ -2190,6 +2338,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
             mergedLockedTemplateZh: nextSettings.mergedLockedTemplateZh,
             mergedLockedTemplateEn: nextSettings.mergedLockedTemplateEn,
+            mergeInstallTerminalLocks: nextSettings.mergeInstallTerminalLocks,
+            mergedInstallTerminalMessageZh: nextSettings.mergedInstallTerminalMessageZh,
+            mergedInstallTerminalMessageEn: nextSettings.mergedInstallTerminalMessageEn,
             categories: nextSettings.categories
           }
         });

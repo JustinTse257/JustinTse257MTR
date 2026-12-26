@@ -1217,6 +1217,7 @@ export function AdminDashboard({
   const handleUseOfficialModrinthSource = (row: BatchUploadRow) => {
     const hit = row.modrinthMatch;
     if (!hit) return;
+    const catPayload = row.categoryId ? { categoryId: row.categoryId } : {};
     if (row.kind === "mod") {
       const side = row.jarSide;
       const opt =
@@ -1234,7 +1235,8 @@ export function AdminDashboard({
           side,
           meta_folder: "mods",
           name: hit.projectTitle,
-          ...opt
+          ...opt,
+          ...catPayload
         }
       ]);
     } else {
@@ -1252,7 +1254,8 @@ export function AdminDashboard({
           url: hit.pageUrl,
           meta_folder: row.rpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
           name: hit.projectTitle,
-          ...rpOpt
+          ...rpOpt,
+          ...catPayload
         }
       ]);
     }
@@ -1329,6 +1332,7 @@ export function AdminDashboard({
             const uploaded = await api.adminUploadRelease(row.file);
             const displayName = row.inspect.name?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
             const optDescClean = row.optDesc.trim() || undefined;
+            const catPayload = row.categoryId ? { categoryId: row.categoryId } : {};
             const op: BatchOperation =
               row.kind === "mod"
                 ? {
@@ -1336,6 +1340,7 @@ export function AdminDashboard({
                     url: uploaded.downloadUrl,
                     side: row.jarSide,
                     name: displayName,
+                    ...catPayload,
                     ...(row.jarSide === "client" && row.isOptional
                       ? { optional: true, optional_default: row.optDefault, optional_description: optDescClean }
                       : {})
@@ -1345,6 +1350,7 @@ export function AdminDashboard({
                       op: "url_add_rp_auto",
                       url: uploaded.downloadUrl,
                       name: displayName,
+                      ...catPayload,
                       ...(row.isOptional
                         ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
                         : {})
@@ -1353,6 +1359,7 @@ export function AdminDashboard({
                       op: "url_add_rp_optional",
                       url: uploaded.downloadUrl,
                       name: displayName,
+                      ...catPayload,
                       ...(row.isOptional
                         ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
                         : {})

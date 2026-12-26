@@ -583,6 +583,7 @@ export function SuggestionsView({
           title={t.boardTitle}
           messageZh={visibility.messageZh}
           messageEn={visibility.messageEn}
+          hideMessage={visibility.hideMessage}
           variant="board"
         />
       </section>

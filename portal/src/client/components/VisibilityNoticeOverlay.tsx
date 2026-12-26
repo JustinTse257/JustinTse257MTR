@@ -5,6 +5,7 @@ import { LockIcon } from "./Icons";
 interface VisibilityNoticeOverlayProps {
   lang: Lang;
   title?: string;
+  hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
   variant?: "card" | "commands" | "grid" | "board" | "maintenance";
@@ -20,12 +21,13 @@ interface VisibilityNoticeOverlayProps {
 export function VisibilityNoticeOverlay({
   lang,
   title,
+  hideMessage = false,
   messageZh,
   messageEn,
   variant = "card",
   action
 }: VisibilityNoticeOverlayProps) {
-  const message = lang === "zh" ? messageZh || messageEn : messageEn || messageZh;
+  const message = hideMessage ? "" : lang === "zh" ? messageZh || messageEn : messageEn || messageZh;
 
   const renderDecorativeSkeleton = () => {
     if (variant === "commands") {
@@ -127,12 +129,17 @@ export function VisibilityNoticeOverlay({
 
       {/* Glassmorphism foreground lock card */}
       <div className="vis-glass-overlay">
-        <div className="vis-glass-card" role="status" aria-live="polite">
+        <div
+          className={`vis-glass-card ${!message && !title ? "vis-glass-card-blank" : ""}`}
+          role="status"
+          aria-live="polite"
+          aria-label={!message && !title ? (lang === "zh" ? "內容已鎖定" : "Content locked") : undefined}
+        >
           <div className="vis-glass-icon-ring" aria-hidden="true">
             <LockIcon size={20} />
           </div>
-          {title && <h3 className="vis-glass-title">{title}</h3>}
-          <p className="vis-glass-message">{message}</p>
+          {!hideMessage && title && <h3 className="vis-glass-title">{title}</h3>}
+          {message && <p className="vis-glass-message">{message}</p>}
           {action && <div className="vis-glass-actions">{action}</div>}
         </div>
       </div>

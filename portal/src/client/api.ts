@@ -360,6 +360,7 @@ export const api = {
     patch: {
       enabled?: boolean;
       displayMode?: import("../shared/types").VisibilityDisplayMode;
+      hideMessage?: boolean;
       messageZh?: string;
       messageEn?: string;
       roleMessages?: Partial<
@@ -404,6 +405,7 @@ export const api = {
       section: import("../shared/types").VisibilitySectionKey;
       enabled?: boolean;
       displayMode?: import("../shared/types").VisibilityDisplayMode;
+      hideMessage?: boolean;
       messageZh?: string;
       messageEn?: string;
       roleMessages?: Partial<
@@ -436,6 +438,9 @@ export const api = {
     mergeAdjacentLocked?: boolean;
     mergedLockedTemplateZh?: string;
     mergedLockedTemplateEn?: string;
+    mergeInstallTerminalLocks?: boolean;
+    mergedInstallTerminalMessageZh?: string;
+    mergedInstallTerminalMessageEn?: string;
     categories?: import("../shared/types").PackCategory[];
     itemCategories?: Record<string, string>;
   }) =>
@@ -448,6 +453,9 @@ export const api = {
         mergeAdjacentLocked: boolean;
         mergedLockedTemplateZh: string;
         mergedLockedTemplateEn: string;
+        mergeInstallTerminalLocks: boolean;
+        mergedInstallTerminalMessageZh: string;
+        mergedInstallTerminalMessageEn: string;
         categories: import("../shared/types").PackCategory[];
       };
     }>("/api/admin/pack-display/settings", {
@@ -460,6 +468,7 @@ export const api = {
     categoryId?: string | null;
     enabled?: boolean;
     displayMode?: import("../shared/types").VisibilityDisplayMode;
+    hideMessage?: boolean;
     messageZh?: string;
     messageEn?: string;
     roleMessages?: Partial<

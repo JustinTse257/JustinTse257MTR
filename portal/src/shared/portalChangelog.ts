@@ -7,9 +7,25 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.6.0";
+export const CURRENT_PORTAL_VERSION = "v1.6.1";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.6.1",
+    date: "2026-12",
+    titleZh: "雙系統終端機指令框獨立遮蓋、空白鎖定模式與批量上傳自動同步類別",
+    titleEn: "Per-OS Install Terminal Masking, Blank Hide-Message Mode & Auto Category Sync",
+    itemsZh: [
+      "新增兩個獨立可見度子版塊：macOS 終端機指令框（install_sync_macos）與 Windows PowerShell 指令框（install_sync_windows），完整沿用 notice／hidden、身份組放行、成員例外、分身份組提示詞＋Reset 與 View As 預覽；遮蓋其中一格時保留版本標籤、啟動器指南與另一系統指令框，並新增「兩格同時鎖定時合併為單張鎖定卡」開關與自訂雙語提示詞。",
+      "全部版塊與個別項目遮蓋規則新增「隱藏提示文字（僅顯示鎖頭與模糊遮罩）」選項（hideMessage）；維持「輸入框留空＝繼承預設提示詞」原邏輯，僅在勾選隱藏提示文字時後端回傳空訊息，前台只顯示純模糊假骨架與簡潔鎖頭圖示。",
+      "本地批量上傳（或一鍵改用 Modrinth 官方源）帶入的 categoryId（含自動偵測或手動微調）於 batch-sync 成功發佈後，自動同步寫入 PORTAL_KV 的 itemCategories，免去發佈後再手動分類。"
+    ],
+    itemsEn: [
+      "Added independent visibility subsections for macOS terminal (install_sync_macos) and Windows PowerShell (install_sync_windows) install commands with full notice/hidden, role/member exceptions, per-role notices & Reset, and View As support. Masking one keeps the version badge, launcher guide, and the other OS box visible; added a Merge Both Locked Boxes toggle with customizable bilingual copy.",
+      "Added a Hide Notice Text (blank lock mode, hideMessage) toggle to all section and per-item visibility rules. Leaving inputs blank still inherits default copy; only when hideMessage is enabled does the backend emit empty strings and render a pure frosted skeleton with a clean lock icon.",
+      "Automatically syncs categoryId from local batch uploads (including auto-suggested or manually chosen categories and official Modrinth switches) into PORTAL_KV itemCategories after a successful batch-sync publish."
+    ]
+  },
   {
     version: "v1.6.0",
     date: "2026-12",
