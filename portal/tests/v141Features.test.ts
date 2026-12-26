@@ -443,6 +443,7 @@ describe("v1.4.1 Per-Role Notice Messages, Zero Cross-Role Leakage & One-Click R
       install_sync: createDefaultVisibilityRule("install_sync"),
       install_sync_macos: createDefaultVisibilityRule("install_sync_macos"),
       install_sync_windows: createDefaultVisibilityRule("install_sync_windows"),
+      install_sync_linux: createDefaultVisibilityRule("install_sync_linux"),
       mods: createDefaultVisibilityRule("mods"),
       resourcepacks: createDefaultVisibilityRule("resourcepacks"),
       suggestions: createDefaultVisibilityRule("suggestions")
@@ -472,7 +473,8 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(panelSource).toContain("全部展開");
     expect(panelSource).toContain("全部收合");
     expect(panelSource).toContain("基本設定");
-    expect(panelSource).toContain("進階：按身份組覆寫提示詞");
+    expect(panelSource).toContain("按身份組覆寫提示詞");
+    expect(panelSource).toContain("RoleMessageTabs");
     expect(panelSource).toContain("一鍵重設為預設提示詞（Reset）");
     expect(panelSource).toContain("成員例外");
     expect(panelSource).toContain("選擇成員…");
@@ -521,7 +523,7 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
   it("retains v1.4.1 changelog history and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
     const v141 = PORTAL_CHANGELOG.find((r) => r.version === "v1.4.1");
     expect(v141).toBeDefined();
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
     expect(v141!.itemsZh.length).toBeGreaterThanOrEqual(4);
     expect(v141!.itemsEn.length).toBeGreaterThanOrEqual(4);
 

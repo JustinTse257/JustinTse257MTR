@@ -480,6 +480,10 @@ export const api = {
     mergeInstallTerminalLocks?: boolean;
     mergedInstallTerminalMessageZh?: string;
     mergedInstallTerminalMessageEn?: string;
+    mergeInstallTerminalRoles?: import("../shared/types").VisibilityRole[];
+    mergedInstallTerminalHideMessage?: boolean;
+    mergedInstallTerminalShowAuthButtons?: boolean;
+    mergedInstallTerminalRoleMessages?: Partial<Record<import("../shared/types").VisibilityRole, { messageZh?: string | null; messageEn?: string | null } | null>> | null;
     pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner | null;
     pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner | null;
     categories?: import("../shared/types").PackCategory[];
@@ -497,6 +501,10 @@ export const api = {
         mergeInstallTerminalLocks: boolean;
         mergedInstallTerminalMessageZh: string;
         mergedInstallTerminalMessageEn: string;
+        mergeInstallTerminalRoles: import("../shared/types").VisibilityRole[];
+        mergedInstallTerminalHideMessage: boolean;
+        mergedInstallTerminalShowAuthButtons: boolean;
+        mergedInstallTerminalRoleMessages?: import("../shared/types").VisibilityRoleMessages;
         pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner;
         pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner;
         categories: import("../shared/types").PackCategory[];
@@ -517,6 +525,10 @@ export const api = {
       mergeInstallTerminalLocks?: boolean;
       mergedInstallTerminalMessageZh?: string;
       mergedInstallTerminalMessageEn?: string;
+      mergeInstallTerminalRoles?: import("../shared/types").VisibilityRole[];
+      mergedInstallTerminalHideMessage?: boolean;
+      mergedInstallTerminalShowAuthButtons?: boolean;
+      mergedInstallTerminalRoleMessages?: Partial<Record<import("../shared/types").VisibilityRole, { messageZh?: string | null; messageEn?: string | null } | null>> | null;
       pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner | null;
       pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner | null;
       categories?: import("../shared/types").PackCategory[];
@@ -555,6 +567,10 @@ export const api = {
         mergeInstallTerminalLocks: boolean;
         mergedInstallTerminalMessageZh: string;
         mergedInstallTerminalMessageEn: string;
+        mergeInstallTerminalRoles: import("../shared/types").VisibilityRole[];
+        mergedInstallTerminalHideMessage: boolean;
+        mergedInstallTerminalShowAuthButtons: boolean;
+        mergedInstallTerminalRoleMessages?: import("../shared/types").VisibilityRoleMessages;
         pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner;
         pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner;
         categories: import("../shared/types").PackCategory[];

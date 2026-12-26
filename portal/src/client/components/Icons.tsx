@@ -22,6 +22,14 @@ export function AppleIcon({ size = 16, className }: IconProps) {
   );
 }
 
+export function LinuxIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} fill="currentColor">
+      <path fillRule="evenodd" d="M12 2.2c-2.3 0-3.7 1.9-3.7 4.4 0 1.2.2 2.1-.4 3.2-.9 1.6-2.7 3.4-2.7 6 0 1 .3 1.8.9 2.4-.5.5-1.4.8-2.1 1.3-.5.4-.2 1 .5 1.2 1.2.3 2.6.3 3.4 1.1.5.5 1.2.6 1.9.4.5-.1.9-.5 1.5-.5h2.4c.6 0 1 .4 1.5.5.7.2 1.4.1 1.9-.4.8-.8 2.2-.8 3.4-1.1.7-.2 1-.8.5-1.2-.7-.5-1.6-.8-2.1-1.3.6-.6.9-1.4.9-2.4 0-2.6-1.8-4.4-2.7-6-.6-1.1-.4-2-.4-3.2 0-2.5-1.4-4.4-3.7-4.4zM10.3 6c.5 0 .9.6.9 1.3s-.4 1.3-.9 1.3-.9-.6-.9-1.3.4-1.3.9-1.3zm3.4 0c.5 0 .9.6.9 1.3s-.4 1.3-.9 1.3-.9-.6-.9-1.3.4-1.3.9-1.3zM12 9c1 0 2 .6 2 1.1 0 .6-1 1.2-2 1.2s-2-.6-2-1.2C10 9.6 11 9 12 9z" />
+    </svg>
+  );
+}
+
 export function WindowsIcon({ size = 15, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)} fill="currentColor">

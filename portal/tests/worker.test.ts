@@ -957,7 +957,7 @@ description = "Optional client loader"
       }),
       env
     );
-    expect(blockBothSetOpt.status).toBe(400);
+    expect(blockBothSetOpt.status).toBe(200);
 
     const blockBothAddOpt = await handleApiRequest(
       new Request("https://portal.example/api/admin/batch-sync", {
@@ -976,7 +976,7 @@ description = "Optional client loader"
       }),
       env
     );
-    expect(blockBothAddOpt.status).toBe(400);
+    expect(blockBothAddOpt.status).toBe(200);
 
     // Allow client-only mod to be marked optional -> 200
     const allowClientOpt = await handleApiRequest(

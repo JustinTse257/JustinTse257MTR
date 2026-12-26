@@ -68,6 +68,7 @@ import {
 } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 import { TargetVersionField } from "./TargetVersionField";
+import { bothOptionalWarning, serverOnlyInstallNote } from "../../shared/sideOptional";
 
 async function computeFileSha512(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -876,7 +877,7 @@ export function AdminDashboard({
         mrOptMap[hit.projectId] !== undefined
           ? mrOptMap[hit.projectId]
           : side === "client";
-      const isOpt = side === "client" && optVal;
+      const isOpt = side !== "server" && optVal;
       return {
         op: "modrinth_add",
         url,
@@ -1071,7 +1072,7 @@ export function AdminDashboard({
   const handleQueueOptional = (e: React.FormEvent) => {
     e.preventDefault();
     if (!optTarget) return;
-    if (optTarget.kind === "mod" && optEnabled && optTarget.side !== "client") {
+    if (optTarget.kind === "mod" && optEnabled && optTarget.side === "server") {
       onToast(t.optionalBothBlocked, "err");
       return;
     }
@@ -1303,7 +1304,7 @@ export function AdminDashboard({
     if (row.kind === "mod") {
       const side = row.jarSide;
       const opt =
-        side === "client" && row.isOptional
+        side !== "server" && row.isOptional
           ? {
               optional: true,
               optional_default: row.optDefault,
@@ -1648,7 +1649,7 @@ export function AdminDashboard({
         targetFilename,
         rpMode,
         side,
-        optional: assetType === "resourcepack" ? extOptional : side === "client" ? extOptional : false,
+        optional: assetType === "resourcepack" ? extOptional : side !== "server" ? extOptional : false,
         optionDefault: extOptDefault,
         optionDescription: extOptDesc.trim() || undefined
       });
@@ -1678,7 +1679,7 @@ export function AdminDashboard({
     if (kind === "mod" || proj.projectType === "mod") {
       const detected = detectModrinthSide(proj);
       const side: "both" | "client" | "server" = detected !== "both" ? detected : jarSide;
-      const isOpt = side === "client" ? (detected === "client" ? true : jarOptional) : false;
+      const isOpt = side === "server" ? false : detected === "client" ? true : jarOptional;
       pushQueue([
         {
           op: "modrinth_add",
@@ -1809,7 +1810,14 @@ export function AdminDashboard({
           : finding.side === "client" || detected === "client"
             ? "client"
             : "both";
-      const isOpt = side === "client" ? (finding.optional !== undefined ? finding.optional : true) : false;
+      const isOpt =
+        side === "client"
+          ? finding.optional !== undefined
+            ? finding.optional
+            : true
+          : side === "both"
+            ? Boolean(finding.optional)
+            : false;
       ops.push({
         op: "modrinth_add",
         url: ver.url,
@@ -1892,7 +1900,13 @@ export function AdminDashboard({
       s.suggestedSide === "client" ? "client" : s.suggestedSide === "server" ? "server" : "both";
     setApproveSide(initialSide);
     setApproveOptional(
-      initialSide === "client" ? (s.suggestedOptional !== undefined ? Boolean(s.suggestedOptional) : true) : false
+      initialSide === "client"
+        ? s.suggestedOptional !== undefined
+          ? Boolean(s.suggestedOptional)
+          : true
+        : initialSide === "both"
+          ? Boolean(s.suggestedOptional)
+          : false
     );
     setApproveRpMode(s.suggestedRpMode === "optional" ? "optional" : "auto");
     setApproveRpOptional(s.suggestedRpMode === "optional");
@@ -1984,7 +1998,7 @@ export function AdminDashboard({
         (approveDescZh.trim() && approveDescEn.trim()
           ? `${approveDescZh.trim()} / ${approveDescEn.trim()}`
           : approveDescZh.trim() || approveDescEn.trim() || undefined);
-      const isOptionalMod = approveSide === "client" && approveOptional;
+      const isOptionalMod = approveSide !== "server" && approveOptional;
       const isOptionalRp = approveRpOptional;
 
       if (s.targetUrl) {
@@ -2107,7 +2121,14 @@ export function AdminDashboard({
       : undefined;
     const side: "both" | "client" | "server" =
       s.suggestedSide === "client" ? "client" : s.suggestedSide === "server" ? "server" : "both";
-    const optional = side === "client" ? (s.suggestedOptional !== undefined ? s.suggestedOptional : true) : false;
+    const optional =
+      side === "client"
+        ? s.suggestedOptional !== undefined
+          ? s.suggestedOptional
+          : true
+        : side === "both"
+          ? Boolean(s.suggestedOptional)
+          : false;
     const rpMode: "auto" | "optional" = s.suggestedRpMode === "optional" ? "optional" : "auto";
 
     setImportingExternal(true);
@@ -2830,8 +2851,11 @@ export function AdminDashboard({
                                 <option value="client">{t.sideClient}</option>
                                 <option value="server">{t.sideServer}</option>
                               </select>
-                              {effectiveSide === "client" && (
-                                <label className="toggle-pill toggle-pill-xs">
+                              {effectiveSide !== "server" && (
+                                <label
+                                  className="toggle-pill toggle-pill-xs"
+                                  title={effectiveSide === "both" ? bothOptionalWarning(lang) : undefined}
+                                >
                                   <input
                                     type="checkbox"
                                     checked={effectiveOpt}
@@ -2841,6 +2865,9 @@ export function AdminDashboard({
                                   />
                                   <span>{t.optionalModBadge}</span>
                                 </label>
+                              )}
+                              {effectiveSide === "server" && (
+                                <span className="muted-xs">{serverOnlyInstallNote(lang)}</span>
                               )}
                             </>
                           ) : (
@@ -3002,9 +3029,13 @@ export function AdminDashboard({
                         </select>
                       </div>
 
-                      <div className="field">
-                        <label htmlFor="admin-mr-install-mode">{t.installModeLabel}</label>
-                        {mrFormSide === "client" ? (
+                      {mrFormSide === "server" ? (
+                        <div className="field">
+                          <span className="muted-sm">{serverOnlyInstallNote(lang)}</span>
+                        </div>
+                      ) : (
+                        <div className="field">
+                          <label htmlFor="admin-mr-install-mode">{t.installModeLabel}</label>
                           <select
                             id="admin-mr-install-mode"
                             className="input"
@@ -3014,21 +3045,13 @@ export function AdminDashboard({
                             <option value="optional">{t.installModeOptional}</option>
                             <option value="required">{t.installModeRequired}</option>
                           </select>
-                        ) : (
-                          <select
-                            id="admin-mr-install-mode"
-                            className="input input-disabled-muted"
-                            value="required"
-                            disabled
-                          >
-                            <option value="required">{t.installModeRequired}</option>
-                          </select>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
 
-                    {mrFormSide === "client" && mrFormOptional && (
+                    {mrFormSide !== "server" && mrFormOptional && (
                       <div className="optional-box stack-sm">
+                        {mrFormSide === "both" && <p className="muted-sm">{bothOptionalWarning(lang)}</p>}
                         <label className="check-inline">
                           <input
                             type="checkbox"
@@ -3543,14 +3566,21 @@ export function AdminDashboard({
                                 </option>
                               ))}
                             </select>
-                            <label className="check-inline muted-xs">
-                              <input
-                                type="checkbox"
-                                checked={row.isOptional}
-                                onChange={(e) => patchBatchRow(row.id, { isOptional: e.target.checked }, "isOptional")}
-                              />
-                              <span>{lang === "zh" ? "同步時可選下載" : "Optional on sync"}</span>
-                            </label>
+                            {row.kind === "mod" && row.jarSide === "server" ? (
+                              <span className="muted-xs">{serverOnlyInstallNote(lang)}</span>
+                            ) : (
+                              <label className="check-inline muted-xs">
+                                <input
+                                  type="checkbox"
+                                  checked={row.isOptional}
+                                  onChange={(e) => patchBatchRow(row.id, { isOptional: e.target.checked }, "isOptional")}
+                                />
+                                <span>{lang === "zh" ? "同步時可選下載" : "Optional on sync"}</span>
+                              </label>
+                            )}
+                            {row.kind === "mod" && row.jarSide === "both" && row.isOptional && (
+                              <span className="muted-xs">{bothOptionalWarning(lang)}</span>
+                            )}
                             <label className="check-inline muted-xs">
                               <input
                                 type="checkbox"
@@ -3629,10 +3659,14 @@ export function AdminDashboard({
                   </select>
                 </div>
 
-                {jarSide === "client" && (
+                {jarSide === "server" ? (
+                  <div className="field">
+                    <span className="muted-sm">{serverOnlyInstallNote(lang)}</span>
+                  </div>
+                ) : (
                   <div className="field">
                     <label htmlFor="upload-jar-install-mode">
-                      {lang === "zh" ? ".jar 純客戶端模組安裝方式" : ".jar Client-Only Install Mode"}
+                      {lang === "zh" ? ".jar 模組安裝方式" : ".jar Mod Install Mode"}
                     </label>
                     <select
                       id="upload-jar-install-mode"
@@ -3647,8 +3681,9 @@ export function AdminDashboard({
                 )}
               </div>
 
-              {(zipOptional || (jarSide === "client" && jarOptional)) && (
+              {(zipOptional || (jarSide !== "server" && jarOptional)) && (
                 <div className="optional-box stack-sm">
+                  {jarSide === "both" && jarOptional && <p className="muted-sm">{bothOptionalWarning(lang)}</p>}
                   <label className="check-inline">
                     <input
                       type="checkbox"
@@ -3981,8 +4016,15 @@ export function AdminDashboard({
                     required
                   />
                 </div>
-                {(extKind === "mod_client" || extKind === "rp_auto" || extKind === "rp_optional") && (
+                {extKind === "mod_server" && <p className="muted-sm">{serverOnlyInstallNote(lang)}</p>}
+                {(extKind === "mod_client" ||
+                  extKind === "mod_both" ||
+                  extKind === "rp_auto" ||
+                  extKind === "rp_optional") && (
                   <div className="optional-box stack-sm">
+                    {extKind === "mod_both" && extOptional && (
+                      <p className="muted-sm">{bothOptionalWarning(lang)}</p>
+                    )}
                     <div className="field">
                       <label htmlFor="ext-install-mode">{t.installModeLabel}</label>
                       <select
@@ -5451,9 +5493,11 @@ export function AdminDashboard({
 
                 {approveTarget.type === "mod" && (
                   <>
-                    <div className="field">
-                      <label htmlFor="approve-install-mode">{t.installModeLabel}</label>
-                      {approveSide === "client" ? (
+                    {approveSide === "server" ? (
+                      <p className="muted-sm">{serverOnlyInstallNote(lang)}</p>
+                    ) : (
+                      <div className="field">
+                        <label htmlFor="approve-install-mode">{t.installModeLabel}</label>
                         <select
                           id="approve-install-mode"
                           className="input"
@@ -5463,19 +5507,11 @@ export function AdminDashboard({
                           <option value="optional">{t.installModeOptional}</option>
                           <option value="required">{t.installModeRequired}</option>
                         </select>
-                      ) : (
-                        <select
-                          id="approve-install-mode"
-                          className="input input-disabled-muted"
-                          value="required"
-                          disabled
-                        >
-                          <option value="required">{t.installModeRequired}</option>
-                        </select>
-                      )}
-                    </div>
-                    {approveSide === "client" && approveOptional && (
+                      </div>
+                    )}
+                    {approveSide !== "server" && approveOptional && (
                       <div className="optional-box stack-sm">
+                        {approveSide === "both" && <p className="muted-sm">{bothOptionalWarning(lang)}</p>}
                         <label className="check-inline">
                           <input
                             type="checkbox"

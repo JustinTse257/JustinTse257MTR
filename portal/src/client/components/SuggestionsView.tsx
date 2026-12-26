@@ -1097,8 +1097,8 @@ export function SuggestionsView({
                     ) : (
                       <span className="muted-sm">
                         {lang === "zh"
-                          ? "從上方 Modrinth 搜尋選取或上傳 .jar 將自動判定客戶端／雙端／僅伺服器端，亦可手動選擇。"
-                          : "Picking from Modrinth search or uploading a .jar auto-detects client / both / server, or choose manually."}
+                          ? "從上方 Modrinth 搜尋選取或上傳 .jar 將自動判定客戶端／客戶端及伺服器端／僅伺服器端（僅伺服器端免玩家下載，不設必裝／可選；客戶端及伺服器端可由管理員決定是否可選），亦可手動選擇。"
+                          : "Picking from Modrinth search or uploading a .jar auto-detects client / both / server (server-only needs no player download and has no required/optional choice; for client & server the admin decides whether it can be optional), or choose manually."}
                       </span>
                     )}
                   </div>

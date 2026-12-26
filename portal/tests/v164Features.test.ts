@@ -94,8 +94,8 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
   it("computes dynamic pending banner from actual OS lock states and pending submit permission", () => {
     expect(publicHomeSource).toContain("buildPendingNote");
     expect(publicHomeSource).toContain('allowSubmitRoles?.includes("pending")');
-    expect(publicHomeSource).toContain("macUnlocked");
-    expect(publicHomeSource).toContain("winUnlocked");
+    expect(publicHomeSource).toContain("unlockedOs");
+    expect(publicHomeSource).toContain("install_sync_linux");
   });
 
   it("moves server IP exposure hint below toggle as a gentle notice", () => {
@@ -108,7 +108,7 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
   it("polishes home card visuals: neutral MTR Core card, launcher tip spacing, version wrapping & balanced board", () => {
     expect(publicHomeSource).not.toContain("spec-box-accent");
     expect(stylesSource).toMatch(/\.hero-pre-bar\s*\{[^}]*margin-top:\s*0\.9rem;/);
-    expect(stylesSource).toMatch(/\.version-tag\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    expect(stylesSource).toMatch(/\.version-tag\s*\{[^}]*text-overflow:\s*ellipsis;/);
     expect(stylesSource).toMatch(/\.suggest-layout\s*\{[^}]*align-items:\s*stretch;/);
   });
 
@@ -162,10 +162,10 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
   });
 
   it("bumps version to v1.7.0 and stays strictly Mainland China accessible (zero CDN/Fonts/Turnstile)", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
-    expect(pkgJson.version).toBe("1.7.0");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
+    expect(pkgJson.version).toBe("1.7.1");
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.6.4")).toBe(true);
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.7.0");
+    expect(PORTAL_CHANGELOG[0].version).toBe("v1.7.1");
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|turnstile|unpkg\.com|jsdelivr\.net/i);
     expect(appSource).not.toMatch(/\.workers\.dev|\.pages\.dev/i);
     expect(publicHomeSource).not.toMatch(/\.workers\.dev|\.pages\.dev/i);

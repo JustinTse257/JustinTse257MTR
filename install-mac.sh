@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+if [ "$(uname -s 2>/dev/null || echo unknown)" = "Linux" ]; then
+  echo "ℹ️  偵測到 Linux，請改用 Linux 安裝程式："
+  echo "    curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-linux.sh | bash"
+  exit 1
+fi
+
 MC_DIR="$HOME/Library/Application Support/minecraft"
 INST_DIR="$MC_DIR/instances/JustinTse257MTR"
 STATE_FILE="$INST_DIR/last_target.txt"

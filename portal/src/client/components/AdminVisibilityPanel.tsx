@@ -116,6 +116,12 @@ const SECTION_META: Record<
     descZh: "獨立控制 Windows PowerShell 安裝指令框（保留啟動器指南與 macOS 框）",
     descEn: "Independently masks the Windows box while keeping the guide and macOS box"
   },
+  install_sync_linux: {
+    zh: "Linux 終端機指令框",
+    en: "Linux Terminal Command Box",
+    descZh: "獨立控制 Linux 終端機安裝指令框（保留啟動器指南與 macOS／Windows 框）",
+    descEn: "Independently masks the Linux terminal box while keeping the guide and the macOS/Windows boxes"
+  },
   mods: {
     zh: "模組清單頁",
     en: "Mods Inventory",
@@ -385,6 +391,12 @@ export function AdminVisibilityPanel({
   const [mergeInstallTerminalLocks, setMergeInstallTerminalLocks] = useState(false);
   const [mergedInstallTerminalZh, setMergedInstallTerminalZh] = useState(DEFAULT_MERGED_INSTALL_TERMINAL_ZH);
   const [mergedInstallTerminalEn, setMergedInstallTerminalEn] = useState(DEFAULT_MERGED_INSTALL_TERMINAL_EN);
+  const [mergeRoles, setMergeRoles] = useState<VisibilityRole[]>(["guest", "pending", "approved", "admin"]);
+  const [mergeHideMessage, setMergeHideMessage] = useState(false);
+  const [mergeShowAuth, setMergeShowAuth] = useState(false);
+  const [mergeRoleMessages, setMergeRoleMessages] = useState<VisibilityRoleMessages>({});
+  const [activeOsTab, setActiveOsTab] = useState<VisibilitySectionKey>("install_sync_macos");
+  const [copyTarget, setCopyTarget] = useState<string>("all_others");
   const [savingTerminalMerge, setSavingTerminalMerge] = useState(false);
   const [customOrderMods, setCustomOrderMods] = useState<string[]>([]);
   const [customOrderRps, setCustomOrderRps] = useState<string[]>([]);
@@ -482,11 +494,28 @@ export function AdminVisibilityPanel({
   );
 
   const serializeTerminalMergeSnap = useCallback(
-    (enabled: boolean, zh: string, en: string) =>
+    (
+      enabled: boolean,
+      zh: string,
+      en: string,
+      extra?: {
+        roles: VisibilityRole[];
+        hide: boolean;
+        auth: boolean;
+        msgs: VisibilityRoleMessages;
+      }
+    ) =>
       JSON.stringify({
         enabled: Boolean(enabled),
         zh: (zh || "").trim(),
-        en: (en || "").trim()
+        en: (en || "").trim(),
+        roles: [...(extra?.roles ?? [])].sort(),
+        hide: Boolean(extra?.hide),
+        auth: Boolean(extra?.auth),
+        msgs: ["guest", "pending", "approved", "admin"].map((r) => {
+          const m = extra?.msgs?.[r as VisibilityRole];
+          return [r, (m?.messageZh || "").trim(), (m?.messageEn || "").trim()];
+        })
       }),
     []
   );
@@ -579,6 +608,14 @@ export function AdminVisibilityPanel({
         setMergeInstallTerminalLocks(nextTermEnabled);
         setMergedInstallTerminalZh(nextTermZh);
         setMergedInstallTerminalEn(nextTermEn);
+        const nextMergeRoles: VisibilityRole[] = Array.isArray(pdRes.mergeInstallTerminalRoles)
+          ? pdRes.mergeInstallTerminalRoles
+          : ["guest", "pending", "approved", "admin"];
+        const nextMergeMsgs: VisibilityRoleMessages = pdRes.mergedInstallTerminalRoleMessages || {};
+        setMergeRoles(nextMergeRoles);
+        setMergeHideMessage(Boolean(pdRes.mergedInstallTerminalHideMessage));
+        setMergeShowAuth(Boolean(pdRes.mergedInstallTerminalShowAuthButtons));
+        setMergeRoleMessages(nextMergeMsgs);
         setPinnedNoticeMods(nextNoticeMods);
         setPinnedNoticeRps(nextNoticeRps);
         setCustomOrderMods(nextOrderMods);
@@ -590,7 +627,14 @@ export function AdminVisibilityPanel({
         setPackItems(loadedItems);
         setSavedItemSnapshots(snapshotPackItems(loadedItems));
         setItemResetPending({});
-        setSavedTerminalMergeSnap(serializeTerminalMergeSnap(nextTermEnabled, nextTermZh, nextTermEn));
+        setSavedTerminalMergeSnap(
+          serializeTerminalMergeSnap(nextTermEnabled, nextTermZh, nextTermEn, {
+            roles: nextMergeRoles,
+            hide: Boolean(pdRes.mergedInstallTerminalHideMessage),
+            auth: Boolean(pdRes.mergedInstallTerminalShowAuthButtons),
+            msgs: nextMergeMsgs
+          })
+        );
         setSavedDisplaySnap(
           serializeDisplaySnap({
             sortMode: pdRes.sortMode,
@@ -745,9 +789,24 @@ export function AdminVisibilityPanel({
     );
   };
 
+  const updateMergeRoleMessage = (role: VisibilityRole, field: "messageZh" | "messageEn", value: string) => {
+    setMergeRoleMessages((prev) => ({ ...prev, [role]: { ...(prev[role] || {}), [field]: value } }));
+  };
+
+  const buildMergeRoleMessagesPatch = () => {
+    const out: Record<string, { messageZh: string; messageEn: string } | null> = {};
+    for (const role of availableRoles) {
+      const m = mergeRoleMessages[role];
+      const zh = (m?.messageZh || "").trim();
+      const en = (m?.messageEn || "").trim();
+      out[role] = zh || en ? { messageZh: zh, messageEn: en } : null;
+    }
+    return out;
+  };
+
   const handleCopyTerminalSettings = (
-    sourceKey: "install_sync_macos" | "install_sync_windows",
-    targetKey: "install_sync_macos" | "install_sync_windows"
+    sourceKey: "install_sync_macos" | "install_sync_windows" | "install_sync_linux",
+    targetKey: "install_sync_macos" | "install_sync_windows" | "install_sync_linux"
   ) => {
     if (writeDisabled) return;
     const src = sections.find((s) => s.section === sourceKey);
@@ -775,7 +834,8 @@ export function AdminVisibilityPanel({
     }));
     setResetPendingMap((prev) => ({ ...prev, [targetKey]: Boolean(resetPendingMap[sourceKey]) }));
     setExpandedMap((prev) => ({ ...prev, [targetKey]: true }));
-    const targetName = targetKey === "install_sync_windows" ? "Windows" : "macOS";
+    const targetName =
+      targetKey === "install_sync_windows" ? "Windows" : targetKey === "install_sync_linux" ? "Linux" : "macOS";
     onToast(
       lang === "zh"
         ? `已將設定複製至 ${targetName}（已標記未儲存，可按「一次儲存全部已修改版塊」）`
@@ -1161,10 +1221,18 @@ export function AdminVisibilityPanel({
   const isTerminalMergeDirty = useMemo(() => {
     if (!savedTerminalMergeSnap) return false;
     return (
-      serializeTerminalMergeSnap(mergeInstallTerminalLocks, mergedInstallTerminalZh, mergedInstallTerminalEn) !==
-      savedTerminalMergeSnap
+      serializeTerminalMergeSnap(mergeInstallTerminalLocks, mergedInstallTerminalZh, mergedInstallTerminalEn, {
+        roles: mergeRoles,
+        hide: mergeHideMessage,
+        auth: mergeShowAuth,
+        msgs: mergeRoleMessages
+      }) !== savedTerminalMergeSnap
     );
   }, [
+    mergeRoles,
+    mergeHideMessage,
+    mergeShowAuth,
+    mergeRoleMessages,
     mergeInstallTerminalLocks,
     mergedInstallTerminalZh,
     mergedInstallTerminalEn,
@@ -1335,6 +1403,10 @@ export function AdminVisibilityPanel({
             mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
           mergedInstallTerminalMessageEn:
             mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+          mergeInstallTerminalRoles: mergeRoles,
+          mergedInstallTerminalHideMessage: mergeHideMessage,
+          mergedInstallTerminalShowAuthButtons: mergeShowAuth,
+          mergedInstallTerminalRoleMessages: buildMergeRoleMessagesPatch(),
           pinnedNoticeMods,
           pinnedNoticeRps,
           customOrderMods,
@@ -1396,7 +1468,11 @@ export function AdminVisibilityPanel({
         mergedInstallTerminalMessageZh:
           mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
         mergedInstallTerminalMessageEn:
-          mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN
+          mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+        mergeInstallTerminalRoles: mergeRoles,
+        mergedInstallTerminalHideMessage: mergeHideMessage,
+        mergedInstallTerminalShowAuthButtons: mergeShowAuth,
+        mergedInstallTerminalRoleMessages: buildMergeRoleMessagesPatch()
       });
       const nextEnabled = res.settings ? Boolean(res.settings.mergeInstallTerminalLocks) : mergeInstallTerminalLocks;
       const nextZh =
@@ -1412,7 +1488,14 @@ export function AdminVisibilityPanel({
         setMergedInstallTerminalZh(nextZh);
         setMergedInstallTerminalEn(nextEn);
       }
-      setSavedTerminalMergeSnap(serializeTerminalMergeSnap(nextEnabled, nextZh, nextEn));
+      setSavedTerminalMergeSnap(
+        serializeTerminalMergeSnap(nextEnabled, nextZh, nextEn, {
+          roles: mergeRoles,
+          hide: mergeHideMessage,
+          auth: mergeShowAuth,
+          msgs: mergeRoleMessages
+        })
+      );
       onVisibilityChanged();
       onToast(
         lang === "zh"
@@ -1596,7 +1679,8 @@ export function AdminVisibilityPanel({
           </p>
         ) : (
           <div className="vis-admin-list">
-            {sections.map((item) => {
+            {(() => {
+            const renderCard = (item: (typeof sections)[number]) => {
               const meta = SECTION_META[item.section];
               if (item.readOnly) {
                 return (
@@ -1741,7 +1825,59 @@ export function AdminVisibilityPanel({
                             </div>
                           </div>
                         </div>
-
+                        {item.displayMode === "notice" && !item.hideMessage && (
+                          <>
+                            <div className="field-grid-2">
+                              <div className="field">
+                                <label htmlFor={`vis-zh-${item.section}`}>
+                                  {lang === "zh" ? "預設中文鎖定提示字" : "Default Chinese Notice"}
+                                </label>
+                                <input
+                                  id={`vis-zh-${item.section}`}
+                                  type="text"
+                                  className="input input-sm"
+                                  maxLength={240}
+                                  value={item.messageZh}
+                                  onChange={(e) => {
+                                    setResetPendingMap((prev) => ({ ...prev, [item.section]: false }));
+                                    patchLocal(item.section, (cur) => ({ ...cur, messageZh: e.target.value }));
+                                  }}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`vis-en-${item.section}`}>
+                                  {lang === "zh" ? "預設英文鎖定提示字" : "Default English Notice"}
+                                </label>
+                                <input
+                                  id={`vis-en-${item.section}`}
+                                  type="text"
+                                  className="input input-sm"
+                                  maxLength={240}
+                                  value={item.messageEn}
+                                  onChange={(e) => {
+                                    setResetPendingMap((prev) => ({ ...prev, [item.section]: false }));
+                                    patchLocal(item.section, (cur) => ({ ...cur, messageEn: e.target.value }));
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
+                        </fieldset>
+                      </div>
+                    </details>
+                    <details className="vis-sub-accordion vis-advanced-accordion">
+                      <summary className="vis-sub-summary">
+                        <ChevronDownIcon size={14} className="vis-accordion-chevron" />
+                        <span>{lang === "zh" ? "進階設定" : "Advanced Settings"}</span>
+                        {(allowIds.length + denyIds.length > 0 || overrideCount > 0) && (
+                          <span className="badge badge-neutral">
+                            {lang === "zh" ? "已自訂" : "Customized"}
+                          </span>
+                        )}
+                      </summary>
+                      <div className="vis-sub-body stack-sm">
+                        <fieldset className="vis-fieldset" disabled={writeDisabled}>
                         <div className="field vis-exception-field">
                           <label htmlFor={`vis-exc-${item.section}`}>
                             {lang === "zh" ? "成員例外" : "Member Exceptions"}
@@ -1824,9 +1960,10 @@ export function AdminVisibilityPanel({
                             </div>
                           )}
                         </div>
-
                         {item.displayMode === "notice" && (
                           <>
+                            <div className="field">
+                              <span>{lang === "zh" ? "鎖定卡樣式" : "Lock Card Style"}</span>
                             <label className="checkbox-row vis-hide-msg-toggle">
                               <input
                                 type="checkbox"
@@ -1862,64 +1999,16 @@ export function AdminVisibilityPanel({
                                   : "Show Sign In / Register buttons to guests"}
                               </span>
                             </label>
-                            {!item.hideMessage && (
-                              <>
-                            <div className="field-grid-2">
-                              <div className="field">
-                                <label htmlFor={`vis-zh-${item.section}`}>
-                                  {lang === "zh" ? "預設中文鎖定提示字" : "Default Chinese Notice"}
-                                </label>
-                                <input
-                                  id={`vis-zh-${item.section}`}
-                                  type="text"
-                                  className="input input-sm"
-                                  maxLength={240}
-                                  value={item.messageZh}
-                                  onChange={(e) => {
-                                    setResetPendingMap((prev) => ({ ...prev, [item.section]: false }));
-                                    patchLocal(item.section, (cur) => ({ ...cur, messageZh: e.target.value }));
-                                  }}
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`vis-en-${item.section}`}>
-                                  {lang === "zh" ? "預設英文鎖定提示字" : "Default English Notice"}
-                                </label>
-                                <input
-                                  id={`vis-en-${item.section}`}
-                                  type="text"
-                                  className="input input-sm"
-                                  maxLength={240}
-                                  value={item.messageEn}
-                                  onChange={(e) => {
-                                    setResetPendingMap((prev) => ({ ...prev, [item.section]: false }));
-                                    patchLocal(item.section, (cur) => ({ ...cur, messageEn: e.target.value }));
-                                  }}
-                                />
-                              </div>
                             </div>
+                            {!item.hideMessage && (
+                              <div className="field">
+                                <span>{lang === "zh" ? "按身份組覆寫提示詞" : "Per-Role Notice Overrides"}</span>
 
-                            <details className="vis-sub-accordion vis-role-msg-accordion">
-                              <summary className="vis-sub-summary">
-                                <ChevronDownIcon size={14} className="vis-accordion-chevron" />
-                                <span>
-                                  {lang === "zh"
-                                    ? "進階：按身份組覆寫提示詞"
-                                    : "Advanced: Per-Role Notice Overrides"}
-                                </span>
-                                {overrideCount > 0 && (
-                                  <span className="badge badge-neutral">
-                                    {lang === "zh" ? `${overrideCount} 組已自訂` : `${overrideCount} custom`}
-                                  </span>
-                                )}
-                              </summary>
-
-                              <div className="vis-sub-body stack-sm">
                                 <div className="vis-override-head">
                                   <span className="muted-xs">
                                     {lang === "zh"
-                                      ? "留空即自動繼承上方預設提示字；系統絕不向其他身份組洩漏設定。"
-                                      : "Leave blank to inherit the default notice above. Other roles never receive these overrides."}
+                                      ? "留空即自動繼承預設提示字；系統絕不向其他身份組洩漏設定。"
+                                      : "Leave blank to inherit the default notice. Other roles never receive these overrides."}
                                   </span>
                                   <button
                                     type="button"
@@ -1927,87 +2016,20 @@ export function AdminVisibilityPanel({
                                     onClick={() => handleResetMessages(item.section)}
                                   >
                                     <RefreshIcon size={12} />
-                                    <span>
-                                      {lang === "zh"
-                                        ? "一鍵重設為預設提示詞（Reset）"
-                                        : "Reset to Default Notices"}
-                                    </span>
+                                    <span>{lang === "zh" ? "一鍵重設為預設提示詞（Reset）" : "Reset to Default Notices"}</span>
                                   </button>
                                 </div>
 
-                                <div className="vis-role-msg-list">
-                                  {availableRoles.map((role) => {
-                                    const ov = item.roleMessages?.[role];
-                                    return (
-                                      <div key={role} className="vis-role-msg-row">
-                                        <strong className="vis-role-msg-label">
-                                          {lang === "zh" ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en}
-                                        </strong>
-                                        <div className="field-grid-2">
-                                          <div className="field">
-                                            <label
-                                              htmlFor={`vis-role-zh-${item.section}-${role}`}
-                                              className="muted-xs"
-                                            >
-                                              {lang === "zh" ? "中文覆寫（選填）" : "Chinese override (optional)"}
-                                            </label>
-                                            <input
-                                              id={`vis-role-zh-${item.section}-${role}`}
-                                              type="text"
-                                              className="input input-sm"
-                                              maxLength={240}
-                                              value={ov?.messageZh ?? ""}
-                                              placeholder={
-                                                lang === "zh"
-                                                  ? `留空繼承預設：${item.messageZh || defMsg.zh}`
-                                                  : `Inherits: ${item.messageZh || defMsg.zh}`
-                                              }
-                                              onChange={(e) =>
-                                                updateRoleMessageField(
-                                                  item.section,
-                                                  role,
-                                                  "messageZh",
-                                                  e.target.value
-                                                )
-                                              }
-                                            />
-                                          </div>
-                                          <div className="field">
-                                            <label
-                                              htmlFor={`vis-role-en-${item.section}-${role}`}
-                                              className="muted-xs"
-                                            >
-                                              {lang === "zh" ? "英文覆寫（選填）" : "English override (optional)"}
-                                            </label>
-                                            <input
-                                              id={`vis-role-en-${item.section}-${role}`}
-                                              type="text"
-                                              className="input input-sm"
-                                              maxLength={240}
-                                              value={ov?.messageEn ?? ""}
-                                              placeholder={
-                                                lang === "zh"
-                                                  ? `留空繼承預設：${item.messageEn || defMsg.en}`
-                                                  : `Inherits: ${item.messageEn || defMsg.en}`
-                                              }
-                                              onChange={(e) =>
-                                                updateRoleMessageField(
-                                                  item.section,
-                                                  role,
-                                                  "messageEn",
-                                                  e.target.value
-                                                )
-                                              }
-                                            />
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
+                                <RoleMessageTabs
+                                  lang={lang}
+                                  roles={availableRoles}
+                                  idPrefix={`vis-role-${item.section}`}
+                                  getOverride={(role) => item.roleMessages?.[role]}
+                                  onChange={(role, field, value) => updateRoleMessageField(item.section, role, field, value)}
+                                  inheritZh={item.messageZh || defMsg.zh}
+                                  inheritEn={item.messageEn || defMsg.en}
+                                />
                               </div>
-                            </details>
-                              </>
                             )}
                           </>
                         )}
@@ -2015,34 +2037,6 @@ export function AdminVisibilityPanel({
                       </div>
                     </details>
 
-                    {(item.section === "install_sync_macos" || item.section === "install_sync_windows") && (() => {
-                      const sourceKey: "install_sync_macos" | "install_sync_windows" = item.section;
-                      const targetKey: "install_sync_macos" | "install_sync_windows" =
-                        sourceKey === "install_sync_macos" ? "install_sync_windows" : "install_sync_macos";
-                      const targetItem = sections.find((s) => s.section === targetKey);
-                      if (!targetItem || targetItem.readOnly) return null;
-                      return (
-                        <div className="vis-copy-os-row">
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-secondary btn-nowrap"
-                            disabled={writeDisabled}
-                            onClick={() => handleCopyTerminalSettings(sourceKey, targetKey)}
-                          >
-                            <CopyIcon size={12} />
-                            <span>
-                              {item.section === "install_sync_macos"
-                                ? lang === "zh"
-                                  ? "複製設定至 Windows"
-                                  : "Copy to Windows"
-                                : lang === "zh"
-                                  ? "複製設定至 macOS"
-                                  : "Copy to macOS"}
-                            </span>
-                          </button>
-                        </div>
-                      );
-                    })()}
 
                     <div className="vis-admin-footer">
                       <span className="muted-xs">
@@ -2083,25 +2077,9 @@ export function AdminVisibilityPanel({
                   </div>
                 </details>
               );
-            })}
-          </div>
-        )}
+            };
 
-        {editableSections.length > 0 && (
-          <div className="vis-batch-footer">
-            <span className="muted-sm">
-              {dirtySections.length > 0
-                ? lang === "zh"
-                  ? `尚有 ${dirtySections.length} 個版塊未儲存`
-                  : `${dirtySections.length} section(s) have unsaved changes`
-                : lang === "zh"
-                  ? "所有版塊設定均已同步"
-                  : "All sections are saved"}
-            </span>
-            {batchButton}
-          </div>
-        )}
-
+        const mergeCardNode = (
         <div
           className={`vis-terminal-merge-card stack-sm ${isTerminalMergeDirty ? "vis-admin-card-dirty" : ""}`}
           aria-labelledby="vis-terminal-merge-heading"
@@ -2110,9 +2088,7 @@ export function AdminVisibilityPanel({
             <div className="min-w-0">
               <div className="row-gap wrap-row">
                 <strong id="vis-terminal-merge-heading">
-                  {lang === "zh"
-                    ? "雙系統終端機指令框合併鎖定卡"
-                    : "Merge Dual-OS Install Terminal Lock Cards"}
+                  {lang === "zh" ? "三系統終端機指令框合併鎖定卡" : "Merge Triple-OS Install Terminal Lock Cards"}
                 </strong>
                 {isTerminalMergeDirty && (
                   <span className="badge badge-warn-subtle vis-dirty-badge">
@@ -2122,8 +2098,8 @@ export function AdminVisibilityPanel({
               </div>
               <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
                 {lang === "zh"
-                  ? "當 macOS 與 Windows 兩個終端機指令框同時處於「提示鎖定」狀態時，自動合併為單張磨砂鎖定卡顯示。"
-                  : "When both macOS and Windows terminal command boxes are set to Notice Lock, merge them into a single frosted lock card."}
+                  ? "當 macOS、Windows 與 Linux 三個終端機指令框同時處於「提示鎖定」狀態時，按所勾選身份組合併為單張磨砂鎖定卡；未勾選的身份組維持各系統獨立鎖定卡。"
+                  : "When macOS, Windows and Linux terminal boxes are all Notice-Locked, merge them into one frosted card for the checked roles. Unchecked roles keep one lock card per OS."}
               </p>
             </div>
             <label className="checkbox-row btn-nowrap">
@@ -2133,43 +2109,106 @@ export function AdminVisibilityPanel({
                 disabled={writeDisabled}
                 onChange={(e) => setMergeInstallTerminalLocks(e.target.checked)}
               />
-              <span>
-                {lang === "zh" ? "兩格同時鎖定時合併為單張鎖定卡" : "Merge when both are locked"}
-              </span>
+              <span>{lang === "zh" ? "三格同時鎖定時合併為單張鎖定卡" : "Merge when all three are locked"}</span>
             </label>
           </div>
 
           {mergeInstallTerminalLocks && (
-            <div className="field-grid-2">
+            <fieldset className="vis-fieldset" disabled={writeDisabled}>
               <div className="field">
-                <label htmlFor="vis-merged-term-zh">
-                  {lang === "zh" ? "合併鎖定中文提示詞" : "Merged Lock Notice (ZH)"}
-                </label>
-                <input
-                  id="vis-merged-term-zh"
-                  type="text"
-                  className="input input-sm"
-                  maxLength={240}
-                  value={mergedInstallTerminalZh}
-                  disabled={writeDisabled}
-                  onChange={(e) => setMergedInstallTerminalZh(e.target.value)}
-                />
+                <span>{lang === "zh" ? "套用合併的身份組" : "Roles that get the merged card"}</span>
+                <div className="vis-role-chips">
+                  {availableRoles.map((role) => (
+                    <label key={role} className="toggle-pill toggle-pill-xs">
+                      <input
+                        type="checkbox"
+                        checked={mergeRoles.includes(role)}
+                        onChange={() =>
+                          setMergeRoles((prev) =>
+                            prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]
+                          )
+                        }
+                      />
+                      <span>{lang === "zh" ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
-              <div className="field">
-                <label htmlFor="vis-merged-term-en">
-                  {lang === "zh" ? "合併鎖定英文提示詞" : "Merged Lock Notice (EN)"}
-                </label>
+
+              <label className="checkbox-row vis-hide-msg-toggle">
                 <input
-                  id="vis-merged-term-en"
-                  type="text"
-                  className="input input-sm"
-                  maxLength={240}
-                  value={mergedInstallTerminalEn}
-                  disabled={writeDisabled}
-                  onChange={(e) => setMergedInstallTerminalEn(e.target.value)}
+                  type="checkbox"
+                  checked={mergeHideMessage}
+                  onChange={(e) => setMergeHideMessage(e.target.checked)}
                 />
-              </div>
-            </div>
+                <span>
+                  {lang === "zh"
+                    ? "隱藏提示文字，僅顯示鎖頭與模糊遮罩"
+                    : "Hide notice text (show lock icon & blur mask only)"}
+                </span>
+              </label>
+              <label className="checkbox-row vis-hide-msg-toggle">
+                <input
+                  type="checkbox"
+                  checked={mergeShowAuth}
+                  onChange={(e) => setMergeShowAuth(e.target.checked)}
+                />
+                <span>
+                  {lang === "zh" ? "對未登入訪客顯示登入／註冊按鈕" : "Show Sign In / Register buttons to guests"}
+                </span>
+              </label>
+
+              {!mergeHideMessage && (
+                <>
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor="vis-merged-term-zh">
+                        {lang === "zh" ? "合併鎖定中文提示詞" : "Merged Lock Notice (ZH)"}
+                      </label>
+                      <input
+                        id="vis-merged-term-zh"
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={mergedInstallTerminalZh}
+                        onChange={(e) => setMergedInstallTerminalZh(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="vis-merged-term-en">
+                        {lang === "zh" ? "合併鎖定英文提示詞" : "Merged Lock Notice (EN)"}
+                      </label>
+                      <input
+                        id="vis-merged-term-en"
+                        type="text"
+                        className="input input-sm"
+                        maxLength={240}
+                        value={mergedInstallTerminalEn}
+                        onChange={(e) => setMergedInstallTerminalEn(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <details className="vis-sub-accordion vis-advanced-accordion">
+                    <summary className="vis-sub-summary">
+                      <ChevronDownIcon size={14} className="vis-accordion-chevron" />
+                      <span>{lang === "zh" ? "進階：按身份組覆寫合併提示詞" : "Advanced: Per-Role Merged Notice Overrides"}</span>
+                    </summary>
+                    <div className="vis-sub-body stack-sm">
+                      <RoleMessageTabs
+                        lang={lang}
+                        roles={availableRoles}
+                        idPrefix="vis-merged-role"
+                        getOverride={(role) => mergeRoleMessages[role]}
+                        onChange={updateMergeRoleMessage}
+                        inheritZh={mergedInstallTerminalZh}
+                        inheritEn={mergedInstallTerminalEn}
+                      />
+                    </div>
+                  </details>
+                </>
+              )}
+            </fieldset>
           )}
 
           <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
@@ -2180,6 +2219,7 @@ export function AdminVisibilityPanel({
               onClick={() => {
                 setMergedInstallTerminalZh(DEFAULT_MERGED_INSTALL_TERMINAL_ZH);
                 setMergedInstallTerminalEn(DEFAULT_MERGED_INSTALL_TERMINAL_EN);
+                setMergeRoleMessages({});
               }}
             >
               <RefreshIcon size={12} />
@@ -2204,7 +2244,9 @@ export function AdminVisibilityPanel({
             </button>
           </div>
         </div>
+        );
 
+        const sugCardNode = (
         <div
           className={`vis-suggestion-settings-card stack-sm ${isSugSettingsDirty ? "vis-admin-card-dirty" : ""}`}
           aria-labelledby="vis-sug-settings-heading"
@@ -2364,6 +2406,131 @@ export function AdminVisibilityPanel({
             </button>
           </div>
         </div>
+        );
+
+        const byKey = (k: VisibilitySectionKey) => sections.find((s) => s.section === k);
+        const osKeys = ["install_sync_macos", "install_sync_windows", "install_sync_linux"] as const;
+        const osNames: Record<(typeof osKeys)[number], string> = {
+          install_sync_macos: "macOS",
+          install_sync_windows: "Windows",
+          install_sync_linux: "Linux"
+        };
+        const osItems = osKeys.map((k) => byKey(k)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+        const activeOsKey = osItems.some((s) => s.section === activeOsTab) ? activeOsTab : osItems[0]?.section;
+        const activeOsItem = osItems.find((s) => s.section === activeOsKey);
+        const copyOthers = osKeys.filter((k) => k !== activeOsKey && byKey(k) && !byKey(k)!.readOnly);
+        const validCopyTarget = copyOthers.includes(copyTarget as (typeof osKeys)[number]) ? copyTarget : "all_others";
+
+        const osTabsNode =
+          osItems.length > 0 ? (
+            <div className="vis-os-tabs-wrap stack-sm">
+              <div className="vis-pill-tabs" role="tablist" aria-label={lang === "zh" ? "分系統終端機設定" : "Per-OS terminal settings"}>
+                {osItems.map((s) => {
+                  const k = s.section as (typeof osKeys)[number];
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="tab"
+                      aria-selected={k === activeOsKey}
+                      className={`vis-pill-tab ${k === activeOsKey ? "vis-pill-tab-active" : ""}`}
+                      onClick={() => setActiveOsTab(k)}
+                    >
+                      <span>{osNames[k]}</span>
+                      {dirtyKeySet.has(k) && <span className="role-tab-dot" aria-label={lang === "zh" ? "未儲存" : "Unsaved"} />}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeOsItem && renderCard(activeOsItem)}
+              {activeOsItem && !activeOsItem.readOnly && copyOthers.length > 0 && (
+                <div className="vis-copy-os-row">
+                  <select
+                    className="input input-sm vis-copy-os-select"
+                    value={validCopyTarget}
+                    disabled={writeDisabled}
+                    aria-label={lang === "zh" ? "複製目標系統" : "Copy target OS"}
+                    onChange={(e) => setCopyTarget(e.target.value)}
+                  >
+                    {copyOthers.length > 1 && (
+                      <option value="all_others">
+                        {lang === "zh" ? "一鍵複製至其餘兩個系統" : "Copy to the other two OSes"}
+                      </option>
+                    )}
+                    {copyOthers.map((k) => (
+                      <option key={k} value={k}>
+                        {lang === "zh" ? `複製設定至 ${osNames[k]}` : `Copy to ${osNames[k]}`}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary btn-nowrap"
+                    disabled={writeDisabled}
+                    onClick={() => {
+                      const src = activeOsItem.section as (typeof osKeys)[number];
+                      const targets = validCopyTarget === "all_others" ? copyOthers : [validCopyTarget as (typeof osKeys)[number]];
+                      targets.forEach((tk) => handleCopyTerminalSettings(src, tk));
+                    }}
+                  >
+                    <CopyIcon size={12} />
+                    <span>{lang === "zh" ? "複製設定" : "Copy Settings"}</span>
+                  </button>
+                </div>
+              )}
+              {mergeCardNode}
+            </div>
+          ) : (
+            mergeCardNode
+          );
+
+        const parentOrder: VisibilitySectionKey[] = [
+          "site_maintenance",
+          "server_connection",
+          "install_sync",
+          "mods",
+          "resourcepacks",
+          "suggestions"
+        ];
+        const shownKeys = new Set<string>(osKeys);
+        const parentNodes = parentOrder.map((key) => {
+          const parent = byKey(key);
+          if (!parent) return null;
+          shownKeys.add(key);
+          const children = key === "install_sync" ? osTabsNode : key === "suggestions" ? sugCardNode : null;
+          return (
+            <div key={key} className="vis-parent-group">
+              {renderCard(parent)}
+              {children && <div className="vis-parent-children">{children}</div>}
+            </div>
+          );
+        });
+        const restNodes = sections.filter((s) => !shownKeys.has(s.section)).map((s) => renderCard(s));
+        return (
+          <>
+            {parentNodes}
+            {restNodes}
+          </>
+        );
+      })()}
+          </div>
+        )}
+
+        {editableSections.length > 0 && (
+          <div className="vis-batch-footer">
+            <span className="muted-sm">
+              {dirtySections.length > 0
+                ? lang === "zh"
+                  ? `尚有 ${dirtySections.length} 個版塊未儲存`
+                  : `${dirtySections.length} section(s) have unsaved changes`
+                : lang === "zh"
+                  ? "所有版塊設定均已同步"
+                  : "All sections are saved"}
+            </span>
+            {batchButton}
+          </div>
+        )}
+
       </section>
       )}
 
@@ -3495,6 +3662,87 @@ export function AdminVisibilityPanel({
         </div>
       </section>
       )}
+    </div>
+  );
+}
+
+
+function RoleMessageTabs({
+  lang,
+  roles,
+  idPrefix,
+  getOverride,
+  onChange,
+  inheritZh,
+  inheritEn
+}: {
+  lang: Lang;
+  roles: readonly VisibilityRole[];
+  idPrefix: string;
+  getOverride: (role: VisibilityRole) => { messageZh?: string; messageEn?: string } | undefined;
+  onChange: (role: VisibilityRole, field: "messageZh" | "messageEn", value: string) => void;
+  inheritZh: string;
+  inheritEn: string;
+}) {
+  const order: VisibilityRole[] = ["guest", "pending", "approved", "admin"];
+  const tabs = order.filter((r) => roles.includes(r));
+  const [active, setActive] = useState<VisibilityRole>(tabs[0] ?? "guest");
+  const current: VisibilityRole = tabs.includes(active) ? active : (tabs[0] ?? "guest");
+  if (tabs.length === 0) return null;
+  const ov = getOverride(current);
+  const hasOverride = (r: VisibilityRole) => {
+    const m = getOverride(r);
+    return Boolean((m?.messageZh || "").trim() || (m?.messageEn || "").trim());
+  };
+  return (
+    <div className="vis-role-tabs">
+      <div className="vis-pill-tabs" role="tablist" aria-label={lang === "zh" ? "身份組" : "Roles"}>
+        {tabs.map((role) => (
+          <button
+            key={role}
+            type="button"
+            role="tab"
+            aria-selected={role === current}
+            className={`vis-pill-tab ${role === current ? "vis-pill-tab-active" : ""}`}
+            onClick={() => setActive(role)}
+          >
+            <span>{lang === "zh" ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en}</span>
+            {hasOverride(role) && (
+              <span className="role-tab-dot" aria-label={lang === "zh" ? "已自訂覆寫" : "Has override"} />
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="field-grid-2">
+        <div className="field">
+          <label htmlFor={`${idPrefix}-zh-${current}`} className="muted-xs">
+            {lang === "zh" ? "中文覆寫（選填）" : "Chinese override (optional)"}
+          </label>
+          <input
+            id={`${idPrefix}-zh-${current}`}
+            type="text"
+            className="input input-sm"
+            maxLength={240}
+            value={ov?.messageZh ?? ""}
+            placeholder={lang === "zh" ? `留空繼承預設：${inheritZh}` : `Inherits: ${inheritZh}`}
+            onChange={(e) => onChange(current, "messageZh", e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${idPrefix}-en-${current}`} className="muted-xs">
+            {lang === "zh" ? "英文覆寫（選填）" : "English override (optional)"}
+          </label>
+          <input
+            id={`${idPrefix}-en-${current}`}
+            type="text"
+            className="input input-sm"
+            maxLength={240}
+            value={ov?.messageEn ?? ""}
+            placeholder={lang === "zh" ? `留空繼承預設：${inheritEn}` : `Inherits: ${inheritEn}`}
+            onChange={(e) => onChange(current, "messageEn", e.target.value)}
+          />
+        </div>
+      </div>
     </div>
   );
 }

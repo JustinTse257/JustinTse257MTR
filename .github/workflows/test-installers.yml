@@ -1,4 +1,4 @@
-name: Test Installers (macOS & Windows E2E)
+name: Test Installers (macOS, Windows & Linux E2E)
 
 on:
   push:
@@ -11,6 +11,7 @@ on:
       - "pack.toml"
       - "index.toml"
       - "install-mac.sh"
+      - "install-linux.sh"
       - "install-win.ps1"
       - ".github/workflows/test-installers.yml"
   workflow_dispatch:
@@ -235,6 +236,227 @@ jobs:
               assert size > 0, f"Empty synced file: {rel}"
               print(f"  OK {rel} ({size} bytes)")
           print(f"✅ Verified all {len(expected)} pack files synced cleanly on macOS!")
+          PY
+
+  test-linux:
+    name: E2E Test on Linux (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Syntax check install-linux.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-linux.sh
+          echo "✅ install-linux.sh passed bash -n"
+
+      - name: Inspect real Linux hardware specs via /proc/meminfo and lscpu
+        shell: bash
+        run: |
+          set -euo pipefail
+          CPU_BRAND="$(LC_ALL=C lscpu | awk -F': *' '/^Model name:/{print $2; exit}')"
+          CPU_CORES="$(nproc)"
+          MEM_KB="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
+          MEM_GB=$((MEM_KB / 1024 / 1024))
+          echo "Linux CPU: $CPU_BRAND ($CPU_CORES cores)"
+          echo "Linux RAM: ${MEM_GB} GB (${MEM_KB} kB)"
+
+      - name: Run install-linux.sh in isolated HOME via PTY and verify outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAKE_HOME="$RUNNER_TEMP/fake-home"
+          MC_DIR="$FAKE_HOME/.minecraft"
+          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_HOME/Desktop"
+
+          cat << 'EOF' > "$MC_DIR/launcher_profiles.json"
+          {
+            "profiles": {
+              "existing-vanilla": {
+                "name": "Existing Vanilla",
+                "type": "custom",
+                "lastVersionId": "1.19.4",
+                "javaArgs": "-Xmx2G"
+              }
+            }
+          }
+          EOF
+          printf 'lang:zh_hk\nfov:0.5\n' > "$MC_DIR/options.txt"
+          printf 'FAKE_SERVERS_DAT_PAYLOAD' > "$MC_DIR/servers.dat"
+
+          # Execute install-linux.sh with a real PTY and send Enter (default [0]) to every interactive prompt
+          HOME="$FAKE_HOME" python3 - << 'PY'
+          import os, pty, select, subprocess, sys, time
+
+          master, slave = pty.openpty()
+          env = os.environ.copy()
+          proc = subprocess.Popen(
+              ["bash", "./install-linux.sh"],
+              stdin=slave,
+              stdout=slave,
+              stderr=slave,
+              env=env,
+              close_fds=True,
+          )
+          os.close(slave)
+
+          full_output = b""
+          pending = b""
+          prompts_answered = 0
+          deadline = time.time() + 180
+          while True:
+              if time.time() > deadline:
+                  proc.kill()
+                  raise SystemExit("Timed out running install-linux.sh")
+              r, _, _ = select.select([master], [], [], 0.5)
+              if r:
+                  try:
+                      chunk = os.read(master, 4096)
+                  except OSError:
+                      break
+                  if not chunk:
+                      break
+                  sys.stdout.buffer.write(chunk)
+                  sys.stdout.buffer.flush()
+                  full_output += chunk
+                  pending += chunk
+                  if b"]: " in pending:
+                      os.write(master, b"\n")
+                      prompts_answered += 1
+                      pending = b""
+              elif proc.poll() is not None:
+                  break
+
+          rc = proc.wait()
+          os.close(master)
+          if rc != 0:
+              raise SystemExit(f"install-linux.sh failed with exit code {rc}")
+          decoded = full_output.decode("utf-8", errors="replace")
+          assert "建議分配:" in decoded, "Expected hardware RAM recommendation output from /proc/meminfo"
+          assert prompts_answered >= 2, f"Expected at least 2 interactive prompts (profile + RAM), got {prompts_answered}"
+          print(f"✅ install-linux.sh PTY run succeeded ({prompts_answered} prompts answered with default [0])")
+          PY
+
+          # Verify inherited configs & originals intact
+          test -f "$MC_DIR/options.txt"
+          test -f "$MC_DIR/servers.dat"
+          test -f "$INST_DIR/options.txt"
+          test -f "$INST_DIR/servers.dat"
+          cmp -s "$MC_DIR/options.txt" "$INST_DIR/options.txt"
+          cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
+          echo "✅ options.txt and servers.dat inherited without modifying originals"
+
+          # Verify launcher_profiles.json backup, existing profile preserved, and new profile javaArgs
+          test -f "$MC_DIR/launcher_profiles.json.bak"
+          python3 - "$MC_DIR/launcher_profiles.json" "$INST_DIR" << 'PY'
+          import json, re, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              data = json.load(f)
+          profiles = data["profiles"]
+          assert "existing-vanilla" in profiles, "Existing profile was lost!"
+          assert profiles["existing-vanilla"]["javaArgs"] == "-Xmx2G", "Existing profile was modified!"
+          p = profiles["JustinTse257MTR"]
+          assert p["gameDir"] == sys.argv[2], f"Unexpected gameDir: {p['gameDir']}"
+          java_args = p.get("javaArgs", "")
+          assert "-javaagent:unsup.jar" in java_args, f"Missing -javaagent:unsup.jar in {java_args}"
+          assert re.search(r"-Xmx\d+[GMgm]", java_args), f"Missing -Xmx in {java_args}"
+          print(f"✅ launcher_profiles.json verified: javaArgs={java_args}")
+          PY
+
+          # Verify desktop manager shortcut & manager.sh syntax
+          SHORTCUT="$FAKE_HOME/Desktop/JustinTse257MTR-manager.desktop"
+          test -x "$SHORTCUT"
+          grep -q '^Exec=' "$SHORTCUT"
+          test -x "$INST_DIR/manager.sh"
+          bash -n "$INST_DIR/manager.sh"
+          echo "✅ Desktop .desktop shortcut and manager.sh verified"
+
+          # Verify unsup.jar & unsup.ini downloaded
+          test -s "$INST_DIR/unsup.jar"
+          test -s "$INST_DIR/unsup.ini"
+          echo "✅ unsup.jar ($(wc -c < "$INST_DIR/unsup.jar" | tr -d ' ') bytes) and unsup.ini verified"
+
+      - name: Run real unsup sync against local HTTP server and verify all pack files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/http-server.log" 2>&1 &
+          HTTP_PID=$!
+          trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:8765/pack.toml" >/dev/null 2>&1; then
+              READY=1
+              echo "✅ Local HTTP server ready at http://127.0.0.1:8765/"
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat "$RUNNER_TEMP/http-server.log"
+            echo "❌ Local HTTP server failed to start"
+            exit 1
+          fi
+
+          INST_DIR="$RUNNER_TEMP/fake-home/.minecraft/instances/JustinTse257MTR"
+          cat << 'EOF' > "$INST_DIR/unsup.ini"
+          version=1
+          source_format=packwiz
+          source=http://127.0.0.1:8765/pack.toml
+          preset=minecraft
+          behavior=auto
+          EOF
+
+          (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
+
+          python3 - "$PWD" "$INST_DIR" << 'PY'
+          import os, re, sys
+          repo_root, inst_dir = sys.argv[1], sys.argv[2]
+
+          with open(os.path.join(repo_root, "index.toml"), "r", encoding="utf-8") as f:
+              index_text = f.read()
+
+          blocks = re.split(r"(?m)^\[\[files\]\]\s*$", index_text)[1:]
+          expected = []
+          for block in blocks:
+              m_file = re.search(r'(?m)^file\s*=\s*"([^"]+)"', block)
+              if not m_file:
+                  continue
+              rel_path = m_file.group(1)
+              is_meta = bool(re.search(r"(?m)^metafile\s*=\s*true\b", block))
+              if is_meta:
+                  with open(os.path.join(repo_root, rel_path), "r", encoding="utf-8") as mf:
+                      meta_text = mf.read()
+                  m_side = re.search(r'(?m)^side\s*=\s*"([^"]+)"', meta_text)
+                  side = m_side.group(1) if m_side else "both"
+                  if side == "server":
+                      continue
+                  m_fname = re.search(r'(?m)^filename\s*=\s*"([^"]+)"', meta_text)
+                  assert m_fname, f"Missing filename in {rel_path}"
+                  target_rel = os.path.join(os.path.dirname(rel_path), m_fname.group(1))
+              else:
+                  target_rel = rel_path
+              expected.append(target_rel)
+
+          assert len(expected) > 0, "No expected files parsed from index.toml"
+          for rel in expected:
+              full = os.path.join(inst_dir, rel)
+              assert os.path.isfile(full), f"Missing synced file: {rel}"
+              size = os.path.getsize(full)
+              assert size > 0, f"Empty synced file: {rel}"
+              print(f"  OK {rel} ({size} bytes)")
+          print(f"✅ Verified all {len(expected)} pack files synced cleanly on Linux!")
           PY
 
   test-windows:

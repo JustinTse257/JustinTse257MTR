@@ -27,6 +27,7 @@ export type VisibilitySectionKey =
   | "install_sync"
   | "install_sync_macos"
   | "install_sync_windows"
+  | "install_sync_linux"
   | "mods"
   | "resourcepacks"
   | "suggestions";
@@ -116,10 +117,17 @@ export interface AdminVisibilityItem {
   updatedBy?: string;
 }
 
+/**
+ * v1.7.1: per-viewer resolved merge settings. `enabled` is only true when the master switch is on
+ * AND the viewer's visibility role is one of the roles selected for merging, so the client never
+ * learns which other roles are (or are not) merged.
+ */
 export interface InstallTerminalMergeSettings {
   enabled: boolean;
   messageZh: string;
   messageEn: string;
+  hideMessage?: boolean;
+  showAuthButtons?: boolean;
 }
 
 export type PackPublishState = "required" | "optional" | "draft";
@@ -161,6 +169,11 @@ export interface PackDisplaySettings {
   mergeInstallTerminalLocks?: boolean;
   mergedInstallTerminalMessageZh?: string;
   mergedInstallTerminalMessageEn?: string;
+  /** v1.7.1: roles whose 3 per-OS lock cards merge into a single card (others keep per-OS cards). */
+  mergeInstallTerminalRoles?: VisibilityRole[];
+  mergedInstallTerminalHideMessage?: boolean;
+  mergedInstallTerminalShowAuthButtons?: boolean;
+  mergedInstallTerminalRoleMessages?: VisibilityRoleMessages;
   pinnedNoticeMods?: PinnedNoticeBanner;
   pinnedNoticeRps?: PinnedNoticeBanner;
   categories?: PackCategory[];
@@ -201,6 +214,10 @@ export interface AdminPackDisplayResponse {
   mergeInstallTerminalLocks: boolean;
   mergedInstallTerminalMessageZh: string;
   mergedInstallTerminalMessageEn: string;
+  mergeInstallTerminalRoles: VisibilityRole[];
+  mergedInstallTerminalHideMessage: boolean;
+  mergedInstallTerminalShowAuthButtons: boolean;
+  mergedInstallTerminalRoleMessages?: VisibilityRoleMessages;
   pinnedNoticeMods?: PinnedNoticeBanner;
   pinnedNoticeRps?: PinnedNoticeBanner;
   categories: PackCategory[];
@@ -312,6 +329,7 @@ export interface PortalConfig {
   mtrVersion: string;
   macInstallCmd: string;
   winInstallCmd: string;
+  linuxInstallCmd?: string;
   inviteRequired: boolean;
   repoUrl: string;
   aternosModsUrl: string;

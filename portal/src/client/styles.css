@@ -810,7 +810,8 @@ details[open] > summary .details-chevron {
   color: var(--text);
   min-width: 0;
   flex: 1;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .item-meta {
@@ -853,12 +854,13 @@ details[open] > summary .details-chevron {
 
 .item-card-bottom {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.45rem 0.6rem;
+  gap: 0.5rem;
   margin-top: auto;
   padding-top: 0.35rem;
+  min-width: 0;
 }
 
 .item-bottom-left {
@@ -867,11 +869,12 @@ details[open] > summary .details-chevron {
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  overflow: hidden;
 }
 
 .item-source-link {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   white-space: nowrap;
   margin-left: auto;
   align-self: center;
@@ -892,8 +895,9 @@ details[open] > summary .details-chevron {
   line-height: 1.3;
   min-width: 0;
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .item-links {
@@ -1174,6 +1178,18 @@ details[open] > summary .details-chevron {
 .seg-sm .seg-btn {
   padding: 0.28rem 0.58rem;
   font-size: 0.78rem;
+}
+
+.auth-seg-control {
+  display: flex;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.auth-seg-control .seg-btn {
+  flex: 1 1 0;
+  text-align: center;
+  justify-content: center;
 }
 
 /* Suggestions Layout */
@@ -4552,3 +4568,98 @@ html.vis-dragging * {
 
 
 
+
+/* Visibility 6-Parent Groups & Pill Tabs (v1.7.1) */
+.vis-parent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.vis-parent-children {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin-left: 0.85rem;
+  padding-left: 0.85rem;
+  border-left: 2px solid rgba(11, 60, 93, 0.16);
+  min-width: 0;
+}
+
+.vis-os-tabs-wrap,
+.vis-role-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.vis-pill-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  background: #e9eff6;
+  padding: 0.25rem;
+  border-radius: 10px;
+  max-width: 100%;
+}
+
+.vis-pill-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.36rem 0.72rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.vis-pill-tab:hover {
+  color: var(--navy);
+}
+
+.vis-pill-tab-active {
+  background: #ffffff;
+  color: var(--navy);
+  box-shadow: 0 1px 4px rgba(11, 60, 93, 0.14);
+}
+
+.role-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.vis-copy-os-select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 180px;
+}
+
+@media (max-width: 520px) {
+  .vis-parent-children {
+    margin-left: 0.3rem;
+    padding-left: 0.55rem;
+  }
+
+  .vis-pill-tabs {
+    width: 100%;
+  }
+
+  .vis-pill-tab {
+    flex: 1 1 auto;
+    padding: 0.34rem 0.5rem;
+    font-size: 0.78rem;
+  }
+}

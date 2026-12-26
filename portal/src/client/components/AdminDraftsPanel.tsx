@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { BatchOperation, Lang, PackDraftItem } from "../../shared/types";
+import { bothOptionalWarning, normalizeModSide, serverOnlyInstallNote } from "../../shared/sideOptional";
 import { api } from "../api";
 import {
   CheckIcon,
@@ -56,14 +57,9 @@ export function buildDraftPromotionOp(
     };
   }
 
-  // Mod: if promoting to optional, Packwiz requires side="client"
-  const side: "both" | "client" | "server" = isOptional
-    ? "client"
-    : draft.side === "client"
-      ? "client"
-      : draft.side === "server"
-        ? "server"
-        : "both";
+  // Mod: side is always preserved (never rewritten to client). Only server-only mods cannot be optional.
+  const side: "both" | "client" | "server" = normalizeModSide(draft.side);
+  if (isOptional && side === "server") return null;
   if (draft.sourceType === "modrinth" || url.includes("modrinth.com/")) {
     return {
       op: "modrinth_add",
@@ -408,21 +404,31 @@ export function AdminDraftsPanel({
                   onClick={() => void promoteToQueue(d, "required")}
                 >
                   <RocketIcon size={12} />
-                  <span>{lang === "zh" ? "轉為必定並移入待發佈" : "Promote as Required"}</span>
+                  <span>
+                    {d.kind === "mod" && d.side === "server"
+                      ? lang === "zh"
+                        ? "移入待發佈（僅伺服器端）"
+                        : "Move to Queue (Server-only)"
+                      : lang === "zh"
+                        ? "轉為必裝並移入待發佈"
+                        : "Promote as Required"}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-secondary btn-nowrap"
-                  disabled={busyId === d.id || isOffline}
-                  onClick={() => {
-                    setPromoteOptTarget(d);
-                    setPromoteOptDefault(d.optionDefault !== false);
-                    setPromoteOptDesc(d.optionDescription || "");
-                  }}
-                >
-                  <SlidersIcon size={12} />
-                  <span>{lang === "zh" ? "轉為可選並移入待發佈" : "Promote as Optional"}</span>
-                </button>
+                {!(d.kind === "mod" && d.side === "server") && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary btn-nowrap"
+                    disabled={busyId === d.id || isOffline}
+                    onClick={() => {
+                      setPromoteOptTarget(d);
+                      setPromoteOptDefault(d.optionDefault !== false);
+                      setPromoteOptDesc(d.optionDescription || "");
+                    }}
+                  >
+                    <SlidersIcon size={12} />
+                    <span>{lang === "zh" ? "轉為可選並移入待發佈" : "Promote as Optional"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs btn-ghost btn-nowrap"
@@ -529,33 +535,40 @@ export function AdminDraftsPanel({
               </div>
             )}
 
-            <div className="optional-box stack-sm">
-              <label className="check-inline">
-                <input
-                  type="checkbox"
-                  checked={editOptDefault}
-                  onChange={(e) => setEditOptDefault(e.target.checked)}
-                />
-                <span>
-                  {lang === "zh"
-                    ? "轉為「可選」時於 unsup 彈窗預設勾選"
-                    : "Pre-checked in unsup popup if promoted as Optional"}
-                </span>
-              </label>
-              <div className="field">
-                <label htmlFor="draft-edit-opt-desc">
-                  {lang === "zh" ? "unsup 啟動彈窗簡短說明（選填）" : "unsup launch prompt description (optional)"}
+            {editTarget.kind === "mod" && editSide === "server" ? (
+              <p className="muted-sm">{serverOnlyInstallNote(lang)}</p>
+            ) : (
+              <div className="optional-box stack-sm">
+                {editTarget.kind === "mod" && editSide === "both" && (
+                  <p className="muted-sm">{bothOptionalWarning(lang)}</p>
+                )}
+                <label className="check-inline">
+                  <input
+                    type="checkbox"
+                    checked={editOptDefault}
+                    onChange={(e) => setEditOptDefault(e.target.checked)}
+                  />
+                  <span>
+                    {lang === "zh"
+                      ? "轉為「可選」時於 unsup 彈窗預設勾選"
+                      : "Pre-checked in unsup popup if promoted as Optional"}
+                  </span>
                 </label>
-                <input
-                  id="draft-edit-opt-desc"
-                  type="text"
-                  className="input input-sm"
-                  maxLength={200}
-                  value={editOptDesc}
-                  onChange={(e) => setEditOptDesc(e.target.value)}
-                />
+                <div className="field">
+                  <label htmlFor="draft-edit-opt-desc">
+                    {lang === "zh" ? "unsup 啟動彈窗簡短說明（選填）" : "unsup launch prompt description (optional)"}
+                  </label>
+                  <input
+                    id="draft-edit-opt-desc"
+                    type="text"
+                    className="input input-sm"
+                    maxLength={200}
+                    value={editOptDesc}
+                    onChange={(e) => setEditOptDesc(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="field">
               <label htmlFor="draft-edit-notes">{lang === "zh" ? "內部備註（選填）" : "Internal Notes (optional)"}</label>
@@ -746,11 +759,9 @@ export function AdminDraftsPanel({
           >
             <div>
               <strong>{promoteOptTarget.name}</strong>
-              {promoteOptTarget.kind === "mod" && promoteOptTarget.side !== "client" && (
+              {promoteOptTarget.kind === "mod" && promoteOptTarget.side === "both" && (
                 <p className="muted-sm" style={{ marginTop: "0.3rem" }}>
-                  {lang === "zh"
-                    ? "註：Packwiz 僅純客戶端模組支援可選，轉為可選時將自動設為純客戶端（client）。"
-                    : "Note: Packwiz optional mods must be client-only; side will automatically be set to client."}
+                  {bothOptionalWarning(lang)}
                 </p>
               )}
             </div>

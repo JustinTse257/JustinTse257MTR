@@ -106,8 +106,11 @@ import {
 } from "./kv";
 import { checkModUpdates, fetchModrinthVersions, lookupCustomFileOnModrinth, searchModrinth } from "./modrinth";
 import type { Env } from "./types";
+import { formatPreviewMemberLabel } from "../shared/previewLabel";
 import {
+  applyInstallTerminalMergePatch,
   batchUpdateVisibilityRules,
+  buildAdminInstallTerminalMergeView,
   buildAdminPackItemEntries,
   buildAdminVisibilityView,
   buildOrderedDisplayEntries,
@@ -121,6 +124,7 @@ import {
   getSuggestionBoardSettings,
   getVisibilityRules,
   isVisibilitySectionKey,
+  resolveInstallTerminalMergeForUser,
   sanitizeItemCategories,
   sanitizePackCategories,
   sanitizePinnedNoticeBanner,
@@ -130,6 +134,7 @@ import {
   shouldAnonymizeSuggestionForUser,
   updatePackItemVisibilityRule,
   updateVisibilityRule,
+  type VisibilityRoleMessagePatch,
   type VisibilityRulePatch
 } from "./visibility";
 
@@ -378,7 +383,7 @@ async function resolveEffectivePreviewUser(
       effectiveUser: pub,
       previewActive: {
         mode: `user:${pub.id}`,
-        label: `${pub.displayName} (${pub.role === "admin" ? "Admin" : pub.status})`
+        label: formatPreviewMemberLabel(pub)
       }
     };
   }
@@ -433,10 +438,10 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       }
       const optional = Boolean(rec.optional);
       const side = rec.side === "client" || rec.side === "both" || rec.side === "server" ? rec.side : undefined;
-      if (isModPath && optional && side && side !== "client") {
+      if (isModPath && optional && side === "server") {
         return {
           ok: false,
-          error: "雙端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side mods cannot be marked optional (client-only mods only)."
+          error: "僅伺服器端模組不會同步給玩家，無法設為可選 / Server-only mods are never synced to players and cannot be marked optional."
         };
       }
       const defaultVal = rec.default === undefined ? true : Boolean(rec.default);
@@ -494,10 +499,10 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
         op === "url_add_rp_optional" ||
         (op === "modrinth_add" && (mf === "config/paxi/resourcepacks" || mf === "resourcepacks"));
 
-      if (!isResourcePackOp && optional && side !== "client") {
+      if (!isResourcePackOp && optional && side === "server") {
         return {
           ok: false,
-          error: "雙端或僅伺服器端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side and server-only mods cannot be marked optional."
+          error: "僅伺服器端模組不會同步給玩家，無法設為可選 / Server-only mods are never synced to players and cannot be marked optional."
         };
       }
       const optDefault = rec.optional_default === undefined ? true : Boolean(rec.optional_default);
@@ -680,6 +685,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       const visibility = evaluateAllVisibility(rules, effectiveUser);
       const macVisible = visibility.install_sync_macos.visible;
       const winVisible = visibility.install_sync_windows.visible;
+      const linuxVisible = visibility.install_sync_linux.visible;
 
       const owner = env.GITHUB_OWNER || "JustinTse257";
       const repo = env.GITHUB_REPO || "JustinTse257MTR";
@@ -695,15 +701,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         winInstallCmd: winVisible
           ? "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex"
           : "",
+        linuxInstallCmd: linuxVisible
+          ? "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-linux.sh | bash"
+          : "",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
         repoUrl: `https://github.com/${owner}/${repo}`,
         aternosModsUrl: "https://aternos.org/addons/",
         visibility,
-        installTerminalMerge: {
-          enabled: Boolean(displaySettings.mergeInstallTerminalLocks),
-          messageZh: displaySettings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-          messageEn: displaySettings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-        },
+        installTerminalMerge: resolveInstallTerminalMergeForUser(displaySettings, effectiveUser),
         suggestionBoard
       };
       if (path === "/api/bootstrap") {
@@ -1361,7 +1366,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         body.suggestedSide === "unknown"
           ? body.suggestedSide
           : undefined;
-      const suggestedOptional = suggestedSide === "client" ? Boolean(body.suggestedOptional) : undefined;
+      const suggestedOptional =
+        suggestedSide === "client" || suggestedSide === "both" ? Boolean(body.suggestedOptional) : undefined;
       const suggestedRpMode =
         body.suggestedRpMode === "admin" || body.suggestedRpMode === "auto" || body.suggestedRpMode === "optional"
           ? body.suggestedRpMode
@@ -2147,7 +2153,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, ...uploaded }, 201);
       }
 
-      // Admin/Owner: trigger batch_sync workflow (with strict server-side check blocking optional on side=both mods)
+      // Admin/Owner: trigger batch_sync workflow (with strict server-side check blocking optional on side=server mods)
       if (path === "/api/admin/batch-sync" && method === "POST") {
         const body = await readJsonBody<{ operations?: unknown }>(request);
         const checked = validateBatchOperations(body?.operations);
@@ -2165,10 +2171,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             const modMap = new Map(inventory.mods.map((m) => [m.path, m]));
             for (const op of optionalOps) {
               const found = modMap.get(op.path);
-              if (found && found.side !== "client") {
+              if (found && found.side === "server") {
                 return json(
                   {
-                    error: `模組「${found.name}」為雙端模組 (side=${found.side})，嚴格禁止設為可選！ / Mod "${found.name}" is dual-side (side=${found.side}) and cannot be marked optional.`
+                    error: `模組「${found.name}」為僅伺服器端模組，不會同步給玩家，無法設為可選！ / Mod "${found.name}" is server-only and cannot be marked optional.`
                   },
                   400
                 );
@@ -2507,11 +2513,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked: settings.mergeAdjacentLocked,
           mergedLockedTemplateZh: settings.mergedLockedTemplateZh,
           mergedLockedTemplateEn: settings.mergedLockedTemplateEn,
-          mergeInstallTerminalLocks: Boolean(settings.mergeInstallTerminalLocks),
-          mergedInstallTerminalMessageZh:
-            settings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-          mergedInstallTerminalMessageEn:
-            settings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+          ...buildAdminInstallTerminalMergeView(settings, isOwner(user)),
           ...(settings.pinnedNoticeMods ? { pinnedNoticeMods: settings.pinnedNoticeMods } : {}),
           ...(settings.pinnedNoticeRps ? { pinnedNoticeRps: settings.pinnedNoticeRps } : {}),
           categories: sanitizePackCategories(settings.categories),
@@ -2531,6 +2533,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeInstallTerminalLocks?: boolean;
           mergedInstallTerminalMessageZh?: string;
           mergedInstallTerminalMessageEn?: string;
+          mergeInstallTerminalRoles?: string[];
+          mergedInstallTerminalHideMessage?: boolean;
+          mergedInstallTerminalShowAuthButtons?: boolean;
+          mergedInstallTerminalRoleMessages?: VisibilityRoleMessagePatch | null;
           pinnedNoticeMods?: PinnedNoticeBanner | null;
           pinnedNoticeRps?: PinnedNoticeBanner | null;
           categories?: PackCategory[];
@@ -2565,14 +2571,6 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           body.mergedLockedTemplateEn !== undefined
             ? String(body.mergedLockedTemplateEn).trim().slice(0, 120) || "{count} items in preparation"
             : current.mergedLockedTemplateEn || "{count} items in preparation";
-        const nextMergedTermZh =
-          body.mergedInstallTerminalMessageZh !== undefined
-            ? String(body.mergedInstallTerminalMessageZh).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
-            : current.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
-        const nextMergedTermEn =
-          body.mergedInstallTerminalMessageEn !== undefined
-            ? String(body.mergedInstallTerminalMessageEn).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-            : current.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
         const nextPinnedMods =
           body.pinnedNoticeMods !== undefined
             ? body.pinnedNoticeMods === null
@@ -2601,12 +2599,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             body.mergeAdjacentLocked !== undefined ? Boolean(body.mergeAdjacentLocked) : current.mergeAdjacentLocked,
           mergedLockedTemplateZh: nextTemplateZh,
           mergedLockedTemplateEn: nextTemplateEn,
-          mergeInstallTerminalLocks:
-            body.mergeInstallTerminalLocks !== undefined
-              ? Boolean(body.mergeInstallTerminalLocks)
-              : Boolean(current.mergeInstallTerminalLocks),
-          mergedInstallTerminalMessageZh: nextMergedTermZh,
-          mergedInstallTerminalMessageEn: nextMergedTermEn,
+          ...applyInstallTerminalMergePatch(current, body, isOwner(user)),
           pinnedNoticeMods: nextPinnedMods,
           pinnedNoticeRps: nextPinnedRps,
           categories: nextCategories,
@@ -2636,9 +2629,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
             mergedLockedTemplateZh: nextSettings.mergedLockedTemplateZh,
             mergedLockedTemplateEn: nextSettings.mergedLockedTemplateEn,
-            mergeInstallTerminalLocks: nextSettings.mergeInstallTerminalLocks,
-            mergedInstallTerminalMessageZh: nextSettings.mergedInstallTerminalMessageZh,
-            mergedInstallTerminalMessageEn: nextSettings.mergedInstallTerminalMessageEn,
+            ...buildAdminInstallTerminalMergeView(nextSettings, isOwner(user)),
             ...(nextSettings.pinnedNoticeMods ? { pinnedNoticeMods: nextSettings.pinnedNoticeMods } : {}),
             ...(nextSettings.pinnedNoticeRps ? { pinnedNoticeRps: nextSettings.pinnedNoticeRps } : {}),
             categories: nextSettings.categories
@@ -2658,6 +2649,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             mergeInstallTerminalLocks?: boolean;
             mergedInstallTerminalMessageZh?: string;
             mergedInstallTerminalMessageEn?: string;
+            mergeInstallTerminalRoles?: string[];
+            mergedInstallTerminalHideMessage?: boolean;
+            mergedInstallTerminalShowAuthButtons?: boolean;
+            mergedInstallTerminalRoleMessages?: VisibilityRoleMessagePatch | null;
             pinnedNoticeMods?: PinnedNoticeBanner | null;
             pinnedNoticeRps?: PinnedNoticeBanner | null;
             categories?: PackCategory[];
@@ -2718,18 +2713,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
               sb.mergedLockedTemplateEn !== undefined
                 ? String(sb.mergedLockedTemplateEn).trim().slice(0, 120) || "{count} items in preparation"
                 : current.mergedLockedTemplateEn || "{count} items in preparation",
-            mergeInstallTerminalLocks:
-              sb.mergeInstallTerminalLocks !== undefined
-                ? Boolean(sb.mergeInstallTerminalLocks)
-                : Boolean(current.mergeInstallTerminalLocks),
-            mergedInstallTerminalMessageZh:
-              sb.mergedInstallTerminalMessageZh !== undefined
-                ? String(sb.mergedInstallTerminalMessageZh).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
-                : current.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-            mergedInstallTerminalMessageEn:
-              sb.mergedInstallTerminalMessageEn !== undefined
-                ? String(sb.mergedInstallTerminalMessageEn).trim().slice(0, 240) || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-                : current.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+            ...applyInstallTerminalMergePatch(current, sb, isOwner(user)),
             pinnedNoticeMods:
               sb.pinnedNoticeMods !== undefined
                 ? sb.pinnedNoticeMods === null
@@ -2789,11 +2773,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             mergeAdjacentLocked: latestSettings.mergeAdjacentLocked,
             mergedLockedTemplateZh: latestSettings.mergedLockedTemplateZh,
             mergedLockedTemplateEn: latestSettings.mergedLockedTemplateEn,
-            mergeInstallTerminalLocks: Boolean(latestSettings.mergeInstallTerminalLocks),
-            mergedInstallTerminalMessageZh:
-              latestSettings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-            mergedInstallTerminalMessageEn:
-              latestSettings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+            ...buildAdminInstallTerminalMergeView(latestSettings, isOwner(user)),
             ...(latestSettings.pinnedNoticeMods ? { pinnedNoticeMods: latestSettings.pinnedNoticeMods } : {}),
             ...(latestSettings.pinnedNoticeRps ? { pinnedNoticeRps: latestSettings.pinnedNoticeRps } : {}),
             categories: sanitizePackCategories(latestSettings.categories)
@@ -3240,7 +3220,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         const side: "both" | "client" | "server" =
           body?.side === "client" ? "client" : body?.side === "server" ? "server" : "both";
         const optional =
-          assetType === "resourcepack" ? Boolean(body?.optional) : side === "client" ? Boolean(body?.optional) : false;
+          assetType === "resourcepack" ? Boolean(body?.optional) : side !== "server" ? Boolean(body?.optional) : false;
         const optionDefault = body?.optionDefault === undefined ? true : Boolean(body.optionDefault);
         const optionDescription =
           typeof body?.optionDescription === "string" ? body.optionDescription.trim().slice(0, 200) : undefined;

@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.7.0";
+export const CURRENT_PORTAL_VERSION = "v1.7.1";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.7.1",
+    date: "2026-12",
+    titleZh: "Linux 全棧支援、可見度後台 6 父區重整與一致性打磨",
+    titleEn: "Full-Stack Linux Support, 6-Parent Visibility Admin & Polish",
+    itemsZh: [
+      "新增 Linux 一鍵安裝腳本（支援 ~/.minecraft 與 Prism Launcher 原生／Flatpak）與首頁 Tux 圖示下載卡。",
+      "頁面可見度後台重整為 6 大父區、分系統終端機 Pill Tabs、基本／進階分工與三系統按身份組合併鎖定卡。",
+      "統一全站 side／optional 邏輯：client 與 both 皆支援可選（附溫馨提醒），僅 server 禁止設為可選。",
+      "多項細節打磨：View As 標籤簡化、登入／註冊分頁均分、長名稱與長版本號排版修正、純網址分享與彩蛋連點重置。"
+    ],
+    itemsEn: [
+      "Added Linux one-line installer (~/.minecraft & Prism Launcher native/Flatpak) and homepage Tux card.",
+      "Reorganized Visibility Admin into 6 parent areas, per-OS Pill Tabs, Basic/Advanced split, and per-role triple-OS merged lock card.",
+      "Unified side/optional rules across the stack: client and both support optional (with warning); only server forbids optional.",
+      "UX polish: simplified View As labels, 50/50 auth tab pills, better long title/version layout, clean URL share, and consecutive-click easter egg reset."
+    ]
+  },
   {
     version: "v1.7.0",
     date: "2026-12",

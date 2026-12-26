@@ -325,7 +325,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         modrinthVersionId: parsed.modrinthVersionId,
         versionLabel: extractVersionFromFilename(filename, slug),
         mtr3Locked: MTR3_LOCKED_SLUGS.has(slug),
-        optional: parsed.side === "client" && Boolean(parsed.optional),
+        optional: parsed.side !== "server" && Boolean(parsed.optional),
         optionalDefault: parsed.optionalDefault,
         optionalDescription: parsed.optionalDescription
       };

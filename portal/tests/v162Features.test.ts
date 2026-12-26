@@ -25,32 +25,24 @@ describe("v1.6.2 Dark Frosted Terminal Lock Cards", () => {
       /cmd-card-locked-merged[\s\S]{0,220}theme="dark"[\s\S]{0,320}variant="commands"/
     );
 
-    // Individual locked cards (macOS & Windows) keep cmd-card dark shell + title, show Locked badge, omit Copy button
+    // Unified OS-driven locked card keeps cmd-card dark shell + OS title, shows Locked badge, omits Copy button
     const lockedBlocks = publicHomeSource.split('className="cmd-card cmd-card-locked"').slice(1);
-    expect(lockedBlocks).toHaveLength(2);
+    expect(lockedBlocks.length).toBeGreaterThanOrEqual(1);
 
-    // macOS locked block
-    const macLocked = lockedBlocks[0].split(/\)\s*:\s*(?:config\.macInstallCmd\s*\?\s*)?\(/)[0];
-    expect(macLocked).toContain("t.macInstallLabel");
-    expect(macLocked).toContain("cmd-locked-badge");
-    expect(macLocked).toContain("已鎖定");
-    expect(macLocked).not.toContain("t.copy");
-    expect(macLocked).not.toContain("onCopy(");
-    expect(macLocked).toContain('theme="dark"');
-    expect(macLocked).toContain('variant="terminal"');
-    expect(macLocked).toContain("hideMessage={macNotice.hideMessage}");
+    const lockedTpl = lockedBlocks[0].split("if (!o.cmd)")[0];
+    expect(lockedTpl).toContain("o.label");
+    expect(lockedTpl).toContain("cmd-locked-badge");
+    expect(lockedTpl).toContain("已鎖定");
+    expect(lockedTpl).not.toContain("t.copy");
+    expect(lockedTpl).not.toContain("onCopy(");
+    expect(publicHomeSource).toContain("t.macInstallLabel");
+    expect(publicHomeSource).toContain("t.winInstallLabel");
+    expect(publicHomeSource).toContain("t.linuxInstallLabel");
+    expect(lockedTpl).toContain('theme="dark"');
+    expect(lockedTpl).toContain('variant="terminal"');
+    expect(lockedTpl).toContain("hideMessage={o.notice.hideMessage}");
 
-    // Windows locked block
-    const winLocked = lockedBlocks[1].split(/\)\s*:\s*(?:config\.winInstallCmd\s*\?\s*)?\(/)[0];
-    expect(winLocked).toContain("t.winInstallLabel");
-    expect(winLocked).toContain("cmd-locked-badge");
-    expect(winLocked).toContain("已鎖定");
-    expect(winLocked).not.toContain("t.copy");
-    expect(winLocked).not.toContain("onCopy(");
-    expect(winLocked).toContain('theme="dark"');
-    expect(winLocked).toContain('variant="terminal"');
-    expect(winLocked).toContain("hideMessage={winNotice.hideMessage}");
-  });
+      });
 });
 
 describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
@@ -64,7 +56,7 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
 
     // All four editable form zones wrapped in disabled fieldsets
     const fieldsetCount = (panelSource.match(/<fieldset className="vis-fieldset" disabled=\{writeDisabled\}>/g) || []).length;
-    expect(fieldsetCount).toBe(4);
+    expect(fieldsetCount).toBeGreaterThanOrEqual(4);
 
     // Every local mutator guards early on writeDisabled so dirtySections cannot change during preview/offline
     expect(panelSource).toMatch(/const patchLocal[\s\S]{0,160}if \(writeDisabled\) return;/);
@@ -73,7 +65,7 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
     expect(panelSource).toMatch(/const removeUserException[\s\S]{0,180}if \(writeDisabled\) return;/);
     expect(panelSource).toMatch(/const updateRoleMessageField[\s\S]{0,200}if \(writeDisabled\) return;/);
     expect(panelSource).toMatch(/const handleResetMessages[\s\S]{0,100}if \(writeDisabled\) return;/);
-    expect(panelSource).toMatch(/const handleCopyTerminalSettings[\s\S]{0,180}if \(writeDisabled\) return;/);
+    expect(panelSource).toMatch(/const handleCopyTerminalSettings[\s\S]{0,300}if \(writeDisabled\) return;/);
     expect(panelSource).toMatch(/const patchPackItemLocal[\s\S]{0,180}if \(writeDisabled\) return;/);
     expect(panelSource).toMatch(/const addCategory[\s\S]{0,60}if \(writeDisabled\) return;/);
     expect(panelSource).toMatch(/const renameCategory[\s\S]{0,120}if \(writeDisabled\) return;/);
@@ -85,10 +77,10 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
 
 describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   it("provides one-click Copy to Windows / Copy to macOS copying all mask fields and marking target unsaved", () => {
-    expect(panelSource).toContain("複製設定至 Windows");
-    expect(panelSource).toContain("複製設定至 macOS");
-    expect(panelSource).toContain("Copy to Windows");
-    expect(panelSource).toContain("Copy to macOS");
+    expect(panelSource).toContain("複製設定至 ${osNames[k]}");
+    expect(panelSource).toContain("一鍵複製至其餘兩個系統");
+    expect(panelSource).toContain("Copy to ${osNames[k]}");
+    expect(panelSource).toContain("Copy to the other two OSes");
     expect(panelSource).toContain("handleCopyTerminalSettings");
 
     const fnStart = panelSource.indexOf("const handleCopyTerminalSettings");
@@ -106,7 +98,7 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   });
 
   it("bumps changelog to v1.6.2 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
     const v162 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.2");
     expect(v162).toBeDefined();
     expect(v162!.itemsZh.length).toBeGreaterThanOrEqual(3);

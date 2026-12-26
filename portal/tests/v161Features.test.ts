@@ -225,7 +225,9 @@ describe("v1.6.1 Per-OS Install Terminal Masking & Dual-OS Merge Toggle", () => 
     expect(defCfg.installTerminalMerge).toEqual({
       enabled: false,
       messageZh: DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-      messageEn: DEFAULT_MERGED_INSTALL_TERMINAL_EN
+      messageEn: DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+      hideMessage: false,
+      showAuthButtons: false
     });
 
     // Enable merge + custom copy
@@ -248,7 +250,9 @@ describe("v1.6.1 Per-OS Install Terminal Masking & Dual-OS Merge Toggle", () => 
     expect(cfg.installTerminalMerge).toEqual({
       enabled: true,
       messageZh: "雙系統指令更新中",
-      messageEn: "Both terminal commands updating"
+      messageEn: "Both terminal commands updating",
+      hideMessage: false,
+      showAuthButtons: false
     });
 
     // Blank strings fall back to defaults
@@ -483,7 +487,7 @@ describe("v1.6.1 Auto Sync categoryId after batch-sync", () => {
 
 describe("v1.6.1 UI Integration & Compliance", () => {
   it("verifies per-OS terminal masking UI, hideMessage controls, categoryId propagation, changelog v1.6.1, and zero-CDN compliance", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
     const v161 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.1");
     expect(v161).toBeDefined();
     expect(v161!.itemsZh.length).toBeGreaterThanOrEqual(3);

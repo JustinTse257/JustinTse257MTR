@@ -40,6 +40,7 @@ import {
   setPendingLogout
 } from "./offlineAuth";
 import { clearOfflineCaches } from "./sw";
+import { formatPreviewMemberLabel } from "../shared/previewLabel";
 
 const DEFAULT_CONFIG: PortalConfig = {
   siteNameZh: SITE_NAMES.zh,
@@ -48,6 +49,7 @@ const DEFAULT_CONFIG: PortalConfig = {
   fabricLoaderMin: "0.18.4",
   mtrVersion: "3.2.2-hotfix-1",
   macInstallCmd: "",
+  linuxInstallCmd: "",
   winInstallCmd: "",
   inviteRequired: false,
   repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
@@ -57,6 +59,8 @@ const DEFAULT_CONFIG: PortalConfig = {
 function isStaffUser(user: PublicUser | null): boolean {
   return user?.role === "owner" || user?.role === "admin";
 }
+
+const EASTER_EGG_IDLE_MS = 1800;
 
 export function App() {
   const [lang, setLang] = useState<Lang>(() => loadSavedLang());
@@ -84,8 +88,9 @@ export function App() {
   const [previewEffectiveUser, setPreviewEffectiveUser] = useState<PublicUser | null>(null);
   const [previewMembers, setPreviewMembers] = useState<PublicUser[]>([]);
 
-  // Easter egg: 5 consecutive clicks on Header Logo within 3 seconds
+  // Easter egg: 5 consecutive clicks on Header Logo (idle reset ~1.8s)
   const logoClicksRef = useRef<number[]>([]);
+  const logoIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
   // Top-right Account Dropdown & Subtle Footer Version Changelog Modal
@@ -179,16 +184,13 @@ export function App() {
   );
 
   const handleShare = useCallback(async () => {
-    const shareUrl = typeof window !== "undefined" ? window.location.href : "";
-    const shareTitle = SITE_NAMES[lang];
-    const shareText =
-      lang === "zh"
-        ? `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin} · MTR ${config.mtrVersion}｜一鍵同步模組與資源包`
-        : `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin} · MTR ${config.mtrVersion} | One-line modpack sync`;
+    // 純網址分享：不附帶標題／簡介字，亦移除 ?hl=... 等查詢參數與 hash
+    const shareUrl =
+      typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
 
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        await navigator.share({ url: shareUrl });
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -204,7 +206,7 @@ export function App() {
     } catch {
       showToast(lang === "zh" ? "無法自動複製連結，請手動複製網址" : "Unable to copy URL automatically", "err");
     }
-  }, [config.fabricLoaderMin, config.mcVersion, config.mtrVersion, lang, showToast, t.shareCopiedToast]);
+  }, [lang, showToast, t.shareCopiedToast]);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -550,14 +552,19 @@ export function App() {
 
   const handleBrandClick = () => {
     setPage("home");
-    const now = Date.now();
-    const recent = logoClicksRef.current.filter((ts) => now - ts <= 3000);
-    recent.push(now);
-    logoClicksRef.current = recent;
-    if (recent.length >= 5) {
+    // 必須連續點擊：閒置超過 EASTER_EGG_IDLE_MS 即歸零，避免累計點滿五次誤觸
+    if (logoIdleTimerRef.current) clearTimeout(logoIdleTimerRef.current);
+    logoClicksRef.current = [...logoClicksRef.current, Date.now()];
+    if (logoClicksRef.current.length >= 5) {
       logoClicksRef.current = [];
+      logoIdleTimerRef.current = null;
       setEasterEggOpen(true);
+      return;
     }
+    logoIdleTimerRef.current = setTimeout(() => {
+      logoClicksRef.current = [];
+      logoIdleTimerRef.current = null;
+    }, EASTER_EGG_IDLE_MS);
   };
 
   const openAuthModal = (tab: "login" | "register") => {
@@ -889,7 +896,7 @@ export function App() {
                                 <optgroup label={lang === "zh" ? "指定成員" : "Specific Member"}>
                                   {previewMembers.map((m) => (
                                     <option key={m.id} value={`user:${m.id}`}>
-                                      {m.displayName} ({m.role === "admin" ? "Admin" : m.status})
+                                      {formatPreviewMemberLabel(m, lang === "zh" ? "zh" : "en")}
                                     </option>
                                   ))}
                                 </optgroup>
@@ -1305,7 +1312,7 @@ export function App() {
           )
         ) : (
           <div className="stack-md">
-            <div className="seg-control" role="tablist" aria-label="Authentication Mode">
+            <div className="seg-control auth-seg-control" role="tablist" aria-label="Authentication Mode">
               <button
                 type="button"
                 role="tab"

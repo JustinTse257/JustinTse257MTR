@@ -6,6 +6,7 @@ export const VISIBILITY_SECTIONS: readonly VisibilitySectionKey[] = [
   "install_sync",
   "install_sync_macos",
   "install_sync_windows",
+  "install_sync_linux",
   "mods",
   "resourcepacks",
   "suggestions"
@@ -44,6 +45,10 @@ export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: str
   install_sync_windows: {
     zh: "Windows 安裝指令維護中，暫未開放",
     en: "Windows sync command is temporarily unavailable."
+  },
+  install_sync_linux: {
+    zh: "Linux 安裝指令維護中，暫未開放",
+    en: "Linux sync command is temporarily unavailable."
   },
   mods: {
     zh: "內容籌備中，稍後開放",

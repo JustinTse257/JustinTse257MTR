@@ -20,6 +20,7 @@ import {
   ExternalLinkIcon,
   HelpCircleIcon,
   InfoTipIcon,
+  LinuxIcon,
   LockIcon,
   RefreshIcon,
   ServerIcon,
@@ -43,6 +44,20 @@ interface PublicHomeProps {
   onOpenAuth: (tab: "login" | "register") => void;
   onGoSuggestions: () => void;
   onCopy: (text: string, label?: string) => void;
+}
+
+function renderItemName(name: string): React.ReactNode {
+  if (!name.includes("(")) return name;
+  const parts = name.split(/(\()/);
+  return parts.map((part, idx) =>
+    part === "(" ? (
+      <React.Fragment key={idx}>
+        <wbr />(
+      </React.Fragment>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
 }
 
 export function PublicHome({
@@ -71,6 +86,7 @@ export function PublicHome({
   const installVis = visibility?.install_sync;
   const installMacVis = visibility?.install_sync_macos;
   const installWinVis = visibility?.install_sync_windows;
+  const installLinuxVis = visibility?.install_sync_linux;
   const terminalMerge = config.installTerminalMerge;
 
   const renderLockAuthActions = (show?: boolean) =>
@@ -117,6 +133,8 @@ export function PublicHome({
   const suggestionsVis = visibility?.suggestions;
 
   const isServerHidden = Boolean(serverVis && !serverVis.visible && serverVis.displayMode === "hidden");
+  const installNotice = installVis && !installVis.visible && installVis.displayMode === "notice" ? installVis : null;
+  const installLockedAll = Boolean(installNotice);
   const isInstallHidden = Boolean(installVis && !installVis.visible && installVis.displayMode === "hidden");
   const isModsHidden = Boolean(modsVis && !modsVis.visible && modsVis.displayMode === "hidden");
   const isRpsHidden = Boolean(rpsVis && !rpsVis.visible && rpsVis.displayMode === "hidden");
@@ -359,23 +377,25 @@ export function PublicHome({
           <div className="hero-top">
             <div className="hero-copy">
               <h2 className="hero-title">{t.heroTitle}</h2>
-              <p className="hero-subtitle">{t.heroSubtitle}</p>
+              {!installLockedAll && <p className="hero-subtitle">{t.heroSubtitle}</p>}
             </div>
 
-            <div className="version-specs">
-              <div className="spec-box">
-                <span className="spec-label">Minecraft</span>
-                <strong>{config.mcVersion}</strong>
+            {!installLockedAll && (
+              <div className="version-specs">
+                <div className="spec-box">
+                  <span className="spec-label">Minecraft</span>
+                  <strong>{config.mcVersion}</strong>
+                </div>
+                <div className="spec-box">
+                  <span className="spec-label">Fabric Loader</span>
+                  <strong>≥ {config.fabricLoaderMin}</strong>
+                </div>
+                <div className="spec-box">
+                  <span className="spec-label">MTR Core</span>
+                  <strong>{config.mtrVersion}</strong>
+                </div>
               </div>
-              <div className="spec-box">
-                <span className="spec-label">Fabric Loader</span>
-                <strong>≥ {config.fabricLoaderMin}</strong>
-              </div>
-              <div className="spec-box">
-                <span className="spec-label">MTR Core</span>
-                <strong>{config.mtrVersion}</strong>
-              </div>
-            </div>
+            )}
           </div>
 
           {!bootstrapReady ? (
@@ -393,14 +413,14 @@ export function PublicHome({
                 ))}
               </div>
             </div>
-          ) : installVis && !installVis.visible && installVis.displayMode === "notice" ? (
+          ) : installNotice ? (
             <VisibilityNoticeOverlay
               lang={lang}
-              hideMessage={installVis.hideMessage}
-              messageZh={installVis.messageZh}
-              messageEn={installVis.messageEn}
+              hideMessage={installNotice.hideMessage}
+              messageZh={installNotice.messageZh}
+              messageEn={installNotice.messageEn}
               variant="commands"
-              action={renderLockAuthActions(installVis.showAuthButtons)}
+              action={renderLockAuthActions(installNotice.showAuthButtons)}
             />
           ) : (
             <>
@@ -420,44 +440,38 @@ export function PublicHome({
               </div>
 
               {(() => {
-                const macHidden = Boolean(installMacVis && !installMacVis.visible && installMacVis.displayMode === "hidden");
-                const winHidden = Boolean(installWinVis && !installWinVis.visible && installWinVis.displayMode === "hidden");
-                const macNotice =
-                  installMacVis && !installMacVis.visible && installMacVis.displayMode === "notice"
-                    ? installMacVis
-                    : null;
-                const winNotice =
-                  installWinVis && !installWinVis.visible && installWinVis.displayMode === "notice"
-                    ? installWinVis
-                    : null;
-
-                const macUnlocked = !macHidden && !macNotice && Boolean(config.macInstallCmd);
-                const winUnlocked = !winHidden && !winNotice && Boolean(config.winInstallCmd);
+                const osList = [
+                  { key: "macos", vis: installMacVis, cmd: config.macInstallCmd, label: t.macInstallLabel, Icon: AppleIcon, iconSize: 16, helpSummary: t.macHelpSummary, step1: t.macHelpStep1, step2: t.macHelpStep2, zhName: "macOS", enName: "macOS" },
+                  { key: "windows", vis: installWinVis, cmd: config.winInstallCmd, label: t.winInstallLabel, Icon: WindowsIcon, iconSize: 15, helpSummary: t.winHelpSummary, step1: t.winHelpStep1, step2: t.winHelpStep2, zhName: "Windows", enName: "Windows" },
+                  { key: "linux", vis: installLinuxVis, cmd: config.linuxInstallCmd || "", label: t.linuxInstallLabel, Icon: LinuxIcon, iconSize: 16, helpSummary: t.linuxHelpSummary, step1: t.linuxHelpStep1, step2: t.linuxHelpStep2, zhName: "Linux", enName: "Linux" }
+                ].map((o) => {
+                  const hidden = Boolean(o.vis && !o.vis.visible && o.vis.displayMode === "hidden");
+                  const notice = o.vis && !o.vis.visible && o.vis.displayMode === "notice" ? o.vis : null;
+                  return { ...o, hidden, notice, unlocked: !hidden && !notice && Boolean(o.cmd) };
+                });
                 const canPendingSuggest = Boolean(config.suggestionBoard?.allowSubmitRoles?.includes("pending"));
 
                 const buildPendingNote = () => {
+                  const unlockedOs = osList.filter((o) => o.unlocked);
+                  const lockedOs = osList.filter((o) => !o.hidden && !o.unlocked);
                   if (lang === "zh") {
                     const installPart =
-                      macUnlocked && winUnlocked
-                        ? "你現已可安裝並同步整合包"
-                        : macUnlocked
-                          ? "你現已可使用 macOS 安裝指令（Windows 指令暫未開放）"
-                          : winUnlocked
-                            ? "你現已可使用 Windows 安裝指令（macOS 指令暫未開放）"
-                            : "一鍵安裝指令暫未對待批核帳號開放";
+                      unlockedOs.length === 0
+                        ? "一鍵安裝指令暫未對待批核帳號開放"
+                        : lockedOs.length === 0
+                          ? "你現已可先安裝並同步模組"
+                          : `你現已可使用 ${unlockedOs.map((o) => o.zhName).join("、")} 安裝指令（${lockedOs.map((o) => o.zhName).join("、")} 指令暫未開放）`;
                     const suggestPart = canPendingSuggest
                       ? "並已可於建議板提交建議與催更。"
                       : "待批核後即可提交建議與催更。";
                     return `帳號待管理員批核中：${installPart}；${suggestPart}`;
                   }
                   const installPartEn =
-                    macUnlocked && winUnlocked
-                      ? "you can already install & sync the modpack"
-                      : macUnlocked
-                        ? "the macOS install command is available (Windows is currently locked)"
-                        : winUnlocked
-                          ? "the Windows install command is available (macOS is currently locked)"
-                          : "one-line install commands are currently locked for pending accounts";
+                    unlockedOs.length === 0
+                      ? "one-line install commands are currently locked for pending accounts"
+                      : lockedOs.length === 0
+                        ? "you can already install & sync the modpack"
+                        : `the ${unlockedOs.map((o) => o.enName).join(" / ")} install command is available (${lockedOs.map((o) => o.enName).join(" / ")} is currently locked)`;
                   const suggestPartEn = canPendingSuggest
                     ? "and you can already submit suggestions on the Board."
                     : "suggestion submissions unlock once approved.";
@@ -472,12 +486,13 @@ export function PublicHome({
                     </div>
                   ) : null;
 
-                if (macHidden && winHidden) {
+                const shown = osList.filter((o) => !o.hidden);
+                if (shown.length === 0) {
                   return pendingBanner;
                 }
 
-                if (macNotice && winNotice && terminalMerge?.enabled) {
-                  const bothBlank = Boolean(macNotice.hideMessage && winNotice.hideMessage);
+                const allNotice = shown.length === osList.length && shown.every((o) => o.notice);
+                if (allNotice && terminalMerge?.enabled) {
                   return (
                     <>
                       {pendingBanner}
@@ -485,131 +500,90 @@ export function PublicHome({
                         <VisibilityNoticeOverlay
                           lang={lang}
                           theme="dark"
-                          hideMessage={bothBlank}
-                          messageZh={bothBlank ? "" : terminalMerge.messageZh}
-                          messageEn={bothBlank ? "" : terminalMerge.messageEn}
+                          hideMessage={Boolean(terminalMerge.hideMessage)}
+                          messageZh={terminalMerge.messageZh}
+                          messageEn={terminalMerge.messageEn}
                           variant="commands"
-                          action={renderLockAuthActions(Boolean(macNotice.showAuthButtons || winNotice.showAuthButtons))}
+                          action={renderLockAuthActions(Boolean(terminalMerge.showAuthButtons))}
                         />
                       </div>
                     </>
                   );
                 }
 
-                const singleVisible = macHidden !== winHidden;
                 return (
                   <>
                     {pendingBanner}
-                    <div className="install-grid" style={singleVisible ? { gridTemplateColumns: "1fr" } : undefined}>
-                      {!macHidden &&
-                        (macNotice ? (
-                          <div className="cmd-card cmd-card-locked">
-                            <div className="cmd-header">
-                              <span className="cmd-title">
-                                <AppleIcon size={16} />
-                                <span>{t.macInstallLabel}</span>
-                              </span>
-                              <span className="cmd-locked-badge">
-                                <LockIcon size={12} aria-hidden="true" />
-                                <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
-                              </span>
+                    <div
+                      className="install-grid"
+                      style={
+                        shown.length === 1
+                          ? { gridTemplateColumns: "1fr" }
+                          : shown.length === 3
+                            ? { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))" }
+                            : undefined
+                      }
+                    >
+                      {shown.map((o) => {
+                        const Icon = o.Icon;
+                        if (o.notice) {
+                          return (
+                            <div key={o.key} className="cmd-card cmd-card-locked">
+                              <div className="cmd-header">
+                                <span className="cmd-title">
+                                  <Icon size={o.iconSize} />
+                                  <span>{o.label}</span>
+                                </span>
+                                <span className="cmd-locked-badge">
+                                  <LockIcon size={12} aria-hidden="true" />
+                                  <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                                </span>
+                              </div>
+                              <VisibilityNoticeOverlay
+                                lang={lang}
+                                theme="dark"
+                                hideMessage={o.notice.hideMessage}
+                                messageZh={o.notice.messageZh}
+                                messageEn={o.notice.messageEn}
+                                variant="terminal"
+                                action={renderLockAuthActions(o.notice.showAuthButtons)}
+                              />
                             </div>
-                            <VisibilityNoticeOverlay
-                              lang={lang}
-                              theme="dark"
-                              hideMessage={macNotice.hideMessage}
-                              messageZh={macNotice.messageZh}
-                              messageEn={macNotice.messageEn}
-                              variant="terminal"
-                              action={renderLockAuthActions(macNotice.showAuthButtons)}
-                            />
-                          </div>
-                        ) : config.macInstallCmd ? (
-                          <div className="cmd-card">
+                          );
+                        }
+                        if (!o.cmd) return null;
+                        return (
+                          <div key={o.key} className="cmd-card">
                             <div className="cmd-header">
                               <span className="cmd-title">
-                                <AppleIcon size={16} />
-                                <span>{t.macInstallLabel}</span>
+                                <Icon size={o.iconSize} />
+                                <span>{o.label}</span>
                               </span>
                               <button
                                 type="button"
                                 className="btn btn-sm btn-primary btn-nowrap"
-                                onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                                onClick={() => onCopy(o.cmd, o.label)}
                               >
                                 <CopyIcon size={13} />
                                 <span>{t.copy}</span>
                               </button>
                             </div>
                             <pre className="cmd-code">
-                              <code>{config.macInstallCmd}</code>
+                              <code>{o.cmd}</code>
                             </pre>
                             <details className="install-help">
                               <summary className="install-help-summary">
-                                <span>{t.macHelpSummary}</span>
+                                <span>{o.helpSummary}</span>
                                 <ChevronDownIcon size={14} className="details-chevron" />
                               </summary>
                               <ol className="install-help-steps">
-                                <li>{t.macHelpStep1}</li>
-                                <li>{t.macHelpStep2}</li>
+                                <li>{o.step1}</li>
+                                <li>{o.step2}</li>
                               </ol>
                             </details>
                           </div>
-                        ) : null)}
-
-                      {!winHidden &&
-                        (winNotice ? (
-                          <div className="cmd-card cmd-card-locked">
-                            <div className="cmd-header">
-                              <span className="cmd-title">
-                                <WindowsIcon size={15} />
-                                <span>{t.winInstallLabel}</span>
-                              </span>
-                              <span className="cmd-locked-badge">
-                                <LockIcon size={12} aria-hidden="true" />
-                                <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
-                              </span>
-                            </div>
-                            <VisibilityNoticeOverlay
-                              lang={lang}
-                              theme="dark"
-                              hideMessage={winNotice.hideMessage}
-                              messageZh={winNotice.messageZh}
-                              messageEn={winNotice.messageEn}
-                              variant="terminal"
-                              action={renderLockAuthActions(winNotice.showAuthButtons)}
-                            />
-                          </div>
-                        ) : config.winInstallCmd ? (
-                          <div className="cmd-card">
-                            <div className="cmd-header">
-                              <span className="cmd-title">
-                                <WindowsIcon size={15} />
-                                <span>{t.winInstallLabel}</span>
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary btn-nowrap"
-                                onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
-                              >
-                                <CopyIcon size={13} />
-                                <span>{t.copy}</span>
-                              </button>
-                            </div>
-                            <pre className="cmd-code">
-                              <code>{config.winInstallCmd}</code>
-                            </pre>
-                            <details className="install-help">
-                              <summary className="install-help-summary">
-                                <span>{t.winHelpSummary}</span>
-                                <ChevronDownIcon size={14} className="details-chevron" />
-                              </summary>
-                              <ol className="install-help-steps">
-                                <li>{t.winHelpStep1}</li>
-                                <li>{t.winHelpStep2}</li>
-                              </ol>
-                            </details>
-                          </div>
-                        ) : null)}
+                        );
+                      })}
                     </div>
                   </>
                 );
@@ -763,7 +737,7 @@ export function PublicHome({
                         <article key={mod.path} className="item-card">
                           {renderItemHighlight(mod.highlight)}
                           <div className="item-card-top">
-                            <h3 className="item-name">{mod.name}</h3>
+                            <h3 className="item-name">{renderItemName(mod.name)}</h3>
                             <span
                               className={`badge ${
                                 mod.side === "client"
@@ -792,7 +766,7 @@ export function PublicHome({
                               {desc}
                             </button>
                           )}
-                          {mod.side === "client" && mod.optional && mod.optionalDescription && (
+                          {mod.side !== "server" && mod.optional && mod.optionalDescription && (
                             <p className="item-option-note">
                               <strong>unsup:</strong> {mod.optionalDescription}
                             </p>
@@ -803,7 +777,7 @@ export function PublicHome({
                                 {mod.versionLabel}
                               </span>
                               {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
-                              {mod.side === "client" && mod.optional && (
+                              {mod.side !== "server" && mod.optional && (
                                 <>
                                   <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
                                     {t.optionalModBadge}
@@ -883,7 +857,7 @@ export function PublicHome({
                       <article key={mod.path} className="item-card">
                         {renderItemHighlight(mod.highlight)}
                         <div className="item-card-top">
-                          <h3 className="item-name">{mod.name}</h3>
+                          <h3 className="item-name">{renderItemName(mod.name)}</h3>
                           <span
                             className={`badge ${
                               mod.side === "client"
@@ -912,7 +886,7 @@ export function PublicHome({
                             {desc}
                           </button>
                         )}
-                        {mod.side === "client" && mod.optional && mod.optionalDescription && (
+                        {mod.side !== "server" && mod.optional && mod.optionalDescription && (
                           <p className="item-option-note">
                             <strong>unsup:</strong> {mod.optionalDescription}
                           </p>
@@ -923,7 +897,7 @@ export function PublicHome({
                               {mod.versionLabel}
                             </span>
                             {mod.mtr3Locked && <span className="badge badge-warn-subtle">MTR 3.2.2</span>}
-                            {mod.side === "client" && mod.optional && (
+                            {mod.side !== "server" && mod.optional && (
                               <>
                                 <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
                                   {t.optionalModBadge}
@@ -996,7 +970,7 @@ export function PublicHome({
                       <article key={rp.path} className="item-card">
                         {renderItemHighlight(rp.highlight)}
                         <div className="item-card-top">
-                          <h3 className="item-name">{rp.name}</h3>
+                          <h3 className="item-name">{renderItemName(rp.name)}</h3>
                           <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
                             {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                           </span>
@@ -1102,7 +1076,7 @@ export function PublicHome({
                     <article key={rp.path} className="item-card">
                       {renderItemHighlight(rp.highlight)}
                       <div className="item-card-top">
-                        <h3 className="item-name">{rp.name}</h3>
+                        <h3 className="item-name">{renderItemName(rp.name)}</h3>
                         <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
                           {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
                         </span>
