@@ -4038,3 +4038,129 @@ html.vis-dragging * {
   width: fit-content;
   max-width: 100%;
 }
+
+/* v1.6.2: Dark frosted terminal lock cards & strict read-only fieldset */
+.cmd-card-locked {
+  border: 1px solid rgba(148, 197, 255, 0.22);
+}
+
+.cmd-card-locked-merged {
+  background: #0d1f33;
+  color: #e6f0fa;
+  border-radius: 12px;
+  padding: 0.85rem;
+  border: 1px solid rgba(148, 197, 255, 0.22);
+}
+
+.cmd-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #d6e6f7;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(186, 220, 255, 0.24);
+  white-space: nowrap;
+}
+
+.vis-lock-shell-terminal {
+  min-height: 118px;
+  padding: 0.2rem 0 0;
+  border: none;
+  border-radius: 8px;
+  flex: 1;
+}
+
+.vis-skel-terminal {
+  min-height: 108px;
+  justify-content: center;
+}
+
+.vis-lock-shell-dark {
+  background: #0d1f33;
+  border-color: rgba(148, 197, 255, 0.18);
+  color: #f1f6fc;
+}
+
+.vis-lock-shell-dark.vis-lock-shell-commands {
+  padding: 0.25rem;
+  border: none;
+  min-height: 148px;
+}
+
+.vis-lock-shell-dark .vis-skel-block {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(148, 197, 255, 0.14);
+}
+
+.vis-lock-shell-dark .vis-skel-bar,
+.vis-lock-shell-dark .vis-skel-pill,
+.vis-lock-shell-dark .vis-skel-code {
+  background-color: rgba(186, 220, 255, 0.16);
+}
+
+.vis-lock-shell-dark .vis-glass-overlay {
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(8, 22, 38, 0.38),
+    rgba(8, 22, 38, 0.72)
+  );
+}
+
+.vis-glass-card-dark {
+  background: rgba(10, 25, 44, 0.86);
+  border-color: rgba(186, 220, 255, 0.28);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #f4f8fd;
+}
+
+@supports (backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px)) {
+  .vis-glass-card-dark {
+    background: rgba(10, 25, 44, 0.76);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+    backdrop-filter: blur(12px) saturate(135%);
+  }
+}
+
+.vis-glass-card-dark .vis-glass-icon-ring {
+  background: rgba(56, 130, 206, 0.24);
+  border-color: rgba(186, 220, 255, 0.38);
+  color: #f4f8fd;
+}
+
+.vis-glass-card-dark .vis-glass-title {
+  color: #ffffff;
+}
+
+.vis-glass-card-dark .vis-glass-message {
+  color: #e9f2fb;
+}
+
+.vis-glass-card-dark.vis-glass-card-blank {
+  padding: 0.75rem;
+}
+
+.vis-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.vis-fieldset:disabled {
+  opacity: 0.68;
+}
+
+.vis-copy-os-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+

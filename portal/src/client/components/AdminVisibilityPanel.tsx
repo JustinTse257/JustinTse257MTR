@@ -23,7 +23,17 @@ import {
   DEFAULT_VISIBILITY_MESSAGES
 } from "../../shared/visibilityDefaults";
 import { api } from "../api";
-import { CheckIcon, ChevronDownIcon, EditIcon, LockIcon, RefreshIcon, ShieldIcon, SlidersIcon, TrashIcon } from "./Icons";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  EditIcon,
+  LockIcon,
+  RefreshIcon,
+  ShieldIcon,
+  SlidersIcon,
+  TrashIcon
+} from "./Icons";
 
 interface AdminVisibilityPanelProps {
   lang: Lang;
@@ -408,10 +418,12 @@ export function AdminVisibilityPanel({
   };
 
   const patchLocal = (section: VisibilitySectionKey, updater: (cur: AdminVisibilityItem) => AdminVisibilityItem) => {
+    if (writeDisabled) return;
     setSections((prev) => prev.map((s) => (s.section === section ? updater(s) : s)));
   };
 
   const toggleRole = (section: VisibilitySectionKey, role: VisibilityRole) => {
+    if (writeDisabled) return;
     patchLocal(section, (cur) => {
       const list = new Set(cur.allowedRoles || []);
       if (list.has(role)) list.delete(role);
@@ -425,7 +437,7 @@ export function AdminVisibilityPanel({
     listKey: "allowUserIds" | "denyUserIds",
     userId: string
   ) => {
-    if (!userId) return;
+    if (writeDisabled || !userId) return;
     const otherKey = listKey === "allowUserIds" ? "denyUserIds" : "allowUserIds";
     patchLocal(section, (cur) => {
       const target = new Set(cur[listKey] || []);
@@ -446,6 +458,7 @@ export function AdminVisibilityPanel({
     listKey: "allowUserIds" | "denyUserIds",
     userId: string
   ) => {
+    if (writeDisabled) return;
     patchLocal(section, (cur) => ({
       ...cur,
       [listKey]: (cur[listKey] || []).filter((id) => id !== userId)
@@ -458,6 +471,7 @@ export function AdminVisibilityPanel({
     field: "messageZh" | "messageEn",
     value: string
   ) => {
+    if (writeDisabled) return;
     setResetPendingMap((prev) => ({ ...prev, [section]: false }));
     patchLocal(section, (cur) => {
       const nextRoleMessages: VisibilityRoleMessages = { ...(cur.roleMessages || {}) };
@@ -476,6 +490,7 @@ export function AdminVisibilityPanel({
   };
 
   const handleResetMessages = (section: VisibilitySectionKey) => {
+    if (writeDisabled) return;
     const def = DEFAULT_VISIBILITY_MESSAGES[section];
     patchLocal(section, (cur) => ({
       ...cur,
@@ -489,6 +504,44 @@ export function AdminVisibilityPanel({
       lang === "zh"
         ? "已重設為預設中英文提示詞並清除覆寫（請按儲存套用）"
         : "Reset to default bilingual messages and cleared overrides (click Save to apply)",
+      "ok"
+    );
+  };
+
+  const handleCopyTerminalSettings = (
+    sourceKey: "install_sync_macos" | "install_sync_windows",
+    targetKey: "install_sync_macos" | "install_sync_windows"
+  ) => {
+    if (writeDisabled) return;
+    const src = sections.find((s) => s.section === sourceKey);
+    const dst = sections.find((s) => s.section === targetKey);
+    if (!src || !dst || src.readOnly || dst.readOnly) return;
+
+    const clonedRoleMessages: VisibilityRoleMessages | undefined = src.roleMessages
+      ? Object.fromEntries(
+          Object.entries(src.roleMessages).map(([role, entry]) => [role, { ...entry }])
+        )
+      : undefined;
+
+    patchLocal(targetKey, (cur) => ({
+      ...cur,
+      enabled: src.enabled,
+      displayMode: src.displayMode,
+      hideMessage: Boolean(src.hideMessage),
+      allowedRoles: [...(src.allowedRoles || [])],
+      allowUserIds: [...(src.allowUserIds || [])],
+      denyUserIds: [...(src.denyUserIds || [])],
+      messageZh: src.messageZh,
+      messageEn: src.messageEn,
+      roleMessages: clonedRoleMessages
+    }));
+    setResetPendingMap((prev) => ({ ...prev, [targetKey]: Boolean(resetPendingMap[sourceKey]) }));
+    setExpandedMap((prev) => ({ ...prev, [targetKey]: true }));
+    const targetName = targetKey === "install_sync_windows" ? "Windows" : "macOS";
+    onToast(
+      lang === "zh"
+        ? `已將設定複製至 ${targetName}（已標記未儲存，可按「一次儲存全部已修改版塊」）`
+        : `Copied settings to ${targetName} (marked Unsaved — click Save All Modified to apply)`,
       "ok"
     );
   };
@@ -638,6 +691,7 @@ export function AdminVisibilityPanel({
 
   const moveItemOrder = useCallback(
     (path: string, action: "up" | "down" | "top") => {
+      if (writeDisabled) return;
       const currentPaths = filteredPackItems.map((i) => i.path);
       const idx = currentPaths.indexOf(path);
       if (idx === -1) return;
@@ -651,7 +705,7 @@ export function AdminVisibilityPanel({
       else setCustomOrderRps(next);
       announceOrderPosition(path, next);
     },
-    [filteredPackItems, itemFilterKind, announceOrderPosition]
+    [writeDisabled, filteredPackItems, itemFilterKind, announceOrderPosition]
   );
 
   const cancelItemDrag = useCallback(() => {
@@ -802,6 +856,7 @@ export function AdminVisibilityPanel({
   };
 
   const addCategory = () => {
+    if (writeDisabled) return;
     const zh = newCatZh.trim();
     const en = newCatEn.trim();
     if (!zh && !en) return;
@@ -827,10 +882,12 @@ export function AdminVisibilityPanel({
   };
 
   const renameCategory = (id: string, field: "nameZh" | "nameEn", value: string) => {
+    if (writeDisabled) return;
     setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, [field]: value } : c)));
   };
 
   const moveCategoryOrder = (id: string, dir: -1 | 1) => {
+    if (writeDisabled) return;
     setCategories((prev) => {
       const idx = prev.findIndex((c) => c.id === id);
       if (idx === -1) return prev;
@@ -844,6 +901,7 @@ export function AdminVisibilityPanel({
   };
 
   const removeCategory = (id: string) => {
+    if (writeDisabled) return;
     setCategories((prev) => prev.filter((c) => c.id !== id).map((c, i) => ({ ...c, order: i })));
     setPackItems((prev) =>
       prev.map((it) => (it.categoryId === id ? { ...it, categoryId: "" } : it))
@@ -921,6 +979,7 @@ export function AdminVisibilityPanel({
     itemPath: string,
     updater: (cur: AdminPackItemVisibilityEntry) => AdminPackItemVisibilityEntry
   ) => {
+    if (writeDisabled) return;
     setPackItems((prev) => prev.map((it) => (it.path === itemPath ? updater(it) : it)));
   };
 
@@ -966,7 +1025,7 @@ export function AdminVisibilityPanel({
     <button
       type="button"
       className="btn btn-sm btn-primary btn-nowrap"
-      disabled={dirtySections.length === 0 || batchSaving || writeDisabled}
+      disabled={writeDisabled || dirtySections.length === 0 || batchSaving}
       onClick={() => void handleBatchSaveAll()}
     >
       <CheckIcon size={13} />
@@ -975,9 +1034,17 @@ export function AdminVisibilityPanel({
           ? lang === "zh"
             ? "批次儲存中..."
             : "Saving all..."
-          : lang === "zh"
-            ? `一次儲存全部已修改版塊 (${dirtySections.length})`
-            : `Save All Modified (${dirtySections.length})`}
+          : isOffline
+            ? lang === "zh"
+              ? "離線中（已暫停）"
+              : "Offline (Paused)"
+            : isPreviewing
+              ? lang === "zh"
+                ? "預覽中（已停用）"
+                : "Preview (Read-Only)"
+              : lang === "zh"
+                ? `一次儲存全部已修改版塊 (${dirtySections.length})`
+                : `Save All Modified (${dirtySections.length})`}
       </span>
     </button>
   );
@@ -1116,6 +1183,7 @@ export function AdminVisibilityPanel({
                       </summary>
 
                       <div className="vis-sub-body stack-sm">
+                        <fieldset className="vis-fieldset" disabled={writeDisabled}>
                         <div className="vis-enable-row">
                           <label className="vis-switch-label">
                             <span className="muted-sm">{lang === "zh" ? "開啟遮蓋" : "Enable Mask"}</span>
@@ -1439,8 +1507,38 @@ export function AdminVisibilityPanel({
                             )}
                           </>
                         )}
+                        </fieldset>
                       </div>
                     </details>
+
+                    {(item.section === "install_sync_macos" || item.section === "install_sync_windows") && (() => {
+                      const sourceKey: "install_sync_macos" | "install_sync_windows" = item.section;
+                      const targetKey: "install_sync_macos" | "install_sync_windows" =
+                        sourceKey === "install_sync_macos" ? "install_sync_windows" : "install_sync_macos";
+                      const targetItem = sections.find((s) => s.section === targetKey);
+                      if (!targetItem || targetItem.readOnly) return null;
+                      return (
+                        <div className="vis-copy-os-row">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-secondary btn-nowrap"
+                            disabled={writeDisabled}
+                            onClick={() => handleCopyTerminalSettings(sourceKey, targetKey)}
+                          >
+                            <CopyIcon size={12} />
+                            <span>
+                              {item.section === "install_sync_macos"
+                                ? lang === "zh"
+                                  ? "複製設定至 Windows"
+                                  : "Copy to Windows"
+                                : lang === "zh"
+                                  ? "複製設定至 macOS"
+                                  : "Copy to macOS"}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     <div className="vis-admin-footer">
                       <span className="muted-xs">
@@ -1665,6 +1763,7 @@ export function AdminVisibilityPanel({
           </div>
         </div>
 
+        <fieldset className="vis-fieldset" disabled={writeDisabled}>
         <div className="field-grid-2">
           <div className="field">
             <label htmlFor="pack-sort-mode">{lang === "zh" ? "前台清單排列模式" : "Public List Sort Mode"}</label>
@@ -1846,6 +1945,7 @@ export function AdminVisibilityPanel({
             </div>
           </div>
         </details>
+        </fieldset>
 
         <div className="seg-control seg-sm" role="tablist" aria-label={lang === "zh" ? "項目類型" : "Item kind"}>
           <button
@@ -1951,6 +2051,7 @@ export function AdminVisibilityPanel({
                   </summary>
 
                   <div className="vis-admin-body stack-sm">
+                    <fieldset className="vis-fieldset" disabled={writeDisabled}>
                     {/* Unified Inventory Controls: Category Assignment & Quick Actions */}
                     <div className="item-unified-controls">
                       <label className="field" style={{ maxWidth: 260 }}>
@@ -2331,6 +2432,7 @@ export function AdminVisibilityPanel({
                         </div>
                       </div>
                     )}
+                    </fieldset>
 
                     <div className="vis-admin-footer">
                       <span className="muted-xs">

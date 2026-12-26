@@ -7,9 +7,25 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.6.1";
+export const CURRENT_PORTAL_VERSION = "v1.6.2";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.6.2",
+    date: "2026-12",
+    titleZh: "深色磨砂終端機鎖定卡、預覽唯讀徹底鎖實與雙系統設定一鍵複製",
+    titleEn: "Dark Frosted Terminal Lock Cards, Strict Preview Read-Only & Copy OS Settings",
+    itemsZh: [
+      "macOS／Windows 終端機指令框於提示鎖定時改為深色磨砂風格，保留原本深色背景與頂部系統標題列，隱藏「一鍵複製」按鈕並改以低調「已鎖定」徽章呈現；下方指令與教學區渲染為深色模糊假骨架與高對比鎖頭圖示（相容空白純鎖頭模式與自訂雙語提示文字）。雙格合併鎖定卡亦套用一致深色磨砂風格。",
+      "修復 View As 預覽模式（及離線模式）下，可見度面板內開關、勾選框、輸入框仍可編輯導致「一次儲存全部已修改版塊」按鈕亮起的問題；改以 fieldset disabled 與寫入函式雙重防護，統一停用所有批次／單張／合併設定儲存、重設與表單控制項，維持完全唯讀。",
+      "於 macOS 與 Windows 終端機指令框展開區新增「複製設定至 Windows／macOS」小按鈕，一鍵同步遮蓋開關、顯示模式、放行身份組、成員例外、提示文字與 hideMessage 至另一系統，並標記為未儲存供一鍵儲存。"
+    ],
+    itemsEn: [
+      "Redesigned locked macOS/Windows terminal command boxes with a dark frosted style matching the terminal background: keeps the OS header bar, replaces the Copy button with a subtle Locked badge, and renders a dark blurred skeleton with a high-contrast lock icon (compatible with blank hideMessage mode and custom bilingual notices). Merged dual-OS lock cards share the same dark frosted theme.",
+      "Fixed View As preview (and offline) read-only locking in AdminVisibilityPanel so toggles, checkboxes, inputs, resets, and all save buttons (including Save All Modified) are strictly disabled via both fieldset disabled and mutator guards.",
+      "Added a Copy to Windows / Copy to macOS button inside each terminal subsection to copy mask state, display mode, allowed roles, member exceptions, notices, and hideMessage to the other OS in one click (marking it unsaved for quick batch save)."
+    ]
+  },
   {
     version: "v1.6.1",
     date: "2026-12",

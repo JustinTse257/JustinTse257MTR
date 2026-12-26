@@ -20,6 +20,7 @@ import {
   ExternalLinkIcon,
   HelpCircleIcon,
   InfoTipIcon,
+  LockIcon,
   RefreshIcon,
   ServerIcon,
   WindowsIcon
@@ -386,13 +387,16 @@ export function PublicHome({
                 if (macNotice && winNotice && terminalMerge?.enabled) {
                   const bothBlank = Boolean(macNotice.hideMessage && winNotice.hideMessage);
                   return (
-                    <VisibilityNoticeOverlay
-                      lang={lang}
-                      hideMessage={bothBlank}
-                      messageZh={bothBlank ? "" : terminalMerge.messageZh}
-                      messageEn={bothBlank ? "" : terminalMerge.messageEn}
-                      variant="commands"
-                    />
+                    <div className="cmd-card-locked-merged">
+                      <VisibilityNoticeOverlay
+                        lang={lang}
+                        theme="dark"
+                        hideMessage={bothBlank}
+                        messageZh={bothBlank ? "" : terminalMerge.messageZh}
+                        messageEn={bothBlank ? "" : terminalMerge.messageEn}
+                        variant="commands"
+                      />
+                    </div>
                   );
                 }
 
@@ -401,13 +405,26 @@ export function PublicHome({
                   <div className="install-grid" style={singleVisible ? { gridTemplateColumns: "1fr" } : undefined}>
                     {!macHidden &&
                       (macNotice ? (
-                        <VisibilityNoticeOverlay
-                          lang={lang}
-                          hideMessage={macNotice.hideMessage}
-                          messageZh={macNotice.messageZh}
-                          messageEn={macNotice.messageEn}
-                          variant="card"
-                        />
+                        <div className="cmd-card cmd-card-locked">
+                          <div className="cmd-header">
+                            <span className="cmd-title">
+                              <AppleIcon size={16} />
+                              <span>{t.macInstallLabel}</span>
+                            </span>
+                            <span className="cmd-locked-badge">
+                              <LockIcon size={12} aria-hidden="true" />
+                              <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                            </span>
+                          </div>
+                          <VisibilityNoticeOverlay
+                            lang={lang}
+                            theme="dark"
+                            hideMessage={macNotice.hideMessage}
+                            messageZh={macNotice.messageZh}
+                            messageEn={macNotice.messageEn}
+                            variant="terminal"
+                          />
+                        </div>
                       ) : (
                         <div className="cmd-card">
                           <div className="cmd-header">
@@ -442,13 +459,26 @@ export function PublicHome({
 
                     {!winHidden &&
                       (winNotice ? (
-                        <VisibilityNoticeOverlay
-                          lang={lang}
-                          hideMessage={winNotice.hideMessage}
-                          messageZh={winNotice.messageZh}
-                          messageEn={winNotice.messageEn}
-                          variant="card"
-                        />
+                        <div className="cmd-card cmd-card-locked">
+                          <div className="cmd-header">
+                            <span className="cmd-title">
+                              <WindowsIcon size={15} />
+                              <span>{t.winInstallLabel}</span>
+                            </span>
+                            <span className="cmd-locked-badge">
+                              <LockIcon size={12} aria-hidden="true" />
+                              <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                            </span>
+                          </div>
+                          <VisibilityNoticeOverlay
+                            lang={lang}
+                            theme="dark"
+                            hideMessage={winNotice.hideMessage}
+                            messageZh={winNotice.messageZh}
+                            messageEn={winNotice.messageEn}
+                            variant="terminal"
+                          />
+                        </div>
                       ) : (
                         <div className="cmd-card">
                           <div className="cmd-header">

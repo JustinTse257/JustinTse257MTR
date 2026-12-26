@@ -8,7 +8,8 @@ interface VisibilityNoticeOverlayProps {
   hideMessage?: boolean;
   messageZh: string;
   messageEn: string;
-  variant?: "card" | "commands" | "grid" | "board" | "maintenance";
+  variant?: "card" | "terminal" | "commands" | "grid" | "board" | "maintenance";
+  theme?: "light" | "dark";
   action?: React.ReactNode;
 }
 
@@ -25,11 +26,25 @@ export function VisibilityNoticeOverlay({
   messageZh,
   messageEn,
   variant = "card",
+  theme = "light",
   action
 }: VisibilityNoticeOverlayProps) {
   const message = hideMessage ? "" : lang === "zh" ? messageZh || messageEn : messageEn || messageZh;
 
   const renderDecorativeSkeleton = () => {
+    if (variant === "terminal") {
+      return (
+        <div className="vis-skel-block vis-skel-terminal">
+          <span className="vis-skel-code" />
+          <div className="vis-skel-row">
+            <span className="vis-skel-bar vis-skel-w-60" />
+            <span className="vis-skel-bar vis-skel-w-25" />
+          </div>
+          <span className="vis-skel-bar vis-skel-w-75" />
+        </div>
+      );
+    }
+
     if (variant === "commands") {
       return (
         <div className="vis-skel-grid-2">
@@ -121,7 +136,9 @@ export function VisibilityNoticeOverlay({
   };
 
   return (
-    <div className={`vis-lock-shell vis-lock-shell-${variant}`}>
+    <div
+      className={`vis-lock-shell vis-lock-shell-${variant} ${theme === "dark" ? "vis-lock-shell-dark" : ""}`}
+    >
       {/* Purely decorative blurred skeleton layer — zero real data, non-interactive */}
       <div className="vis-skel-backdrop" aria-hidden="true" {...({ inert: "" } as Record<string, string>)}>
         {renderDecorativeSkeleton()}
@@ -130,7 +147,7 @@ export function VisibilityNoticeOverlay({
       {/* Glassmorphism foreground lock card */}
       <div className="vis-glass-overlay">
         <div
-          className={`vis-glass-card ${!message && !title ? "vis-glass-card-blank" : ""}`}
+          className={`vis-glass-card ${theme === "dark" ? "vis-glass-card-dark" : ""} ${!message && !title ? "vis-glass-card-blank" : ""}`}
           role="status"
           aria-live="polite"
           aria-label={!message && !title ? (lang === "zh" ? "內容已鎖定" : "Content locked") : undefined}

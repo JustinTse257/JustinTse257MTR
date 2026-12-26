@@ -384,7 +384,7 @@ describe("v1.5.1 UI Precision, Drag Handle Sorting & Compliance", () => {
   });
 
   it("updates changelog to v1.6.0 while retaining v1.5.1 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.1");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.2");
     const v151 = PORTAL_CHANGELOG.find((r) => r.version === "v1.5.1");
     expect(v151).toBeDefined();
     expect(v151!.itemsZh.length).toBeGreaterThanOrEqual(3);
