@@ -136,7 +136,7 @@ jobs:
               is_mod = pw_path.replace("\\", "/").startswith("mods/")
               cur_side = get_pw_side(pw_path)
               if is_mod and optional and cur_side not in ("client", "both"):
-              raise ValueError(f"Only side='client' or 'both' mods can be optional (got side={cur_side!r} for {pw_path})")
+                  raise ValueError(f"Only side='client' or 'both' mods can be optional (got side={cur_side!r} for {pw_path})")
               text = open(pw_path, "r", encoding="utf-8").read()
               # Strip existing [option] section cleanly (until next [section] header or EOF)
               cleaned = re.sub(r'(?ms)(?:^|\n)\[option\]\n.*?(?=\n\[[^\]]+\]|\Z)', '', text).rstrip() + "\n"
