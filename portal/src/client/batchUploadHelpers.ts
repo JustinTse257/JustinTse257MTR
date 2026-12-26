@@ -19,7 +19,7 @@ export interface BatchUploadRow {
   inspect: ModJarInspectSuccess | ResourcePackZipInspectSuccess;
   sha512: string;
   // Type-isolated fields
-  jarSide: "both" | "client";
+  jarSide: "both" | "client" | "server";
   jarInstallMode: "auto" | "direct";
   rpMode: "auto" | "optional";
   // Common fields
@@ -45,7 +45,7 @@ export interface BatchUploadRow {
 }
 
 export interface BatchUploadDefaults {
-  jarSide: "both" | "client";
+  jarSide: "both" | "client" | "server";
   jarInstallMode: "auto" | "direct";
   rpMode: "auto" | "optional";
   isOptional: boolean;

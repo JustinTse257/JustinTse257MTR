@@ -105,7 +105,7 @@ export function SuggestionsView({
   const [targetName, setTargetName] = useState("");
   const [targetUrl, setTargetUrl] = useState("");
   const [selectedModPath, setSelectedModPath] = useState("");
-  const [suggestedSide, setSuggestedSide] = useState<"both" | "client" | "unknown">("unknown");
+  const [suggestedSide, setSuggestedSide] = useState<"both" | "client" | "server" | "unknown">("unknown");
   const [suggestedOptional, setSuggestedOptional] = useState(false);
   const [suggestedRpMode, setSuggestedRpMode] = useState<"admin" | "auto" | "optional">("admin");
   const [notes, setNotes] = useState("");
@@ -341,12 +341,15 @@ export function SuggestionsView({
     setTargetName(hit.title);
     setTargetUrl(hit.latestVersionUrl || hit.pageUrl);
     if (reqType === "mod") {
-      if (hit.serverSide === "required") {
-        setSuggestedSide("both");
+      if (hit.clientSide === "unsupported" && hit.serverSide !== "unsupported") {
+        setSuggestedSide("server");
         setSuggestedOptional(false);
-      } else if (hit.serverSide === "unsupported") {
+      } else if (hit.serverSide === "unsupported" && hit.clientSide !== "unsupported") {
         setSuggestedSide("client");
         setSuggestedOptional(true);
+      } else if (hit.serverSide === "required" || hit.clientSide === "required") {
+        setSuggestedSide("both");
+        setSuggestedOptional(false);
       } else {
         setSuggestedSide("unknown");
         setSuggestedOptional(false);
@@ -387,6 +390,12 @@ export function SuggestionsView({
       if (inspected.environment === "client") {
         setSuggestedSide("client");
         setSuggestedOptional(true);
+      } else if (inspected.environment === "server") {
+        setSuggestedSide("server");
+        setSuggestedOptional(false);
+      } else if (inspected.environment === "*") {
+        setSuggestedSide("both");
+        setSuggestedOptional(false);
       }
       const autoNote = [
         inspected.version ? `v${inspected.version}` : "",
@@ -1031,7 +1040,26 @@ export function SuggestionsView({
 
                 {reqType === "mod" && (
                   <div className="field">
-                    <span>{lang === "zh" ? "模組安裝環境判定" : "Mod Environment"}</span>
+                    <label htmlFor="suggest-side-select">
+                      {lang === "zh" ? "模組安裝環境（端點）" : "Mod Side / Environment"}
+                    </label>
+                    <select
+                      id="suggest-side-select"
+                      className="input"
+                      value={suggestedSide}
+                      onChange={(e) => {
+                        const next = e.target.value as "both" | "client" | "server" | "unknown";
+                        setSuggestedSide(next);
+                        setSuggestedOptional(next === "client");
+                      }}
+                    >
+                      <option value="unknown">
+                        {lang === "zh" ? "待管理員確認（不確定）" : "Pending admin verification (Unsure)"}
+                      </option>
+                      <option value="both">{t.sideBoth}</option>
+                      <option value="client">{t.sideClient}</option>
+                      <option value="server">{t.sideServer}</option>
+                    </select>
                     {suggestedSide === "both" ? (
                       <div className="alert alert-warn">
                         <strong>
@@ -1040,10 +1068,18 @@ export function SuggestionsView({
                             : "Client & Server required (must sync with server; cannot be optional)"}
                         </strong>
                       </div>
+                    ) : suggestedSide === "server" ? (
+                      <div className="alert alert-info">
+                        <strong>
+                          {lang === "zh"
+                            ? "僅安裝於伺服器端（免玩家下載；packwiz-installer 同步時會自動跳過，不可設為可選）"
+                            : "Server-only mod (skipped by packwiz-installer so players do not download it; cannot be optional)"}
+                        </strong>
+                      </div>
                     ) : suggestedSide === "client" ? (
                       <div className="stack-sm">
                         <span className="badge badge-client">
-                          {lang === "zh" ? "客戶端模組（自動判定）" : "Client Mod (auto-detected)"}
+                          {lang === "zh" ? "客戶端模組" : "Client Mod"}
                         </span>
                         <label htmlFor="suggest-install-mode" className="muted-sm">
                           {t.installModeLabel}
@@ -1061,8 +1097,8 @@ export function SuggestionsView({
                     ) : (
                       <span className="muted-sm">
                         {lang === "zh"
-                          ? "待管理員確認（從上方 Modrinth 搜尋選取將自動判定客戶端／客戶端及伺服器端）"
-                          : "Pending admin verification (picking from Modrinth search auto-detects side)"}
+                          ? "從上方 Modrinth 搜尋選取或上傳 .jar 將自動判定客戶端／雙端／僅伺服器端，亦可手動選擇。"
+                          : "Picking from Modrinth search or uploading a .jar auto-detects client / both / server, or choose manually."}
                       </span>
                     )}
                   </div>

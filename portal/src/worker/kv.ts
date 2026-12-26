@@ -1,5 +1,5 @@
 import type { PublicUser, UserStatus } from "../shared/types";
-import { getInitials, hashPassword, pickAvatarColor } from "./crypto";
+import { getInitials, hashPassword, pickAvatarColor, verifyPassword } from "./crypto";
 import type { AdminProfileRecord, ItemDescriptionOverride, StoredUserRecord } from "./types";
 
 const USERS_INDEX_KEY = "users:index";
@@ -25,7 +25,8 @@ export function toPublicUser(rec: StoredUserRecord): PublicUser {
     createdAt: rec.createdAt,
     avatarColor: rec.avatarColor,
     initials: getInitials(rec.displayName),
-    avatarDataUrl: rec.avatarDataUrl
+    avatarDataUrl: rec.avatarDataUrl,
+    ...(rec.mustChangePassword ? { mustChangePassword: true } : {})
   };
 }
 
@@ -163,7 +164,13 @@ export async function listAllUsers(kv: KVNamespace): Promise<StoredUserRecord[]>
 export async function createMemberUser(
   kv: KVNamespace,
   displayName: string,
-  password: string
+  password: string,
+  options?: {
+    role?: "member" | "admin";
+    status?: UserStatus;
+    mustChangePassword?: boolean;
+    avatarColor?: string;
+  }
 ): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
   const check = validateDisplayName(displayName, false);
   if (!check.ok) {
@@ -173,12 +180,23 @@ export async function createMemberUser(
     return { ok: false, status: 400, error: "密碼長度須至少 6 個字元 / Password must be at least 6 characters." };
   }
 
+  let avatarColor = "";
+  if (options?.avatarColor !== undefined) {
+    const colorCheck = validateAvatarColor(options.avatarColor);
+    if (!colorCheck.ok) return { ok: false, status: 400, error: colorCheck.error };
+    avatarColor = colorCheck.value;
+  }
+
   const norm = normalizeDisplayName(check.value);
   const existingId = await kv.get(`${NAME_KEY_PREFIX}${norm}`);
   const adminProfile = await getAdminProfile(kv);
   if (existingId || normalizeDisplayName(adminProfile.displayName) === norm) {
     return { ok: false, status: 409, error: "此顯示名稱已被註冊，請換另一個名稱 / Display name is already taken." };
   }
+
+  const status: UserStatus = options?.status || "pending";
+  const role: "member" | "admin" =
+    options?.role === "admin" && status === "approved" ? "admin" : "member";
 
   const id = crypto.randomUUID();
   const { hash, salt, iterations } = await hashPassword(password);
@@ -190,11 +208,12 @@ export async function createMemberUser(
     passwordHash: hash,
     passwordSalt: salt,
     passwordIterations: iterations,
-    role: "member",
-    status: "pending",
+    role,
+    status,
     createdAt: now,
     updatedAt: now,
-    avatarColor: pickAvatarColor(norm)
+    avatarColor: avatarColor || pickAvatarColor(norm),
+    ...(options?.mustChangePassword ? { mustChangePassword: true } : {})
   };
 
   const ids = await getUserIds(kv);
@@ -446,7 +465,8 @@ export async function setCustomDescription(
 export async function resetMemberPassword(
   kv: KVNamespace,
   id: string,
-  newPassword: string
+  newPassword: string,
+  options?: { mustChangePassword?: boolean }
 ): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
   if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
     return { ok: false, status: 400, error: "新密碼須至少 6 個字元 / New password must be at least 6 characters." };
@@ -456,15 +476,182 @@ export async function resetMemberPassword(
     return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
   }
   const { hash, salt, iterations } = await hashPassword(newPassword);
+  const nextMustChange =
+    options?.mustChangePassword !== undefined ? Boolean(options.mustChangePassword) : Boolean(existing.mustChangePassword);
   const updated: StoredUserRecord = {
     ...existing,
     passwordHash: hash,
     passwordSalt: salt,
     passwordIterations: iterations,
+    mustChangePassword: nextMustChange || undefined,
     updatedAt: new Date().toISOString()
   };
   await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
   return { ok: true, user: updated };
+}
+
+export async function changeMemberPassword(
+  kv: KVNamespace,
+  id: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
+  if (typeof currentPassword !== "string" || !currentPassword) {
+    return { ok: false, status: 400, error: "請輸入目前密碼 / Current password is required." };
+  }
+  if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
+    return { ok: false, status: 400, error: "新密碼須至少 6 個字元 / New password must be at least 6 characters." };
+  }
+  const existing = await getUserById(kv, id);
+  if (!existing) {
+    return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
+  }
+  const valid = await verifyPassword(
+    currentPassword,
+    existing.passwordHash,
+    existing.passwordSalt,
+    existing.passwordIterations
+  );
+  if (!valid) {
+    return { ok: false, status: 401, error: "目前密碼不正確 / Current password is incorrect." };
+  }
+  const { hash, salt, iterations } = await hashPassword(newPassword);
+  const updated: StoredUserRecord = {
+    ...existing,
+    passwordHash: hash,
+    passwordSalt: salt,
+    passwordIterations: iterations,
+    mustChangePassword: undefined,
+    updatedAt: new Date().toISOString()
+  };
+  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  return { ok: true, user: updated };
+}
+
+export async function ownerUpdateMemberUser(
+  kv: KVNamespace,
+  id: string,
+  patch: {
+    displayName?: string;
+    avatarColor?: string;
+    avatarDataUrl?: string | null;
+    role?: "member" | "admin";
+    status?: UserStatus;
+    newPassword?: string;
+    mustChangePassword?: boolean;
+  }
+): Promise<{ ok: true; user: StoredUserRecord; changedFields: string[] } | { ok: false; status: number; error: string }> {
+  const existing = await getUserById(kv, id);
+  if (!existing) {
+    return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
+  }
+
+  const changedFields: string[] = [];
+
+  let nextName = existing.displayName;
+  let nextNorm = existing.normalizedName;
+  if (patch.displayName !== undefined) {
+    const nameCheck = validateDisplayName(patch.displayName, false);
+    if (!nameCheck.ok) return { ok: false, status: 400, error: nameCheck.error };
+    nextName = nameCheck.value;
+    nextNorm = normalizeDisplayName(nextName);
+    if (nextNorm !== existing.normalizedName) {
+      const takenById = await kv.get(`${NAME_KEY_PREFIX}${nextNorm}`);
+      const adminProfile = await getAdminProfile(kv);
+      if ((takenById && takenById !== id) || normalizeDisplayName(adminProfile.displayName) === nextNorm) {
+        return { ok: false, status: 409, error: "此顯示名稱已被使用，請換另一個名稱 / Display name is already taken." };
+      }
+      changedFields.push("displayName");
+    } else if (nextName !== existing.displayName) {
+      changedFields.push("displayName");
+    }
+  }
+
+  let nextColor = existing.avatarColor;
+  if (patch.avatarColor !== undefined) {
+    const colorCheck = validateAvatarColor(patch.avatarColor);
+    if (!colorCheck.ok) return { ok: false, status: 400, error: colorCheck.error };
+    if (colorCheck.value !== existing.avatarColor) changedFields.push("avatarColor");
+    nextColor = colorCheck.value;
+  }
+
+  let nextAvatar = existing.avatarDataUrl;
+  if (patch.avatarDataUrl !== undefined) {
+    const avCheck = validateAvatarDataUrl(patch.avatarDataUrl);
+    if (!avCheck.ok) return { ok: false, status: 400, error: avCheck.error };
+    if (avCheck.value !== existing.avatarDataUrl) changedFields.push("avatarDataUrl");
+    nextAvatar = avCheck.value;
+  }
+
+  let nextStatus: UserStatus = existing.status;
+  if (patch.status !== undefined) {
+    if (patch.status !== "pending" && patch.status !== "approved" && patch.status !== "disabled") {
+      return { ok: false, status: 400, error: "無效狀態 / Invalid status." };
+    }
+    if (patch.status !== existing.status) changedFields.push("status");
+    nextStatus = patch.status;
+  }
+
+  let nextRole: "member" | "admin" = existing.role === "admin" ? "admin" : "member";
+  if (patch.role !== undefined) {
+    if (patch.role !== "member" && patch.role !== "admin") {
+      return { ok: false, status: 400, error: "無效角色設定 / Invalid role." };
+    }
+    nextRole = patch.role;
+  }
+  if (nextStatus === "disabled") {
+    nextRole = "member";
+  } else if (nextRole === "admin" && nextStatus !== "approved") {
+    return {
+      ok: false,
+      status: 400,
+      error: "僅可將已批核會員設為管理員 / Only approved members can be promoted to admin."
+    };
+  }
+  if (nextRole !== existing.role) changedFields.push("role");
+
+  let nextHash = existing.passwordHash;
+  let nextSalt = existing.passwordSalt;
+  let nextIter = existing.passwordIterations;
+  if (patch.newPassword !== undefined && patch.newPassword !== "") {
+    if (typeof patch.newPassword !== "string" || patch.newPassword.length < 6 || patch.newPassword.length > 128) {
+      return { ok: false, status: 400, error: "新密碼須至少 6 個字元 / New password must be at least 6 characters." };
+    }
+    const hashed = await hashPassword(patch.newPassword);
+    nextHash = hashed.hash;
+    nextSalt = hashed.salt;
+    nextIter = hashed.iterations;
+    changedFields.push("password");
+  }
+
+  let nextMustChange = Boolean(existing.mustChangePassword);
+  if (patch.mustChangePassword !== undefined) {
+    if (Boolean(patch.mustChangePassword) !== nextMustChange) changedFields.push("mustChangePassword");
+    nextMustChange = Boolean(patch.mustChangePassword);
+  }
+
+  const updated: StoredUserRecord = {
+    ...existing,
+    displayName: nextName,
+    normalizedName: nextNorm,
+    avatarColor: nextColor,
+    avatarDataUrl: nextAvatar,
+    role: nextRole,
+    status: nextStatus,
+    passwordHash: nextHash,
+    passwordSalt: nextSalt,
+    passwordIterations: nextIter,
+    mustChangePassword: nextMustChange || undefined,
+    updatedAt: new Date().toISOString()
+  };
+
+  const ops: Promise<unknown>[] = [kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
+  if (nextNorm !== existing.normalizedName) {
+    ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
+    ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
+  }
+  await Promise.all(ops);
+  return { ok: true, user: updated, changedFields };
 }
 
 export async function deleteMemberUser(kv: KVNamespace, id: string): Promise<boolean> {

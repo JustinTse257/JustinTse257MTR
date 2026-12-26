@@ -84,6 +84,16 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload)
     }),
+  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    req<{ ok: boolean; user: PublicUser }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  forgotPassword: (payload: { displayName: string }) =>
+    req<{ ok: boolean; messageZh: string; messageEn: string }>("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
   logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   getPack: (refresh = false) => req<PackInventory>(`/api/pack${refresh ? "?refresh=1" : ""}`),
@@ -130,7 +140,7 @@ export const api = {
     targetUrl?: string;
     modFile?: string;
     currentVersion?: string;
-    suggestedSide?: "both" | "client" | "unknown";
+    suggestedSide?: "both" | "client" | "server" | "unknown";
     suggestedOptional?: boolean;
     suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
@@ -183,6 +193,33 @@ export const api = {
   adminListAuditLogs: (offset = 0, limit = 20) =>
     req<import("../shared/types").AuditLogPageResponse>(`/api/admin/audit-logs?offset=${offset}&limit=${limit}`),
   adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
+  adminCreateUser: (payload: {
+    displayName: string;
+    password: string;
+    initialRole?: "pending" | "approved" | "admin";
+    mustChangePassword?: boolean;
+    avatarColor?: string;
+  }) =>
+    req<{ ok: boolean; user: PublicUser }>("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  adminEditUser: (
+    id: string,
+    payload: {
+      displayName?: string;
+      avatarColor?: string;
+      avatarDataUrl?: string | null;
+      role?: "member" | "admin";
+      status?: "pending" | "approved" | "disabled";
+      newPassword?: string;
+      mustChangePassword?: boolean;
+    }
+  ) =>
+    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
   adminApproveUser: (id: string) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   adminSetUserRole: (id: string, role: "member" | "admin") =>
@@ -195,10 +232,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ status })
     }),
-  adminResetPassword: (id: string, newPassword: string) =>
+  adminResetPassword: (id: string, newPassword: string, mustChangePassword?: boolean) =>
     req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {
       method: "POST",
-      body: JSON.stringify({ newPassword })
+      body: JSON.stringify({ newPassword, ...(mustChangePassword !== undefined ? { mustChangePassword } : {}) })
     }),
   adminDeleteUser: (id: string) =>
     req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -593,7 +630,7 @@ export const api = {
     name: string;
     sourceType?: import("../shared/types").DraftSourceType;
     url?: string;
-    side?: "both" | "client";
+    side?: "both" | "client" | "server";
     rpMode?: "auto" | "optional";
     optionDefault?: boolean;
     optionDescription?: string;
@@ -622,7 +659,7 @@ export const api = {
       name: string;
       url: string;
       sourceType: import("../shared/types").DraftSourceType;
-      side: "both" | "client";
+      side: "both" | "client" | "server";
       rpMode: "auto" | "optional";
       optionDefault: boolean;
       optionDescription: string;

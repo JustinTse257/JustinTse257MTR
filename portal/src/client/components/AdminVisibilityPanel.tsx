@@ -3,6 +3,7 @@ import type {
   AdminPackItemVisibilityEntry,
   AdminVisibilityItem,
   HighlightTone,
+  ItemHighlightBadge,
   Lang,
   PackCategory,
   PackInventory,
@@ -30,6 +31,7 @@ import {
   HIGHLIGHT_PRESETS
 } from "../../shared/visibilityDefaults";
 import { api } from "../api";
+import { suggestModCategoryId } from "../zipInspect";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -192,25 +194,87 @@ function serializeRuleComparable(
   });
 }
 
-function serializePackItemComparable(
+export function normalizeHighlightForDirtyCheck(
+  highlight?: ItemHighlightBadge | null
+): {
+  enabled: true;
+  tone: HighlightTone;
+  labelZh: string;
+  labelEn: string;
+  expireDays: number;
+} | null {
+  if (!highlight || !highlight.enabled) return null;
+  return {
+    enabled: true,
+    tone: highlight.tone || "info",
+    labelZh: highlight.labelZh?.trim() || "",
+    labelEn: highlight.labelEn?.trim() || "",
+    expireDays: highlight.expireDays || 0
+  };
+}
+
+export function serializePackItemComparable(
   item: AdminPackItemVisibilityEntry,
   roles: readonly VisibilityRole[]
 ): string {
   const base = serializeRuleComparable(item, roles);
-  const hl = item.highlight
-    ? {
-        enabled: Boolean(item.highlight.enabled),
-        tone: item.highlight.tone || "info",
-        labelZh: item.highlight.labelZh?.trim() || "",
-        labelEn: item.highlight.labelEn?.trim() || "",
-        expireDays: item.highlight.expireDays || 0
-      }
-    : null;
+  const hl = normalizeHighlightForDirtyCheck(item.highlight);
   return JSON.stringify({
     base,
     categoryId: item.categoryId || "",
     highlight: hl
   });
+}
+
+export function inferCategoryForPackItem(
+  entry: Pick<AdminPackItemVisibilityEntry, "path" | "name" | "kind" | "side">,
+  meta: {
+    filename?: string;
+    slug?: string;
+    descriptionZh?: string;
+    descriptionEn?: string;
+  } | null | undefined,
+  categories: readonly PackCategory[]
+): string | undefined {
+  const validIds = new Set(categories.map((c) => c.id));
+  const pickValid = (id: string | undefined) => (id && validIds.has(id) ? id : undefined);
+
+  const combinedText = [
+    entry.name,
+    entry.path,
+    meta?.filename || "",
+    meta?.slug || "",
+    meta?.descriptionZh || "",
+    meta?.descriptionEn || ""
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (entry.kind === "mod") {
+    const inferred = suggestModCategoryId({
+      modId: meta?.slug || entry.path,
+      name: `${entry.name} ${meta?.descriptionZh || ""} ${meta?.descriptionEn || ""}`.trim(),
+      environment: entry.side === "client" ? "client" : entry.side === "server" ? "server" : "*"
+    });
+    const valid = pickValid(inferred);
+    if (valid) return valid;
+    if (entry.side === "client") {
+      return pickValid("performance") || pickValid("utility");
+    }
+    return pickValid("utility");
+  }
+
+  // Resource pack heuristics matching DEFAULT_PACK_CATEGORIES
+  if (/(train|vehicle|sp1900|k-train|c-train|q-train|m-train|r-train|lrv|light\s*rail|bus|ferry|列車|載具|輕鐵|巴士)/i.test(combinedText)) {
+    return pickValid("mtr-vehicles") || pickValid("mtr-core");
+  }
+  if (/(sign|station|decor|billboard|pisp|announcement|mtr|rail|metro|港鐵|車站|站牌|裝飾|報站|路線)/i.test(combinedText)) {
+    return pickValid("mtr-decor") || pickValid("mtr-core");
+  }
+  if (/(shader|iris|sodium|fps|optim|performance|優化|光影)/i.test(combinedText)) {
+    return pickValid("performance") || pickValid("general-pack");
+  }
+  return pickValid("general-pack") || pickValid("utility");
 }
 
 export function buildVisibilitySummary(
@@ -353,6 +417,9 @@ export function AdminVisibilityPanel({
   }));
   const [savingSugSettings, setSavingSugSettings] = useState(false);
   const [savingDisplaySettings, setSavingDisplaySettings] = useState(false);
+  const [savedTerminalMergeSnap, setSavedTerminalMergeSnap] = useState<string>("");
+  const [savedSugSnap, setSavedSugSnap] = useState<string>("");
+  const [savedDisplaySnap, setSavedDisplaySnap] = useState<string>("");
   const [savingItemPath, setSavingItemPath] = useState<string | null>(null);
   const [itemResetPending, setItemResetPending] = useState<Record<string, boolean>>({});
   const [itemMemberPicker, setItemMemberPicker] = useState<Record<string, string>>({});
@@ -414,6 +481,73 @@ export function AdminVisibilityPanel({
     [availableRoles]
   );
 
+  const serializeTerminalMergeSnap = useCallback(
+    (enabled: boolean, zh: string, en: string) =>
+      JSON.stringify({
+        enabled: Boolean(enabled),
+        zh: (zh || "").trim(),
+        en: (en || "").trim()
+      }),
+    []
+  );
+
+  const serializeSugSnap = useCallback(
+    (s: SuggestionBoardSettings) =>
+      JSON.stringify({
+        allowSubmitRoles: [...(s.allowSubmitRoles || [])].sort(),
+        blockedMessageZh: (s.blockedMessageZh || "").trim(),
+        blockedMessageEn: (s.blockedMessageEn || "").trim(),
+        blockedShowAuthButtons: Boolean(s.blockedShowAuthButtons),
+        anonymizeRoles: [...(s.anonymizeRoles || [])].sort()
+      }),
+    []
+  );
+
+  const serializeDisplaySnap = useCallback(
+    (params: {
+      sortMode: PackSortMode;
+      mergeAdjacentLocked: boolean;
+      mergedTemplateZh: string;
+      mergedTemplateEn: string;
+      pinnedNoticeMods: PinnedNoticeBanner;
+      pinnedNoticeRps: PinnedNoticeBanner;
+      customOrderMods: string[];
+      customOrderRps: string[];
+      categories: readonly PackCategory[];
+    }) =>
+      JSON.stringify({
+        sortMode: params.sortMode,
+        mergeAdjacentLocked: Boolean(params.mergeAdjacentLocked),
+        mergedTemplateZh: params.mergedTemplateZh.trim(),
+        mergedTemplateEn: params.mergedTemplateEn.trim(),
+        pinnedNoticeMods: params.pinnedNoticeMods.enabled
+          ? {
+              enabled: true,
+              tone: params.pinnedNoticeMods.tone,
+              messageZh: params.pinnedNoticeMods.messageZh.trim(),
+              messageEn: params.pinnedNoticeMods.messageEn.trim()
+            }
+          : null,
+        pinnedNoticeRps: params.pinnedNoticeRps.enabled
+          ? {
+              enabled: true,
+              tone: params.pinnedNoticeRps.tone,
+              messageZh: params.pinnedNoticeRps.messageZh.trim(),
+              messageEn: params.pinnedNoticeRps.messageEn.trim()
+            }
+          : null,
+        customOrderMods: params.customOrderMods,
+        customOrderRps: params.customOrderRps,
+        categories: params.categories.map((c, i) => ({
+          id: c.id,
+          nameZh: c.nameZh.trim(),
+          nameEn: c.nameEn.trim(),
+          order: i
+        }))
+      }),
+    []
+  );
+
   const loadVisibility = useCallback(async () => {
     setLoading(true);
     try {
@@ -427,25 +561,28 @@ export function AdminVisibilityPanel({
       setSavedSnapshots(snapshotAll(list));
       setResetPendingMap({});
       if (pdRes) {
+        const nextMergedZh = pdRes.mergedLockedTemplateZh || "{count} 個籌備中項目";
+        const nextMergedEn = pdRes.mergedLockedTemplateEn || "{count} items in preparation";
+        const nextTermEnabled = Boolean(pdRes.mergeInstallTerminalLocks);
+        const nextTermZh = pdRes.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+        const nextTermEn = pdRes.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+        const nextNoticeMods = pdRes.pinnedNoticeMods || { enabled: false, tone: "info", messageZh: "", messageEn: "" };
+        const nextNoticeRps = pdRes.pinnedNoticeRps || { enabled: false, tone: "info", messageZh: "", messageEn: "" };
+        const nextOrderMods = pdRes.customOrderMods || [];
+        const nextOrderRps = pdRes.customOrderRps || [];
+        const nextCategories = Array.isArray(pdRes.categories) ? pdRes.categories : DEFAULT_PACK_CATEGORIES;
+
         setSortMode(pdRes.sortMode);
         setMergeAdjacentLocked(pdRes.mergeAdjacentLocked);
-        setMergedTemplateZh(pdRes.mergedLockedTemplateZh || "{count} 個籌備中項目");
-        setMergedTemplateEn(pdRes.mergedLockedTemplateEn || "{count} items in preparation");
-        setMergeInstallTerminalLocks(Boolean(pdRes.mergeInstallTerminalLocks));
-        setMergedInstallTerminalZh(
-          pdRes.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
-        );
-        setMergedInstallTerminalEn(
-          pdRes.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-        );
-        setPinnedNoticeMods(
-          pdRes.pinnedNoticeMods || { enabled: false, tone: "info", messageZh: "", messageEn: "" }
-        );
-        setPinnedNoticeRps(
-          pdRes.pinnedNoticeRps || { enabled: false, tone: "info", messageZh: "", messageEn: "" }
-        );
-        setCustomOrderMods(pdRes.customOrderMods || []);
-        setCustomOrderRps(pdRes.customOrderRps || []);
+        setMergedTemplateZh(nextMergedZh);
+        setMergedTemplateEn(nextMergedEn);
+        setMergeInstallTerminalLocks(nextTermEnabled);
+        setMergedInstallTerminalZh(nextTermZh);
+        setMergedInstallTerminalEn(nextTermEn);
+        setPinnedNoticeMods(nextNoticeMods);
+        setPinnedNoticeRps(nextNoticeRps);
+        setCustomOrderMods(nextOrderMods);
+        setCustomOrderRps(nextOrderRps);
         if (Array.isArray(pdRes.categories)) {
           setCategories(pdRes.categories);
         }
@@ -453,9 +590,24 @@ export function AdminVisibilityPanel({
         setPackItems(loadedItems);
         setSavedItemSnapshots(snapshotPackItems(loadedItems));
         setItemResetPending({});
+        setSavedTerminalMergeSnap(serializeTerminalMergeSnap(nextTermEnabled, nextTermZh, nextTermEn));
+        setSavedDisplaySnap(
+          serializeDisplaySnap({
+            sortMode: pdRes.sortMode,
+            mergeAdjacentLocked: pdRes.mergeAdjacentLocked,
+            mergedTemplateZh: nextMergedZh,
+            mergedTemplateEn: nextMergedEn,
+            pinnedNoticeMods: nextNoticeMods,
+            pinnedNoticeRps: nextNoticeRps,
+            customOrderMods: nextOrderMods,
+            customOrderRps: nextOrderRps,
+            categories: nextCategories
+          })
+        );
       }
       if (sugRes?.settings) {
         setSugSettings(sugRes.settings);
+        setSavedSugSnap(serializeSugSnap(sugRes.settings));
       }
     } catch (err) {
       if (typeof navigator === "undefined" || navigator.onLine) {
@@ -464,7 +616,7 @@ export function AdminVisibilityPanel({
     } finally {
       setLoading(false);
     }
-  }, [onToast, snapshotAll, snapshotPackItems]);
+  }, [onToast, serializeDisplaySnap, serializeSugSnap, serializeTerminalMergeSnap, snapshotAll, snapshotPackItems]);
 
   useEffect(() => {
     void loadVisibility();
@@ -1006,12 +1158,104 @@ export function AdminVisibilityPanel({
   );
   const dirtyItemKeySet = useMemo(() => new Set(dirtyPackItems.map((it) => it.path)), [dirtyPackItems]);
 
+  const isTerminalMergeDirty = useMemo(() => {
+    if (!savedTerminalMergeSnap) return false;
+    return (
+      serializeTerminalMergeSnap(mergeInstallTerminalLocks, mergedInstallTerminalZh, mergedInstallTerminalEn) !==
+      savedTerminalMergeSnap
+    );
+  }, [
+    mergeInstallTerminalLocks,
+    mergedInstallTerminalZh,
+    mergedInstallTerminalEn,
+    savedTerminalMergeSnap,
+    serializeTerminalMergeSnap
+  ]);
+
+  const isSugSettingsDirty = useMemo(() => {
+    if (!savedSugSnap) return false;
+    return serializeSugSnap(sugSettings) !== savedSugSnap;
+  }, [sugSettings, savedSugSnap, serializeSugSnap]);
+
+  const isDisplaySettingsDirty = useMemo(() => {
+    if (!savedDisplaySnap) return false;
+    return (
+      serializeDisplaySnap({
+        sortMode,
+        mergeAdjacentLocked,
+        mergedTemplateZh,
+        mergedTemplateEn,
+        pinnedNoticeMods,
+        pinnedNoticeRps,
+        customOrderMods,
+        customOrderRps,
+        categories
+      }) !== savedDisplaySnap
+    );
+  }, [
+    sortMode,
+    mergeAdjacentLocked,
+    mergedTemplateZh,
+    mergedTemplateEn,
+    pinnedNoticeMods,
+    pinnedNoticeRps,
+    customOrderMods,
+    customOrderRps,
+    categories,
+    savedDisplaySnap,
+    serializeDisplaySnap
+  ]);
+
+  const handleAutoInferCategories = () => {
+    if (writeDisabled) return;
+    let filledCount = 0;
+    setPackItems((prev) =>
+      prev.map((entry) => {
+        if (entry.readOnly || entry.categoryId) return entry;
+        const meta =
+          entry.kind === "mod" ? modByPath.get(entry.path) : rpByPath.get(entry.path);
+        const inferred = inferCategoryForPackItem(
+          entry,
+          meta
+            ? {
+                filename: meta.filename,
+                slug: "slug" in meta ? meta.slug : undefined,
+                descriptionZh: meta.descriptionZh,
+                descriptionEn: meta.descriptionEn
+              }
+            : null,
+          categories
+        );
+        if (!inferred) return entry;
+        filledCount += 1;
+        return { ...entry, categoryId: inferred };
+      })
+    );
+    if (filledCount > 0) {
+      onToast(
+        lang === "zh"
+          ? `已為 ${filledCount} 個未分類項目填入建議類別（尚未寫入，請檢視微調後按「一次儲存全部設定」生效）`
+          : `Auto-filled suggested categories for ${filledCount} uncategorized item(s). Review and click Save All to apply.`,
+        "ok"
+      );
+    } else {
+      onToast(
+        lang === "zh"
+          ? "目前所有可編輯項目均已有類別，無需自動推測"
+          : "All editable items already have a category assigned.",
+        "ok"
+      );
+    }
+  };
+
   const handleSaveSuggestionSettings = async () => {
     if (writeDisabled) return;
     setSavingSugSettings(true);
     try {
       const res = await api.adminUpdateSuggestionSettings(sugSettings);
+      const next = res.settings || sugSettings;
       if (res.settings) setSugSettings(res.settings);
+      setSavedSugSnap(serializeSugSnap(next));
       onVisibilityChanged();
       onToast(
         lang === "zh" ? "已儲存建議板自訂規則" : "Saved custom suggestions board rules",
@@ -1099,11 +1343,27 @@ export function AdminVisibilityPanel({
         },
         items: itemPayloads
       });
+      const nextCats = Array.isArray(res.settings?.categories) ? res.settings.categories : categories;
+      const nextNoticeMods = res.settings?.pinnedNoticeMods || pinnedNoticeMods;
+      const nextNoticeRps = res.settings?.pinnedNoticeRps || pinnedNoticeRps;
       if (Array.isArray(res.settings?.categories)) {
         setCategories(res.settings.categories);
       }
       if (res.settings?.pinnedNoticeMods) setPinnedNoticeMods(res.settings.pinnedNoticeMods);
       if (res.settings?.pinnedNoticeRps) setPinnedNoticeRps(res.settings.pinnedNoticeRps);
+      setSavedDisplaySnap(
+        serializeDisplaySnap({
+          sortMode,
+          mergeAdjacentLocked,
+          mergedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
+          mergedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
+          pinnedNoticeMods: nextNoticeMods,
+          pinnedNoticeRps: nextNoticeRps,
+          customOrderMods,
+          customOrderRps,
+          categories: nextCats
+        })
+      );
       if (Array.isArray(res.items)) {
         setPackItems(res.items);
         setSavedItemSnapshots(snapshotPackItems(res.items));
@@ -1138,15 +1398,21 @@ export function AdminVisibilityPanel({
         mergedInstallTerminalMessageEn:
           mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN
       });
+      const nextEnabled = res.settings ? Boolean(res.settings.mergeInstallTerminalLocks) : mergeInstallTerminalLocks;
+      const nextZh =
+        res.settings?.mergedInstallTerminalMessageZh ||
+        mergedInstallTerminalZh.trim() ||
+        DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+      const nextEn =
+        res.settings?.mergedInstallTerminalMessageEn ||
+        mergedInstallTerminalEn.trim() ||
+        DEFAULT_MERGED_INSTALL_TERMINAL_EN;
       if (res.settings) {
-        setMergeInstallTerminalLocks(Boolean(res.settings.mergeInstallTerminalLocks));
-        setMergedInstallTerminalZh(
-          res.settings.mergedInstallTerminalMessageZh || DEFAULT_MERGED_INSTALL_TERMINAL_ZH
-        );
-        setMergedInstallTerminalEn(
-          res.settings.mergedInstallTerminalMessageEn || DEFAULT_MERGED_INSTALL_TERMINAL_EN
-        );
+        setMergeInstallTerminalLocks(nextEnabled);
+        setMergedInstallTerminalZh(nextZh);
+        setMergedInstallTerminalEn(nextEn);
       }
+      setSavedTerminalMergeSnap(serializeTerminalMergeSnap(nextEnabled, nextZh, nextEn));
       onVisibilityChanged();
       onToast(
         lang === "zh"
@@ -1836,14 +2102,24 @@ export function AdminVisibilityPanel({
           </div>
         )}
 
-        <div className="vis-terminal-merge-card stack-sm" aria-labelledby="vis-terminal-merge-heading">
+        <div
+          className={`vis-terminal-merge-card stack-sm ${isTerminalMergeDirty ? "vis-admin-card-dirty" : ""}`}
+          aria-labelledby="vis-terminal-merge-heading"
+        >
           <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
             <div className="min-w-0">
-              <strong id="vis-terminal-merge-heading">
-                {lang === "zh"
-                  ? "雙系統終端機指令框合併鎖定卡"
-                  : "Merge Dual-OS Install Terminal Lock Cards"}
-              </strong>
+              <div className="row-gap wrap-row">
+                <strong id="vis-terminal-merge-heading">
+                  {lang === "zh"
+                    ? "雙系統終端機指令框合併鎖定卡"
+                    : "Merge Dual-OS Install Terminal Lock Cards"}
+                </strong>
+                {isTerminalMergeDirty && (
+                  <span className="badge badge-warn-subtle vis-dirty-badge">
+                    {lang === "zh" ? "未儲存" : "Unsaved"}
+                  </span>
+                )}
+              </div>
               <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
                 {lang === "zh"
                   ? "當 macOS 與 Windows 兩個終端機指令框同時處於「提示鎖定」狀態時，自動合併為單張磨砂鎖定卡顯示。"
@@ -1929,12 +2205,22 @@ export function AdminVisibilityPanel({
           </div>
         </div>
 
-        <div className="vis-suggestion-settings-card stack-sm" aria-labelledby="vis-sug-settings-heading">
+        <div
+          className={`vis-suggestion-settings-card stack-sm ${isSugSettingsDirty ? "vis-admin-card-dirty" : ""}`}
+          aria-labelledby="vis-sug-settings-heading"
+        >
           <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
             <div className="min-w-0">
-              <strong id="vis-sug-settings-heading">
-                {lang === "zh" ? "建議板自訂規則（提交權限／提示字／自動匿名）" : "Suggestions Board Custom Rules"}
-              </strong>
+              <div className="row-gap wrap-row">
+                <strong id="vis-sug-settings-heading">
+                  {lang === "zh" ? "建議板自訂規則（提交權限／提示字／自動匿名）" : "Suggestions Board Custom Rules"}
+                </strong>
+                {isSugSettingsDirty && (
+                  <span className="badge badge-warn-subtle vis-dirty-badge">
+                    {lang === "zh" ? "未儲存" : "Unsaved"}
+                  </span>
+                )}
+              </div>
               <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
                 {lang === "zh"
                   ? "管理員與擁有者永遠允許提交與查看實名；絕不開放未登入訪客提交以防洗版。"
@@ -2105,17 +2391,41 @@ export function AdminVisibilityPanel({
 
       {/* 2. Unified Pack Items Management (Sorting, Categories, Inventory Actions & Per-Item Visibility) */}
       {showItems && (
-      <section className="card stack-md" aria-labelledby="vis-items-heading">
+      <section
+        className={`card stack-md ${isDisplaySettingsDirty ? "vis-admin-card-dirty" : ""}`}
+        aria-labelledby="vis-items-heading"
+      >
         <div className="section-toolbar">
-          <h2 id="vis-items-heading" className="section-title icon-heading">
-            <LockIcon size={16} />
-            <span>
-              {lang === "zh"
-                ? "整合包項目管理（排序／類別／遮蓋）"
-                : "Pack Items Management (Sort / Categories / Mask)"}
-            </span>
-          </h2>
           <div className="row-gap wrap-row">
+            <h2 id="vis-items-heading" className="section-title icon-heading">
+              <LockIcon size={16} />
+              <span>
+                {lang === "zh"
+                  ? "整合包項目管理（排序／類別／遮蓋）"
+                  : "Pack Items Management (Sort / Categories / Mask)"}
+              </span>
+            </h2>
+            {isDisplaySettingsDirty && (
+              <span className="badge badge-warn-subtle vis-dirty-badge">
+                {lang === "zh" ? "未儲存" : "Unsaved"}
+              </span>
+            )}
+          </div>
+          <div className="row-gap wrap-row">
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary btn-nowrap"
+              disabled={writeDisabled || packItems.length === 0}
+              onClick={handleAutoInferCategories}
+              title={
+                lang === "zh"
+                  ? "依據現有項目的元資料與名稱自動填入建議類別（不立即強制寫入，微調後按儲存生效）"
+                  : "Auto-fill suggested categories from item metadata/names (does not persist until you click Save)"
+              }
+            >
+              <SlidersIcon size={13} />
+              <span>{lang === "zh" ? "自動推測現有項目類別" : "Auto-Infer Categories"}</span>
+            </button>
             {onBatchRemove && selectedRemoveCount > 0 && (
               <button
                 type="button"

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import appSource from "../src/client/App.tsx?raw";
 import adminSource from "../src/client/components/AdminDashboard.tsx?raw";
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
+import profileModalSource from "../src/client/components/ProfileSettingsModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import suggestionsSource from "../src/client/components/SuggestionsView.tsx?raw";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
@@ -82,7 +83,7 @@ afterEach(() => {
 
 describe("Frontend UX & Android File Input Static Checks", () => {
   it("removes restrictive accept attributes from all <input type='file'> across the entire portal", () => {
-    const sources = [appSource, suggestionsSource, adminSource];
+    const sources = [profileModalSource, suggestionsSource, adminSource];
     for (const src of sources) {
       const fileInputs = src.match(/<input[\s\S]*?type="file"[\s\S]*?\/>/g) || [];
       expect(fileInputs.length).toBeGreaterThan(0);
@@ -100,7 +101,7 @@ describe("Frontend UX & Android File Input Static Checks", () => {
     expect(launcherGuideSource).toContain("unsup");
     expect(appSource).toContain("account-dropdown");
     expect(appSource).toContain("footer-version-btn");
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.4");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
     expect(PORTAL_CHANGELOG.length).toBeGreaterThanOrEqual(11);
   });
 });

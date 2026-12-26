@@ -15,6 +15,7 @@ export interface Env {
   INVITE_CODE?: string;
   DISCORD_WEBHOOK_URL?: string;
   ADMIN_DISCORD_WEBHOOK_URL?: string;
+  PUBLIC_DISCORD_WEBHOOK_URL?: string;
 }
 
 export interface StoredUserRecord {
@@ -30,6 +31,7 @@ export interface StoredUserRecord {
   updatedAt: string;
   avatarColor: string;
   avatarDataUrl?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface AdminProfileRecord {

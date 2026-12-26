@@ -164,17 +164,17 @@ export function buildClearSessionCookie(request: Request): string {
   return attrs.join("; ");
 }
 
-const AVATAR_PALETTE = [
-  "#0B5394",
+export const AVATAR_PALETTE = [
   "#C8102E",
-  "#0F766E",
-  "#7C3AED",
-  "#B45309",
   "#1D4ED8",
-  "#047857",
-  "#BE123C",
-  "#0369A1",
-  "#4338CA"
+  "#059669",
+  "#7C3AED",
+  "#EA580C",
+  "#0891B2",
+  "#DB2777",
+  "#CA8A04",
+  "#65A30D",
+  "#475569"
 ];
 
 export function pickAvatarColor(seed: string): string {

@@ -764,8 +764,21 @@ export function PublicHome({
                           {renderItemHighlight(mod.highlight)}
                           <div className="item-card-top">
                             <h3 className="item-name">{mod.name}</h3>
-                            <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
-                              {mod.side === "client" ? t.sideClient : t.sideBoth}
+                            <span
+                              className={`badge ${
+                                mod.side === "client"
+                                  ? "badge-client"
+                                  : mod.side === "server"
+                                    ? "badge-server"
+                                    : "badge-both"
+                              }`}
+                              title={mod.side === "server" ? t.sideServer : undefined}
+                            >
+                              {mod.side === "client"
+                                ? t.sideClient
+                                : mod.side === "server"
+                                  ? t.sideServerShort
+                                  : t.sideBoth}
                             </span>
                           </div>
                           {desc && (
@@ -871,8 +884,21 @@ export function PublicHome({
                         {renderItemHighlight(mod.highlight)}
                         <div className="item-card-top">
                           <h3 className="item-name">{mod.name}</h3>
-                          <span className={`badge ${mod.side === "client" ? "badge-client" : "badge-both"}`}>
-                            {mod.side === "client" ? t.sideClient : t.sideBoth}
+                          <span
+                            className={`badge ${
+                              mod.side === "client"
+                                ? "badge-client"
+                                : mod.side === "server"
+                                  ? "badge-server"
+                                  : "badge-both"
+                            }`}
+                            title={mod.side === "server" ? t.sideServer : undefined}
+                          >
+                            {mod.side === "client"
+                              ? t.sideClient
+                              : mod.side === "server"
+                                ? t.sideServerShort
+                                : t.sideBoth}
                           </span>
                         </div>
                         {desc && (

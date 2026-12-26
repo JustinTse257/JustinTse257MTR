@@ -20,10 +20,13 @@ jobs:
     steps:
       - name: 檢出倉庫
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
-      - name: 發送 Discord 網站更新通知（未設定 Secret 時優雅跳過）
+      - name: 發送 Discord 網站更新通知（管理員＋可選公開玩家頻道）
         env:
           ADMIN_DISCORD_WEBHOOK_URL: ${{ secrets.ADMIN_DISCORD_WEBHOOK_URL }}
+          PUBLIC_DISCORD_WEBHOOK_URL: ${{ secrets.PUBLIC_DISCORD_WEBHOOK_URL }}
           COMMIT_SHA: ${{ github.sha }}
           COMMIT_URL: ${{ github.event.head_commit.url }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
@@ -32,8 +35,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -z "${ADMIN_DISCORD_WEBHOOK_URL:-}" ]; then
-            echo "ADMIN_DISCORD_WEBHOOK_URL secret is not configured; skipping Discord notification gracefully."
+          if [ -z "${ADMIN_DISCORD_WEBHOOK_URL:-}" ] && [ -z "${PUBLIC_DISCORD_WEBHOOK_URL:-}" ]; then
+            echo "Neither ADMIN_DISCORD_WEBHOOK_URL nor PUBLIC_DISCORD_WEBHOOK_URL is configured; skipping gracefully."
             exit 0
           fi
 
@@ -42,15 +45,14 @@ jobs:
           import json
           import os
           import re
+          import subprocess
           import sys
           import urllib.error
           import urllib.request
           from zoneinfo import ZoneInfo
 
-          webhook_url = os.environ.get("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
-          if not webhook_url:
-              print("Webhook empty; skipping.")
-              sys.exit(0)
+          admin_webhook = os.environ.get("ADMIN_DISCORD_WEBHOOK_URL", "").strip()
+          public_webhook = os.environ.get("PUBLIC_DISCORD_WEBHOOK_URL", "").strip()
 
           commit_sha = os.environ.get("COMMIT_SHA", "").strip()
           short_sha = commit_sha[:7] if commit_sha else "unknown"
@@ -62,8 +64,12 @@ jobs:
           if not commit_url and repo and commit_sha:
               commit_url = f"https://github.com/{repo}/commit/{commit_sha}"
 
-          # Read portal version directly from portalChangelog.ts if available
+          # Read portal version & latest release summary from portalChangelog.ts
           portal_version = ""
+          latest_title_zh = ""
+          latest_title_en = ""
+          latest_highlights_zh = []
+          latest_highlights_en = []
           changelog_path = os.path.join("portal", "src", "shared", "portalChangelog.ts")
           if os.path.isfile(changelog_path):
               try:
@@ -71,8 +77,54 @@ jobs:
                   m = re.search(r'CURRENT_PORTAL_VERSION\s*=\s*["\']([^"\']+)["\']', content)
                   if m:
                       portal_version = m.group(1).strip()
+
+                  # Extract first entry in PORTAL_CHANGELOG array
+                  arr_m = re.search(r'PORTAL_CHANGELOG[^=]*=\s*\[\s*\{([\s\S]*?)\n  \}', content)
+                  if arr_m:
+                      block = arr_m.group(1)
+                      tz = re.search(r'titleZh:\s*"([^"]+)"', block)
+                      te = re.search(r'titleEn:\s*"([^"]+)"', block)
+                      if tz:
+                          latest_title_zh = tz.group(1).strip()
+                      if te:
+                          latest_title_en = te.group(1).strip()
+                      hz = re.search(r'itemsZh:\s*\[([\s\S]*?)\]', block)
+                      if hz:
+                          latest_highlights_zh = [
+                              s.strip() for s in re.findall(r'"((?:[^"\\]|\\.)*)"', hz.group(1)) if s.strip()
+                          ]
+                      he = re.search(r'itemsEn:\s*\[([\s\S]*?)\]', block)
+                      if he:
+                          latest_highlights_en = [
+                              s.strip() for s in re.findall(r'"((?:[^"\\]|\\.)*)"', he.group(1)) if s.strip()
+                          ]
               except OSError:
                   pass
+
+          # Detect whether this commit touched portalChangelog.ts or portal/package.json
+          changed_files = []
+          try:
+              out = subprocess.check_output(
+                  ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+                  stderr=subprocess.DEVNULL,
+                  text=True,
+              )
+              changed_files = [line.strip() for line in out.splitlines() if line.strip()]
+          except Exception:
+              try:
+                  out = subprocess.check_output(
+                      ["git", "show", "--name-only", "--pretty=", "HEAD"],
+                      stderr=subprocess.DEVNULL,
+                      text=True,
+                  )
+                  changed_files = [line.strip() for line in out.splitlines() if line.strip()]
+              except Exception:
+                  changed_files = []
+
+          is_version_release = any(
+              f in ("portal/src/shared/portalChangelog.ts", "portal/package.json")
+              for f in changed_files
+          )
 
           # Format timestamp in Hong Kong Time (Asia/Hong_Kong)
           ts_raw = os.environ.get("COMMIT_TIMESTAMP", "").strip()
@@ -86,38 +138,82 @@ jobs:
           except ValueError:
               hk_time = datetime.datetime.now(hk_tz).strftime("%Y-%m-%d %H:%M:%S HKT")
 
-          title_prefix = f"網站已更新 · {portal_version}" if portal_version else "網站已更新"
-          embed = {
-              "title": title_prefix,
-              "description": commit_title[:256],
-              "color": 0x0B3C5D,
-              "fields": [
-                  {"name": "短 SHA", "value": f"`{short_sha}`", "inline": True},
-                  {"name": "提交者", "value": author[:100], "inline": True},
-                  {"name": "香港時間", "value": hk_time, "inline": False},
-              ],
-          }
-          if commit_url:
-              embed["url"] = commit_url
-              embed["fields"].append({"name": "Commit 連結", "value": f"[查看變更]({commit_url})", "inline": False})
+          def post_discord(url: str, body: dict, label: str, required: bool) -> None:
+              payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+              req = urllib.request.Request(
+                  url,
+                  data=payload,
+                  headers={
+                      "Content-Type": "application/json",
+                      "User-Agent": "JustinTse257MTR-Portal-Deploy-Notify/1.0",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      print(f"{label} Discord notification sent (HTTP {resp.status}).")
+              except urllib.error.HTTPError as err:
+                  print(f"{label} Discord webhook returned HTTP {err.code}: {err.reason}", file=sys.stderr)
+                  if required:
+                      sys.exit(1)
+              except urllib.error.URLError as err:
+                  print(f"{label} Discord webhook network error: {err.reason}", file=sys.stderr)
+                  if required:
+                      sys.exit(1)
 
-          payload = json.dumps({"embeds": [embed]}, ensure_ascii=False).encode("utf-8")
-          req = urllib.request.Request(
-              webhook_url,
-              data=payload,
-              headers={
-                  "Content-Type": "application/json",
-                  "User-Agent": "JustinTse257MTR-Portal-Deploy-Notify/1.0",
-              },
-              method="POST",
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=15) as resp:
-                  print(f"Discord notification sent (HTTP {resp.status}).")
-          except urllib.error.HTTPError as err:
-              print(f"Discord webhook returned HTTP {err.code}: {err.reason}", file=sys.stderr)
-              sys.exit(1)
-          except urllib.error.URLError as err:
-              print(f"Discord webhook network error: {err.reason}", file=sys.stderr)
-              sys.exit(1)
+          # 1. Existing Admin Discord Notification (unchanged behavior)
+          if admin_webhook:
+              title_prefix = f"網站已更新 · {portal_version}" if portal_version else "網站已更新"
+              embed = {
+                  "title": title_prefix,
+                  "description": commit_title[:256],
+                  "color": 0x0B3C5D,
+                  "fields": [
+                      {"name": "短 SHA", "value": f"`{short_sha}`", "inline": True},
+                      {"name": "提交者", "value": author[:100], "inline": True},
+                      {"name": "香港時間", "value": hk_time, "inline": False},
+                  ],
+              }
+              if commit_url:
+                  embed["url"] = commit_url
+                  embed["fields"].append({"name": "Commit 連結", "value": f"[查看變更]({commit_url})", "inline": False})
+              post_discord(admin_webhook, {"embeds": [embed]}, "Admin", required=True)
+          else:
+              print("ADMIN_DISCORD_WEBHOOK_URL not set; skipping admin notification.")
+
+          # 2. Optional Player-Facing Public Discord Release Notification
+          if public_webhook and is_version_release and portal_version:
+              pub_title = f"🚆 伺服器網站已升級至 {portal_version} / Portal Updated to {portal_version}"
+              desc_lines = []
+              if latest_title_zh:
+                  desc_lines.append(f"**{latest_title_zh}**")
+              if latest_title_en:
+                  desc_lines.append(latest_title_en)
+              pub_fields = []
+              if latest_highlights_zh:
+                  zh_bullets = "\n".join(f"• {item}" for item in latest_highlights_zh[:6])
+                  pub_fields.append({"name": "本次重點更新 (繁中)", "value": zh_bullets[:950], "inline": False})
+              if latest_highlights_en:
+                  en_bullets = "\n".join(f"• {item}" for item in latest_highlights_en[:6])
+                  pub_fields.append({"name": "What's New (EN)", "value": en_bullets[:950], "inline": False})
+              pub_fields.append({"name": "發佈時間 (HKT)", "value": hk_time, "inline": True})
+
+              pub_embed = {
+                  "title": pub_title[:256],
+                  "description": ("\n".join(desc_lines) or f"JustinTse257MTR 網站已更新至 {portal_version}！")[:1000],
+                  "color": 0x0F9D58,
+                  "fields": pub_fields,
+                  "footer": {"text": "JustinTse257MTR 伺服器 · Public Release Notes"},
+              }
+              post_discord(
+                  public_webhook,
+                  {"username": "JustinTse257MTR 伺服器更新通知", "embeds": [pub_embed]},
+                  "Public",
+                  required=False,
+              )
+          else:
+              print(
+                  f"Skipping public Discord release notification "
+                  f"(configured={bool(public_webhook)}, is_version_release={is_version_release}, version={portal_version!r})."
+              )
           PY

@@ -13,6 +13,7 @@ export interface PublicUser {
   initials: string;
   avatarDataUrl?: string;
   devMode?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface SessionResponse {
@@ -246,7 +247,7 @@ export interface PublicDraftPoll {
   id: string;
   kind: "mod" | "resourcepack";
   name: string;
-  side?: "both" | "client";
+  side?: "both" | "client" | "server";
   rpMode?: "auto" | "optional";
   descriptionZh?: string;
   descriptionEn?: string;
@@ -275,7 +276,7 @@ export interface PackDraftItem {
   name: string;
   sourceType: DraftSourceType;
   url: string;
-  side?: "both" | "client";
+  side?: "both" | "client" | "server";
   rpMode?: "auto" | "optional";
   optionDefault?: boolean;
   optionDescription?: string;
@@ -450,7 +451,7 @@ export interface SuggestionItem {
   targetUrl?: string;
   modFile?: string;
   currentVersion?: string;
-  suggestedSide?: "both" | "client" | "unknown";
+  suggestedSide?: "both" | "client" | "server" | "unknown";
   suggestedOptional?: boolean;
   suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
@@ -486,7 +487,7 @@ export interface ExternalImportPayload {
   targetFilename?: string;
   suggestionId?: number;
   rpMode?: "auto" | "optional";
-  side?: "both" | "client";
+  side?: "both" | "client" | "server";
   optional?: boolean;
   optionDefault?: boolean;
   optionDescription?: string;
@@ -633,7 +634,7 @@ export type BatchOperation =
       op: "modrinth_add";
       url: string;
       name?: string;
-      side?: "both" | "client";
+      side?: "both" | "client" | "server";
       meta_folder?: "mods" | "config/paxi/resourcepacks" | "resourcepacks";
       mtr4Risk?: boolean;
       optional?: boolean;
@@ -646,7 +647,7 @@ export type BatchOperation =
       path?: string;
       name?: string;
       url: string;
-      side?: "both" | "client";
+      side?: "both" | "client" | "server";
       currentVersion?: string;
       newVersion?: string;
     }
@@ -654,7 +655,7 @@ export type BatchOperation =
       op: "curseforge_add";
       url: string;
       name?: string;
-      side?: "both" | "client";
+      side?: "both" | "client" | "server";
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;
@@ -673,7 +674,7 @@ export type BatchOperation =
       op: "url_add_mod";
       url: string;
       name?: string;
-      side?: "both" | "client";
+      side?: "both" | "client" | "server";
       optional?: boolean;
       optional_default?: boolean;
       optional_description?: string;

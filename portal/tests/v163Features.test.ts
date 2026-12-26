@@ -482,7 +482,7 @@ describe("v1.6.3 Batch Pack Display Save, Pinned Notices & Item Highlights", () 
 
 describe("v1.6.3 UI Integration & Compliance", () => {
   it("verifies template insert button, live preview, batch save label, pinned notice & highlight UI, changelog v1.6.3+, and zero-CDN compliance", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.4");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.0");
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.6.3")).toBe(true);
     expect(PORTAL_CHANGELOG[0].itemsZh.length).toBeGreaterThanOrEqual(4);
     expect(PORTAL_CHANGELOG[0].itemsEn.length).toBeGreaterThanOrEqual(4);

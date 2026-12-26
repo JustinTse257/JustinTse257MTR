@@ -7,9 +7,31 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.6.4";
+export const CURRENT_PORTAL_VERSION = "v1.7.0";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.7.0",
+    date: "2026-12",
+    titleZh: "僅伺服器端模組支援、Owner 專屬帳號與密碼流程、Canvas 頭像編輯器、自動分類與公開 Discord 通知",
+    titleEn: "Server-Only Mod Support, Owner Account & Password Flows, Canvas Avatar Editor, Auto-Category & Public Discord",
+    itemsZh: [
+      "Packwiz 端點體系全面擴充為三選擇：客戶端 (client)、客戶端及伺服器端 (both)、僅伺服器端・免玩家下載 (server)。建議板 Modrinth 搜尋／上傳可自動判定或手動選取，後台新增／批量上傳／審批／更新檢查與首頁徽章均完整支援。",
+      "主管理員（Owner）專屬帳號管理與密碼三合一升級：新增後台直接建立帳號（含高強度隨機密碼與一次性複製帳密）與重用個人設定彈窗直接編輯會員（mode=\"owner-edit\" 自動隱藏登出按鈕），將角色、停用、重設密碼與刪除全數收歸 Owner 專屬；普通管理員僅保留查看名單與批核待審核會員。",
+      "新增會員自助修改密碼、登入頁「忘記密碼？」防枚舉限速申請（僅通知私密管理員 Discord，附一鍵複製 WhatsApp 求助範本，絕不自動改密），以及首次登入強制更改密碼（mustChangePassword）自動引導流程。",
+      "個人頭像系統大升級：替換為 10 種高區分度零撞色預設色票、新增自訂調色盤與 #RRGGBB 輸入框、依 WCAG 亮度自動切換深／淺色首字母；新增零依賴純前端 HTML5 Canvas 相片裁切編輯器（支援拖拉移位、1×–3× 縮放、90° 旋轉與圓形遮罩預覽，壓縮至 ≤ 32KB）。",
+      "後台整合包項目管理新增一鍵「自動推測現有項目類別」（先本地預填供微調再批次儲存）；統一全後台「未儲存」徽章並修復醒目提示條開啟後關閉誤判為未儲存的問題；修復建議板 MTRBBS 子連結（mtrbbs.top / mtrbbs.com.cn）截字問題。",
+      "新增可選公開玩家 Discord 頻道通知（PUBLIC_DISCORD_WEBHOOK_URL）：網站版本升級、整合包發佈及公開建議通過時自動推送玩家向更新摘要，並與管理員審計、忘記密碼及私密草稿嚴格隔離。"
+    ],
+    itemsEn: [
+      "Expanded Packwiz mod sides to three full choices: Client (client), Client & Server (both), and Server Only / No Player Download (server) across Suggestions auto-detection/manual selection, Admin add/batch upload/approval/update checks, and Home badges.",
+      "Upgraded Owner-only account management and password flows: added direct account creation (with strong password generator & one-time credential copy) and direct member editing reusing the Profile modal (mode=\"owner-edit\" hides Sign Out), locking role/status/reset/delete strictly to Owner while keeping read + approve for regular admins.",
+      "Added self-service password change, rate-limited anti-enumeration Forgot Password requests (sent only to private admin Discord with a one-click WhatsApp help message copy; never auto-resets), and mustChangePassword guided prompt on sign-in.",
+      "Upgraded the avatar system with 10 distinct high-contrast swatches, custom color picker + #RRGGBB hex input, WCAG relative-luminance automatic text contrast, and a zero-dependency HTML5 Canvas photo cropper (drag, 1×–3× zoom, 90° rotate, circular preview, <= 32KB output).",
+      "Added one-click Auto-Infer Categories for existing pack items (local preview before batch save), unified Unsaved dirty-state badges across all admin cards, normalized highlight dirty-check so toggling on then off clears dirty state, and fixed MTRBBS sub-link truncation.",
+      "Added optional player-facing public Discord webhook notifications (PUBLIC_DISCORD_WEBHOOK_URL) for portal version releases, pack publishes, and public suggestion approvals, strictly isolated from admin audits, password resets, and private drafts."
+    ]
+  },
   {
     version: "v1.6.4",
     date: "2026-12",

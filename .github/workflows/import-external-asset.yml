@@ -35,13 +35,14 @@ on:
           - auto
           - optional
       mod_side:
-        description: '模組端點（both / client）'
+        description: '模組端點（both / client / server）'
         required: false
         default: 'both'
         type: choice
         options:
           - both
           - client
+          - server
       mod_optional:
         description: '純客戶端模組或資源包是否設為可選（true / false）'
         required: false

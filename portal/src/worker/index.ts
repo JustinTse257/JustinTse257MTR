@@ -34,8 +34,12 @@ import {
   buildWhatsappResolutionText,
   notifyAdminAuditLog,
   notifyAdminNewRegistration,
+  notifyAdminPasswordResetRequest,
+  notifyAdminUserCreated,
   notifyDiscordResolution,
-  notifyDiscordSuggestion
+  notifyDiscordSuggestion,
+  notifyPublicPackUpdate,
+  notifyPublicSuggestionApproved
 } from "./discord";
 import {
   deleteReleaseAsset,
@@ -56,6 +60,7 @@ import {
   appendPublicChangelog,
   archiveDraftPoll,
   buildUserAvatarLookup,
+  changeMemberPassword,
   checkDailySuggestionUploadLimit,
   checkRateLimit,
   cleanupDraftsAfterBatchPublish,
@@ -68,6 +73,7 @@ import {
   getAdminProfile,
   getCustomDescriptions,
   getDismissedCustomScans,
+  ownerUpdateMemberUser,
   getPackDraftById,
   getServerConnection,
   getTrashedSuggestion,
@@ -476,7 +482,8 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       if (!validateSafeUrl(url)) {
         return { ok: false, error: `無效網址：${url} / Invalid URL.` };
       }
-      const side = rec.side === "client" ? "client" : "both";
+      const side: "both" | "client" | "server" =
+        rec.side === "client" ? "client" : rec.side === "server" ? "server" : "both";
       const optional = rec.optional === true;
       const mf =
         rec.meta_folder === "config/paxi/resourcepacks" || rec.meta_folder === "resourcepacks" || rec.meta_folder === "mods"
@@ -490,7 +497,7 @@ function validateBatchOperations(ops: unknown): { ok: true; operations: BatchOpe
       if (!isResourcePackOp && optional && side !== "client") {
         return {
           ok: false,
-          error: "雙端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side mods cannot be marked optional."
+          error: "雙端或僅伺服器端模組嚴格禁止設為可選（僅純客戶端模組可設為 optional） / Dual-side and server-only mods cannot be marked optional."
         };
       }
       const optDefault = rec.optional_default === undefined ? true : Boolean(rec.optional_default);
@@ -913,6 +920,105 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       });
     }
 
+    if (path === "/api/auth/change-password" && method === "POST") {
+      const user = await resolveSessionUser(request, env);
+      if (!user) {
+        return json({ error: "請先登入後再修改密碼 / Please sign in to change your password." }, 401);
+      }
+      if (user.role === "owner") {
+        return json(
+          {
+            error:
+              "主管理員密碼由 Cloudflare Secret (ADMIN_PASSWORD) 管理，請於部署環境更新 / Owner password is managed via ADMIN_PASSWORD secret."
+          },
+          400
+        );
+      }
+      const rl = await checkRateLimit(env.PORTAL_KV, `chpwd:${user.id}`, 10, 300, 0);
+      if (!rl.allowed) {
+        return json(
+          { error: `修改密碼嘗試過多，請於 ${rl.retryAfter} 秒後再試 / Too many attempts, retry in ${rl.retryAfter}s.` },
+          429
+        );
+      }
+      const body = await readJsonBody<{ currentPassword?: string; newPassword?: string }>(request);
+      if (!body) {
+        return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+      }
+      const res = await changeMemberPassword(
+        env.PORTAL_KV,
+        user.id,
+        String(body.currentPassword || ""),
+        String(body.newPassword || "")
+      );
+      if (!res.ok) {
+        return json({ error: res.error }, res.status);
+      }
+      const token = await createSessionToken(
+        {
+          sub: res.user.id,
+          displayName: res.user.displayName,
+          role: res.user.role === "admin" ? "admin" : "member",
+          status: res.user.status
+        },
+        env.SESSION_SECRET
+      );
+      return json({ ok: true, user: toPublicUser(res.user) }, 200, {
+        "Set-Cookie": buildSessionSetCookie(token, request)
+      });
+    }
+
+    if (path === "/api/auth/forgot-password" && method === "POST") {
+      const body = await readJsonBody<{ displayName?: string }>(request);
+      const displayName = String(body?.displayName || "").trim();
+      if (!displayName || Array.from(displayName).length < 2 || Array.from(displayName).length > 30) {
+        return json({ error: "請輸入有效的顯示名稱 / Please enter a valid display name." }, 400);
+      }
+
+      const clientIp = request.headers.get("CF-Connecting-IP") || "local";
+      const ipRl = await checkRateLimit(env.PORTAL_KV, `forgot:ip:${clientIp}`, 5, 600, 0);
+      if (!ipRl.allowed) {
+        return json(
+          {
+            error: `重設密碼申請過於頻繁，請於 ${ipRl.retryAfter} 秒後再試 / Too many password reset requests, retry in ${ipRl.retryAfter}s.`
+          },
+          429
+        );
+      }
+
+      const norm = normalizeDisplayName(displayName);
+      const nameRl = await checkRateLimit(env.PORTAL_KV, `forgot:name:${norm}`, 3, 600, 0);
+      if (!nameRl.allowed) {
+        return json(
+          {
+            error: `此名稱的申請過於頻繁，請於 ${nameRl.retryAfter} 秒後再試 / Too many requests for this name, retry in ${nameRl.retryAfter}s.`
+          },
+          429
+        );
+      }
+
+      // Check whether a matching member exists without leaking existence in the HTTP response
+      const existing = await getUserByDisplayName(env.PORTAL_KV, displayName);
+      const adminPortalUrl = `${url.origin}/?tab=admin&sub=users`;
+      const forgotTask = notifyAdminPasswordResetRequest(env, {
+        displayName,
+        accountFound: Boolean(existing),
+        requestedAt: new Date().toISOString(),
+        adminPortalUrl
+      });
+      if (ctx) ctx.waitUntil(forgotTask);
+      else await forgotTask;
+
+      // Anti-enumeration: identical 200 response whether account exists or not
+      return json({
+        ok: true,
+        messageZh:
+          "已向管理員發送重設密碼通知！請透過 WhatsApp 聯絡管理員核實身份並取得新密碼（系統不會自動更改密碼）。",
+        messageEn:
+          "Password reset request sent to admins! Please contact an admin via WhatsApp to verify your identity and receive a new password (passwords are not changed automatically)."
+      });
+    }
+
     if (path === "/api/auth/logout" && method === "POST") {
       return json({ ok: true }, 200, { "Set-Cookie": buildClearSessionCookie(request) });
     }
@@ -1222,7 +1328,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         targetUrl?: string;
         modFile?: string;
         currentVersion?: string;
-        suggestedSide?: "both" | "client" | "unknown";
+        suggestedSide?: "both" | "client" | "server" | "unknown";
         suggestedOptional?: boolean;
         suggestedRpMode?: "admin" | "auto" | "optional";
         notes?: string;
@@ -1249,7 +1355,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       const modFile = body.modFile ? String(body.modFile).trim() : undefined;
       const currentVersion = body.currentVersion ? String(body.currentVersion).trim() : undefined;
       const suggestedSide =
-        body.suggestedSide === "both" || body.suggestedSide === "client" || body.suggestedSide === "unknown"
+        body.suggestedSide === "both" ||
+        body.suggestedSide === "client" ||
+        body.suggestedSide === "server" ||
+        body.suggestedSide === "unknown"
           ? body.suggestedSide
           : undefined;
       const suggestedOptional = suggestedSide === "client" ? Boolean(body.suggestedOptional) : undefined;
@@ -1481,6 +1590,110 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ users, pendingCount });
       }
 
+      // Owner-only: directly create a member or admin account
+      if (path === "/api/admin/users" && method === "POST") {
+        if (!isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可直接建立帳號 / Forbidden: only the Owner can create accounts." },
+            403
+          );
+        }
+        const body = await readJsonBody<{
+          displayName?: string;
+          password?: string;
+          initialRole?: "pending" | "approved" | "admin";
+          mustChangePassword?: boolean;
+          avatarColor?: string;
+        }>(request);
+        if (!body) {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+        const initialRole =
+          body.initialRole === "pending" || body.initialRole === "admin" ? body.initialRole : "approved";
+        const status: "pending" | "approved" = initialRole === "pending" ? "pending" : "approved";
+        const role: "member" | "admin" = initialRole === "admin" ? "admin" : "member";
+        const mustChangePassword = Boolean(body.mustChangePassword);
+
+        const created = await createMemberUser(
+          env.PORTAL_KV,
+          String(body.displayName || ""),
+          String(body.password || ""),
+          {
+            role,
+            status,
+            mustChangePassword,
+            avatarColor: body.avatarColor
+          }
+        );
+        if (!created.ok) {
+          return json({ error: created.error }, created.status);
+        }
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_create",
+          summaryZh: `後台直接建立帳號「${created.user.displayName}」（${role === "admin" ? "管理員" : status === "pending" ? "待審核會員" : "已批核會員"}${mustChangePassword ? " · 首次登入須改密碼" : ""}）`,
+          summaryEn: `Directly created account "${created.user.displayName}" (${role}/${status}${mustChangePassword ? ", mustChangePassword" : ""})`,
+          details: {
+            targetId: created.user.id,
+            targetName: created.user.displayName,
+            role,
+            status,
+            mustChangePassword
+          }
+        });
+        const createNotifyTask = notifyAdminUserCreated(env, {
+          actorName: user.displayName,
+          displayName: created.user.displayName,
+          role,
+          status,
+          mustChangePassword,
+          createdAt: created.user.createdAt
+        });
+        if (ctx) ctx.waitUntil(createNotifyTask);
+        else await createNotifyTask;
+        return json({ ok: true, user: toPublicUser(created.user) }, 201);
+      }
+
+      // Owner-only: directly edit member profile, role, status, avatar, or optional password reset
+      const editUserMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+      if (editUserMatch && method === "PATCH") {
+        if (!isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可編輯會員帳號 / Forbidden: only the Owner can edit accounts." },
+            403
+          );
+        }
+        const targetId = decodeURIComponent(editUserMatch[1]);
+        const body = await readJsonBody<{
+          displayName?: string;
+          avatarColor?: string;
+          avatarDataUrl?: string | null;
+          role?: "member" | "admin";
+          status?: "pending" | "approved" | "disabled";
+          newPassword?: string;
+          mustChangePassword?: boolean;
+        }>(request);
+        if (!body) {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+        const res = await ownerUpdateMemberUser(env.PORTAL_KV, targetId, {
+          displayName: body.displayName,
+          avatarColor: body.avatarColor,
+          avatarDataUrl: body.avatarDataUrl,
+          role: body.role,
+          status: body.status,
+          newPassword: body.newPassword,
+          mustChangePassword: body.mustChangePassword
+        });
+        if (!res.ok) return json({ error: res.error }, res.status);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "member_edit",
+          summaryZh: `編輯會員「${res.user.displayName}」資料（變更項目：${res.changedFields.join("、") || "無變更"}）`,
+          summaryEn: `Edited member "${res.user.displayName}" (fields: ${res.changedFields.join(", ") || "none"})`,
+          details: { targetId: res.user.id, targetName: res.user.displayName, changedFields: res.changedFields }
+        });
+        return json({ ok: true, user: toPublicUser(res.user) });
+      }
+
       // Owner-only: promote / demote member role ("member" <-> "admin")
       const roleMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/role$/);
       if (roleMatch && method === "POST") {
@@ -1505,7 +1718,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, user: toPublicUser(res.user) });
       }
 
-      // Admin/Owner: approve user
+      // Admin/Owner: approve pending user
       const approveMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/approve$/);
       if (approveMatch && method === "POST") {
         const updated = await updateMemberStatus(env.PORTAL_KV, decodeURIComponent(approveMatch[1]), "approved");
@@ -1519,15 +1732,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
-      // Admin/Owner: disable / enable user (delegated admin cannot disable another admin)
+      // Owner-only: disable / enable user
       const statusMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
       if (statusMatch && method === "POST") {
+        if (!isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可停用或啟用會員帳號 / Forbidden: only the Owner can change account status." },
+            403
+          );
+        }
         const targetId = decodeURIComponent(statusMatch[1]);
         const targetRec = await getUserById(env.PORTAL_KV, targetId);
         if (!targetRec) return json({ error: "找不到該會員 / Member not found." }, 404);
-        if (!isOwner(user) && targetRec.role === "admin") {
-          return json({ error: "只有主管理員可管理其他管理員帳號 / Only the Owner can manage admin accounts." }, 403);
-        }
         const body = await readJsonBody<{ status?: "approved" | "disabled" }>(request);
         if (!body || (body.status !== "approved" && body.status !== "disabled")) {
           return json({ error: "無效狀態 / Invalid status." }, 400);
@@ -1543,36 +1759,48 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         return json({ ok: true, user: toPublicUser(updated) });
       }
 
-      // Admin/Owner: reset password (delegated admin cannot reset another admin)
+      // Owner-only: reset password (with optional mustChangePassword flag)
       const resetMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
       if (resetMatch && method === "POST") {
+        if (!isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可重設會員密碼 / Forbidden: only the Owner can reset passwords." },
+            403
+          );
+        }
         const targetId = decodeURIComponent(resetMatch[1]);
         const targetRec = await getUserById(env.PORTAL_KV, targetId);
         if (!targetRec) return json({ error: "找不到該會員 / Member not found." }, 404);
-        if (!isOwner(user) && targetRec.role === "admin") {
-          return json({ error: "只有主管理員可重設其他管理員密碼 / Only the Owner can reset admin passwords." }, 403);
-        }
-        const body = await readJsonBody<{ newPassword?: string }>(request);
-        const res = await resetMemberPassword(env.PORTAL_KV, targetId, String(body?.newPassword || ""));
+        const body = await readJsonBody<{ newPassword?: string; mustChangePassword?: boolean }>(request);
+        const res = await resetMemberPassword(env.PORTAL_KV, targetId, String(body?.newPassword || ""), {
+          ...(body?.mustChangePassword !== undefined ? { mustChangePassword: Boolean(body.mustChangePassword) } : {})
+        });
         if (!res.ok) return json({ error: res.error }, res.status);
         await recordAuditAndNotify(env, ctx, user, {
           action: "member_reset_password",
-          summaryZh: `重設會員「${res.user.displayName}」登入密碼`,
-          summaryEn: `Reset password for member "${res.user.displayName}"`,
-          details: { targetId: res.user.id, targetName: res.user.displayName }
+          summaryZh: `重設會員「${res.user.displayName}」登入密碼${res.user.mustChangePassword ? "（要求首次登入更改密碼）" : ""}`,
+          summaryEn: `Reset password for member "${res.user.displayName}"${res.user.mustChangePassword ? " (mustChangePassword)" : ""}`,
+          details: {
+            targetId: res.user.id,
+            targetName: res.user.displayName,
+            mustChangePassword: Boolean(res.user.mustChangePassword)
+          }
         });
         return json({ ok: true, user: toPublicUser(res.user) });
       }
 
-      // Admin/Owner: delete / reject user (delegated admin cannot delete another admin)
+      // Owner-only: delete / reject user
       const delMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
       if (delMatch && method === "DELETE") {
+        if (!isOwner(user)) {
+          return json(
+            { error: "權限不足：只有主管理員 (Owner) 可刪除或拒絕會員帳號 / Forbidden: only the Owner can delete accounts." },
+            403
+          );
+        }
         const targetId = decodeURIComponent(delMatch[1]);
         const targetRec = await getUserById(env.PORTAL_KV, targetId);
         if (!targetRec) return json({ error: "找不到該會員 / Member not found." }, 404);
-        if (!isOwner(user) && targetRec.role === "admin") {
-          return json({ error: "只有主管理員可刪除其他管理員帳號 / Only the Owner can delete admin accounts." }, 403);
-        }
         const removed = await deleteMemberUser(env.PORTAL_KV, targetId);
         if (!removed) return json({ error: "找不到該會員 / Member not found." }, 404);
         await recordAuditAndNotify(env, ctx, user, {
@@ -1976,9 +2204,21 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           summaryEn: `Published ${enrichedOps.length} mod/pack change(s): ${opSummaryList.slice(0, 5).join(", ")}${enrichedOps.length > 5 ? "..." : ""}`,
           details: { count: enrichedOps.length, operations: enrichedOps }
         });
-        await appendPublicChangelog(env.PORTAL_KV, enrichedOps);
+        const publicEntry = await appendPublicChangelog(env.PORTAL_KV, enrichedOps);
         const draftCleanup = await cleanupDraftsAfterBatchPublish(env.PORTAL_KV, enrichedOps);
         const categoriesSynced = await syncCategoriesAfterBatchPublish(env.PORTAL_KV, env, enrichedOps);
+
+        if (publicEntry && env.PUBLIC_DISCORD_WEBHOOK_URL?.trim()) {
+          const publicTask = notifyPublicPackUpdate(env, {
+            summaryZh: publicEntry.summaryZh,
+            summaryEn: publicEntry.summaryEn,
+            changesZh: publicEntry.changesZh,
+            changesEn: publicEntry.changesEn,
+            portalUrl: url.origin
+          });
+          if (ctx) ctx.waitUntil(publicTask);
+          else await publicTask;
+        }
 
         // Asynchronously generate bilingual descriptions via Workers AI for newly added items (never overwrites manual)
         if (env.AI) {
@@ -2058,6 +2298,23 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         });
         if (ctx) ctx.waitUntil(notifyTask);
         else await notifyTask;
+
+        // Public player-facing Discord notification only when approved/updated and suggestions board is not hidden
+        if ((decision === "approved" || decision === "updated") && env.PUBLIC_DISCORD_WEBHOOK_URL?.trim()) {
+          const visRules = await getVisibilityRules(env.PORTAL_KV);
+          const sugRule = visRules.suggestions;
+          const isSuggestionsHidden = Boolean(sugRule?.enabled && sugRule.displayMode === "hidden");
+          if (!isSuggestionsHidden) {
+            const publicSugTask = notifyPublicSuggestionApproved(env, {
+              issueNumber: resolved.issueNumber,
+              targetName: resolved.targetName,
+              decision,
+              portalUrl: `${url.origin}/?tab=suggestions`
+            });
+            if (ctx) ctx.waitUntil(publicSugTask);
+            else await publicSugTask;
+          }
+        }
 
         const whatsappMessage = buildWhatsappResolutionText({
           issueNumber: resolved.issueNumber,
@@ -2691,7 +2948,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           name?: string;
           sourceType?: DraftSourceType;
           url?: string;
-          side?: "both" | "client";
+          side?: "both" | "client" | "server";
           rpMode?: "auto" | "optional";
           optionDefault?: boolean;
           optionDescription?: string;
@@ -2756,7 +3013,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           name,
           sourceType,
           url: draftUrl,
-          side: kind === "mod" ? (body.side === "client" ? "client" : "both") : undefined,
+          side: kind === "mod" ? (body.side === "client" ? "client" : body.side === "server" ? "server" : "both") : undefined,
           rpMode: kind === "resourcepack" ? (body.rpMode === "optional" ? "optional" : "auto") : undefined,
           optionDefault: body.optionDefault === undefined ? true : Boolean(body.optionDefault),
           optionDescription: body.optionDescription ? String(body.optionDescription).trim().slice(0, 200) : undefined,
@@ -2802,7 +3059,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           name?: string;
           url?: string;
           sourceType?: DraftSourceType;
-          side?: "both" | "client";
+          side?: "both" | "client" | "server";
           rpMode?: "auto" | "optional";
           optionDefault?: boolean;
           optionDescription?: string;
@@ -2843,7 +3100,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           ...(body.url !== undefined ? { url: String(body.url).trim() } : {}),
           ...(body.sourceType !== undefined ? { sourceType: body.sourceType } : {}),
           ...(body.side !== undefined && existing.kind === "mod"
-            ? { side: body.side === "client" ? "client" : "both" }
+            ? { side: body.side === "client" ? "client" : body.side === "server" ? "server" : "both" }
             : {}),
           ...(body.rpMode !== undefined && existing.kind === "resourcepack"
             ? { rpMode: body.rpMode === "optional" ? "optional" : "auto" }
@@ -2955,7 +3212,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           targetFilename?: string;
           suggestionId?: number;
           rpMode?: "auto" | "optional";
-          side?: "both" | "client";
+          side?: "both" | "client" | "server";
           optional?: boolean;
           optionDefault?: boolean;
           optionDescription?: string;
@@ -2980,7 +3237,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             ? body.suggestionId
             : undefined;
         const rpMode = body?.rpMode === "optional" ? "optional" : "auto";
-        const side = body?.side === "client" ? "client" : "both";
+        const side: "both" | "client" | "server" =
+          body?.side === "client" ? "client" : body?.side === "server" ? "server" : "both";
         const optional =
           assetType === "resourcepack" ? Boolean(body?.optional) : side === "client" ? Boolean(body?.optional) : false;
         const optionDefault = body?.optionDefault === undefined ? true : Boolean(body.optionDefault);

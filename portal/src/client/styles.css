@@ -946,6 +946,12 @@ details[open] > summary .details-chevron {
   color: var(--green);
 }
 
+.badge-server {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid rgba(180, 83, 9, 0.25);
+}
+
 .badge-paxi {
   background: #f3e8ff;
   color: #6d28d9;
@@ -1237,8 +1243,8 @@ details[open] > summary .details-chevron {
 }
 
 .safe-site-sublinks {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
@@ -1246,22 +1252,25 @@ details[open] > summary .details-chevron {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.3rem;
-  padding: 0.36rem 0.52rem;
+  gap: 0.35rem;
+  flex: 1 1 132px;
+  padding: 0.4rem 0.62rem;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: #ffffff;
   color: var(--navy);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   text-decoration: none;
-  min-width: 0;
+  white-space: nowrap;
 }
 
 .safe-site-sublink span {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.safe-site-sublink svg {
+  flex-shrink: 0;
 }
 
 .safe-site-sublink:hover {
@@ -4445,6 +4454,101 @@ html.vis-dragging * {
     flex-shrink: 0;
   }
 }
+
+/* v1.7.0: Avatar custom color picker, Canvas cropper, forgot password & self password change */
+.avatar-custom-color-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.45rem;
+}
+
+.avatar-color-picker-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.avatar-color-picker {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.avatar-hex-input {
+  width: 112px;
+  text-transform: uppercase;
+}
+
+.avatar-crop-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 0.5rem;
+  background: #0f172a;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.avatar-crop-canvas {
+  display: block;
+  border-radius: 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.avatar-crop-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.forgot-pwd-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.btn-link-inline {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--navy);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.btn-link-inline:hover {
+  color: var(--blue);
+}
+
+.profile-password-section {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+  margin-top: 0.25rem;
+}
+
+.profile-sub-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.vis-dirty-badge {
+  font-weight: 700;
+}
+
 
 
 

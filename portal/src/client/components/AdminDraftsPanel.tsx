@@ -57,7 +57,13 @@ export function buildDraftPromotionOp(
   }
 
   // Mod: if promoting to optional, Packwiz requires side="client"
-  const side: "both" | "client" = isOptional ? "client" : draft.side === "client" ? "client" : "both";
+  const side: "both" | "client" | "server" = isOptional
+    ? "client"
+    : draft.side === "client"
+      ? "client"
+      : draft.side === "server"
+        ? "server"
+        : "both";
   if (draft.sourceType === "modrinth" || url.includes("modrinth.com/")) {
     return {
       op: "modrinth_add",
@@ -100,7 +106,7 @@ export function AdminDraftsPanel({
   const [editTarget, setEditTarget] = useState<PackDraftItem | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
-  const [editSide, setEditSide] = useState<"both" | "client">("both");
+  const [editSide, setEditSide] = useState<"both" | "client" | "server">("both");
   const [editRpMode, setEditRpMode] = useState<"auto" | "optional">("auto");
   const [editOptDefault, setEditOptDefault] = useState(true);
   const [editOptDesc, setEditOptDesc] = useState("");
@@ -124,7 +130,7 @@ export function AdminDraftsPanel({
     setEditTarget(d);
     setEditName(d.name);
     setEditUrl(d.url);
-    setEditSide(d.side === "client" ? "client" : "both");
+    setEditSide(d.side === "client" ? "client" : d.side === "server" ? "server" : "both");
     setEditRpMode(d.rpMode === "optional" ? "optional" : "auto");
     setEditOptDefault(d.optionDefault !== false);
     setEditOptDesc(d.optionDescription || "");
@@ -318,14 +324,22 @@ export function AdminDraftsPanel({
                   </span>
                   <strong>{d.name}</strong>
                   {d.kind === "mod" && (
-                    <span className={`badge ${d.side === "client" ? "badge-client" : "badge-both"}`}>
+                    <span
+                      className={`badge ${
+                        d.side === "client" ? "badge-client" : d.side === "server" ? "badge-server" : "badge-both"
+                      }`}
+                    >
                       {d.side === "client"
                         ? lang === "zh"
                           ? "客戶端"
                           : "Client"
-                        : lang === "zh"
-                          ? "客戶端及伺服器端"
-                          : "Client & Server"}
+                        : d.side === "server"
+                          ? lang === "zh"
+                            ? "僅伺服器端"
+                            : "Server Only"
+                          : lang === "zh"
+                            ? "客戶端及伺服器端"
+                            : "Client & Server"}
                     </span>
                   )}
                   {d.kind === "resourcepack" && (
@@ -493,10 +507,11 @@ export function AdminDraftsPanel({
                   id="draft-edit-side"
                   className="input"
                   value={editSide}
-                  onChange={(e) => setEditSide(e.target.value as "both" | "client")}
+                  onChange={(e) => setEditSide(e.target.value as "both" | "client" | "server")}
                 >
                   <option value="both">{lang === "zh" ? "客戶端及伺服器端" : "Client & Server"}</option>
                   <option value="client">{lang === "zh" ? "客戶端" : "Client"}</option>
+                  <option value="server">{lang === "zh" ? "僅伺服器端（免玩家下載）" : "Server Only (No Player Download)"}</option>
                 </select>
               </div>
             ) : (

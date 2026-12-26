@@ -10,15 +10,13 @@ import type {
   SuggestionItem
 } from "../shared/types";
 import { api, ApiError, setPreviewAsHeader } from "./api";
-import { compressAvatarFile } from "./avatarCrop";
 import { AdminDashboard } from "./components/AdminDashboard";
-import { Avatar, AVATAR_PALETTE } from "./components/Avatar";
+import { Avatar } from "./components/Avatar";
 import {
   ChevronDownIcon,
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
-  ImageIcon,
   LogOutIcon,
   RefreshIcon,
   ShareIcon,
@@ -26,6 +24,7 @@ import {
   WifiOffIcon
 } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
+import { ProfileSettingsModal } from "./components/ProfileSettingsModal";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
 import { VisibilityNoticeOverlay } from "./components/VisibilityNoticeOverlay";
@@ -109,14 +108,15 @@ export function App() {
     en: string;
   } | null>(null);
 
-  // Profile Settings Modal (both members and staff, includes Sign Out button)
+  // Forgot password flow inside Auth Modal
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotName, setForgotName] = useState("");
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [forgotResult, setForgotResult] = useState<{ displayName: string; zh: string; en: string } | null>(null);
+
+  // Profile Settings Modal (both members and staff, includes Sign Out & self password change)
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profileName, setProfileName] = useState("");
-  const [profileColor, setProfileColor] = useState(AVATAR_PALETTE[0]);
-  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileError, setProfileError] = useState("");
-  const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const [profileFocusPwd, setProfileFocusPwd] = useState(false);
 
   // Offline status (read-only cached mode)
   const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -564,53 +564,36 @@ export function App() {
     setAuthTab(tab);
     setAuthError("");
     setRegisteredNotice(null);
+    setForgotMode(false);
+    setForgotResult(null);
+    setForgotName("");
     setPassword("");
     setAuthModalOpen(true);
   };
 
-  const openProfileModal = () => {
+  const openProfileModal = (focusPwd = false) => {
     if (!user) return;
-    setProfileName(user.displayName);
-    setProfileColor(user.avatarColor || AVATAR_PALETTE[0]);
-    setProfileAvatarUrl(user.avatarDataUrl || null);
-    setProfileError("");
+    setProfileFocusPwd(focusPwd);
     setProfileModalOpen(true);
   };
 
-  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setProfileError("");
-    try {
-      const dataUrl = await compressAvatarFile(file);
-      setProfileAvatarUrl(dataUrl);
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : "Failed to process image");
-    }
-  };
-
-  const handleProfileSave = async (e: React.FormEvent) => {
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    setProfileError("");
-    setProfileSaving(true);
+    const cleanName = forgotName.trim();
+    if (!cleanName) return;
+    setAuthError("");
+    setForgotSubmitting(true);
     try {
-      const res = await api.updateProfile({
-        displayName: profileName.trim(),
-        avatarColor: profileColor,
-        avatarDataUrl: profileAvatarUrl
+      const res = await api.forgotPassword({ displayName: cleanName });
+      setForgotResult({
+        displayName: cleanName,
+        zh: res.messageZh,
+        en: res.messageEn
       });
-      setUser(res.user);
-      setUsingCachedUser(false);
-      saveCachedDisplayUser(res.user);
-      setProfileModalOpen(false);
-      showToast(t.profileSavedToast, "ok");
-      loadSuggestions(false);
     } catch (err) {
-      setProfileError(err instanceof Error ? err.message : "Profile update failed");
+      setAuthError(err instanceof Error ? err.message : "Request failed");
     } finally {
-      setProfileSaving(false);
+      setForgotSubmitting(false);
     }
   };
 
@@ -695,7 +678,16 @@ export function App() {
         loadPack(false);
         loadServerInfo();
         loadSuggestions(false);
-        if (isStaffUser(res.user)) {
+        if (res.user.mustChangePassword) {
+          setProfileFocusPwd(true);
+          setProfileModalOpen(true);
+          showToast(
+            lang === "zh"
+              ? "登入成功！請先更改你的登入密碼。"
+              : "Signed in! Please change your password now.",
+            "ok"
+          );
+        } else if (isStaffUser(res.user)) {
           showToast(
             lang === "zh" ? `歡迎回來，${res.user.displayName}（管理員）！` : `Welcome back, ${res.user.displayName} (Admin)!`,
             "ok"
@@ -1185,10 +1177,16 @@ export function App() {
         </p>
       </footer>
 
-      {/* Unified 2-tab Auth Modal: Sign In / Register */}
+      {/* Unified 2-tab Auth Modal: Sign In / Register + Forgot Password */}
       <ModalDialog
         open={authModalOpen}
-        title={t.authModalTitle}
+        title={
+          forgotMode
+            ? lang === "zh"
+              ? "忘記密碼 / 申請重設"
+              : "Forgot Password / Request Reset"
+            : t.authModalTitle
+        }
         onClose={() => setAuthModalOpen(false)}
         closeLabel={t.close}
       >
@@ -1218,6 +1216,93 @@ export function App() {
               </button>
             </div>
           </div>
+        ) : forgotMode ? (
+          forgotResult ? (
+            <div className="stack-md">
+              <div className="alert alert-info">
+                <p style={{ margin: 0 }}>{lang === "zh" ? forgotResult.zh : forgotResult.en}</p>
+              </div>
+              <div className="copy-box">
+                <p className="mono">
+                  {lang === "zh"
+                    ? `你好管理員，我忘記了 JustinTse257MTR 網站帳號「${forgotResult.displayName}」的密碼，麻煩幫我重設密碼，謝謝！`
+                    : `Hi Admin, I forgot the password for my JustinTse257MTR Portal account "${forgotResult.displayName}". Could you please help reset it? Thank you!`}
+                </p>
+              </div>
+              <div className="row-gap wrap-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-nowrap"
+                  onClick={() =>
+                    handleCopy(
+                      lang === "zh"
+                        ? `你好管理員，我忘記了 JustinTse257MTR 網站帳號「${forgotResult.displayName}」的密碼，麻煩幫我重設密碼，謝謝！`
+                        : `Hi Admin, I forgot the password for my JustinTse257MTR Portal account "${forgotResult.displayName}". Could you please help reset it? Thank you!`
+                    )
+                  }
+                >
+                  <CopyIcon size={14} />
+                  <span>
+                    {lang === "zh" ? "一鍵複製求助訊息（WhatsApp 聯絡管理員）" : "Copy Help Message for WhatsApp"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-nowrap"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setForgotResult(null);
+                    setAuthError("");
+                  }}
+                >
+                  {lang === "zh" ? "返回登入" : "Back to Sign In"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form className="stack-sm" onSubmit={handleForgotPasswordSubmit}>
+              <p className="muted-sm" style={{ margin: 0 }}>
+                {lang === "zh"
+                  ? "輸入你的顯示名稱後，系統會透過管理員內部頻道通知管理員，並提供 WhatsApp 求助範本。系統不會自動更改你的密碼。"
+                  : "Enter your display name to alert admins privately and get a WhatsApp message template. Passwords are never changed automatically."}
+              </p>
+              <div className="field">
+                <label htmlFor="forgot-display-name">{t.displayNameLabel}</label>
+                <input
+                  id="forgot-display-name"
+                  type="text"
+                  className="input"
+                  autoComplete="username"
+                  minLength={2}
+                  maxLength={20}
+                  value={forgotName}
+                  onChange={(e) => setForgotName(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
+              {authError && (
+                <div className="alert alert-danger" role="alert">
+                  {authError}
+                </div>
+              )}
+              <div className="row-gap wrap-row">
+                <button type="submit" className="btn btn-primary" disabled={forgotSubmitting || isOffline}>
+                  {forgotSubmitting ? "..." : lang === "zh" ? "提交重設申請" : "Submit Reset Request"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setAuthError("");
+                  }}
+                >
+                  {lang === "zh" ? "返回登入" : "Back to Sign In"}
+                </button>
+              </div>
+            </form>
+          )
         ) : (
           <div className="stack-md">
             <div className="seg-control" role="tablist" aria-label="Authentication Mode">
@@ -1257,6 +1342,7 @@ export function App() {
                   type="text"
                   className="input"
                   autoComplete="username"
+                  spellCheck={false}
                   minLength={2}
                   maxLength={20}
                   value={displayName}
@@ -1280,6 +1366,22 @@ export function App() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
+                {authTab === "login" && (
+                  <div className="forgot-pwd-row">
+                    <button
+                      type="button"
+                      className="btn-link-inline"
+                      onClick={() => {
+                        setForgotMode(true);
+                        setForgotName(displayName);
+                        setForgotResult(null);
+                        setAuthError("");
+                      }}
+                    >
+                      {lang === "zh" ? "忘記密碼？" : "Forgot password?"}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {authTab === "register" && config.inviteRequired && (
@@ -1315,160 +1417,30 @@ export function App() {
         )}
       </ModalDialog>
 
-      {/* Profile Settings Modal (Display Name + Custom Avatar + Color + Sign Out) */}
-      <ModalDialog
+      {/* Profile Settings Modal (mode="self": Display Name + Canvas Cropper + Custom Color + Self Password Change + Sign Out) */}
+      <ProfileSettingsModal
         open={profileModalOpen}
-        title={t.profileTitle}
-        onClose={() => setProfileModalOpen(false)}
-        closeLabel={t.close}
-      >
-        <form className="stack-md" onSubmit={handleProfileSave}>
-          <div className="profile-header-meta">
-            <p className="muted-note">{t.profileSubtitle}</p>
-            {user?.role === "owner" && <span className="badge badge-danger">{t.roleOwnerBadge}</span>}
-            {user?.role === "admin" && <span className="badge badge-both">{t.roleAdminBadge}</span>}
-            {user?.status === "pending" && (
-              <span className="badge badge-warn-subtle">{lang === "zh" ? "待批核" : "Pending"}</span>
-            )}
-          </div>
-
-          <div className="profile-avatar-editor">
-            <Avatar
-              name={profileName || user?.displayName || "User"}
-              color={profileColor}
-              src={profileAvatarUrl || undefined}
-              size={72}
-            />
-            <div className="profile-avatar-controls">
-              <span className="profile-avatar-caption">{t.profileAvatarLabel}</span>
-              <div className="row-gap wrap-row">
-                <input
-                  ref={avatarFileInputRef}
-                  type="file"
-                  hidden
-                  onChange={handleAvatarFileChange}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary btn-nowrap"
-                  disabled={isOffline}
-                  onClick={() => avatarFileInputRef.current?.click()}
-                >
-                  <ImageIcon size={14} />
-                  <span>{t.profileUploadBtn}</span>
-                </button>
-                {profileAvatarUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost btn-nowrap"
-                    disabled={isOffline}
-                    onClick={() => setProfileAvatarUrl(null)}
-                  >
-                    <RefreshIcon size={13} />
-                    <span>{t.profileResetAvatarBtn}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="profile-display-name">{t.profileDisplayNameLabel}</label>
-            <input
-              id="profile-display-name"
-              type="text"
-              className="input"
-              minLength={2}
-              maxLength={20}
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-              disabled={isOffline}
-              required
-            />
-          </div>
-
-          <div className="field">
-            <span>{t.profileColorLabel}</span>
-            <div className="color-swatches" role="radiogroup" aria-label={t.profileColorLabel}>
-              {AVATAR_PALETTE.map((hex) => {
-                const selected = profileColor.toUpperCase() === hex.toUpperCase();
-                return (
-                  <button
-                    key={hex}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    aria-label={hex}
-                    className={`color-swatch ${selected ? "selected" : ""}`}
-                    style={{ backgroundColor: hex }}
-                    disabled={isOffline}
-                    onClick={() => setProfileColor(hex)}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          {user?.role === "owner" && (
-            <div className="devmode-card">
-              <label className="devmode-toggle-row">
-                <div className="min-w-0">
-                  <strong>{t.devModeLabel}</strong>
-                  <p className="muted-sm">{t.devModeHint}</p>
-                </div>
-                <input
-                  type="checkbox"
-                  className="switch-input"
-                  checked={Boolean(user.devMode)}
-                  onChange={(e) => handleToggleDevMode(e.target.checked)}
-                />
-              </label>
-              {user.devMode && (
-                <div className="devmode-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary btn-nowrap"
-                    disabled={clearingCache}
-                    onClick={handleClearOfflineCache}
-                  >
-                    <RefreshIcon size={13} />
-                    <span>{t.clearOfflineCacheBtn}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {profileError && (
-            <div className="alert alert-danger" role="alert">
-              {profileError}
-            </div>
-          )}
-
-          <div className="profile-modal-actions">
-            <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={profileSaving || isOffline}>
-                {profileSaving ? t.profileSaving : t.profileSaveBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-nowrap"
-                onClick={() => setProfileModalOpen(false)}
-              >
-                {t.cancel}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger btn-nowrap"
-              onClick={handleLogout}
-            >
-              <LogOutIcon size={14} />
-              <span>{t.logoutBtn}</span>
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+        mode="self"
+        lang={lang}
+        user={user}
+        isOffline={isOffline}
+        clearingCache={clearingCache}
+        focusPasswordSection={profileFocusPwd}
+        onClose={() => {
+          setProfileModalOpen(false);
+          setProfileFocusPwd(false);
+        }}
+        onUpdated={(updatedUser) => {
+          setUser(updatedUser);
+          setUsingCachedUser(false);
+          saveCachedDisplayUser(updatedUser);
+          loadSuggestions(false);
+        }}
+        onLogout={handleLogout}
+        onToggleDevMode={handleToggleDevMode}
+        onClearOfflineCache={handleClearOfflineCache}
+        onToast={showToast}
+      />
 
       {/* Hidden Easter Egg Modal: Full FakeTR Logo */}
       <ModalDialog

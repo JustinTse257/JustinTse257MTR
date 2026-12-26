@@ -434,7 +434,7 @@ interface EmbeddedSuggestionMeta {
   targetUrl?: string;
   modFile?: string;
   currentVersion?: string;
-  suggestedSide?: "both" | "client" | "unknown";
+  suggestedSide?: "both" | "client" | "server" | "unknown";
   suggestedOptional?: boolean;
   suggestedRpMode?: "admin" | "auto" | "optional";
   notes?: string;
@@ -584,7 +584,7 @@ export async function submitSuggestionOrUpvote(
     targetUrl?: string;
     modFile?: string;
     currentVersion?: string;
-    suggestedSide?: "both" | "client" | "unknown";
+    suggestedSide?: "both" | "client" | "server" | "unknown";
     suggestedOptional?: boolean;
     suggestedRpMode?: "admin" | "auto" | "optional";
     notes?: string;
@@ -978,7 +978,8 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
   const todos: AternosTodoItem[] = [];
   for (const op of operations) {
     if (op.op === "modrinth_add") {
-      if ((op.meta_folder || "mods") === "mods" && (op.side || "both") === "both") {
+      const s = op.side || "both";
+      if ((op.meta_folder || "mods") === "mods" && (s === "both" || s === "server")) {
         todos.push({
           action: "add",
           name: op.name || op.url,
@@ -986,7 +987,8 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
         });
       }
     } else if (op.op === "modrinth_update") {
-      if ((op.side || "both") === "both") {
+      const s = op.side || "both";
+      if (s === "both" || s === "server") {
         todos.push({
           action: "update",
           name: op.name || op.path || op.url,
@@ -994,7 +996,8 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
         });
       }
     } else if (op.op === "curseforge_add" || op.op === "url_add_mod") {
-      if ((op.side || "both") === "both") {
+      const s = op.side || "both";
+      if (s === "both" || s === "server") {
         todos.push({
           action: "add",
           name: op.name || op.url,
@@ -1003,7 +1006,8 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
       }
     } else if (op.op === "remove") {
       const isMod = op.kind === "mod" || Boolean(op.path?.startsWith("mods/"));
-      if (isMod && (op.side || "both") === "both") {
+      const s = op.side || "both";
+      if (isMod && (s === "both" || s === "server")) {
         todos.push({
           action: "remove",
           name: op.name || op.path || "mod",
@@ -1055,7 +1059,7 @@ export async function triggerExternalAssetImportWorkflow(
     suggestionId?: number;
     requestedBy: string;
     rpMode?: "auto" | "optional";
-    side?: "both" | "client";
+    side?: "both" | "client" | "server";
     optional?: boolean;
     optionDefault?: boolean;
     optionDescription?: string;
