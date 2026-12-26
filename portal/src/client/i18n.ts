@@ -37,9 +37,26 @@ export const MTR3_LOCKED_WARNING: Record<Lang, string> = {
   en: "This server is strictly locked to MTR 3.2.2 (MTR 4 is incompatible with 1.19.4 performance mods and worlds cannot be downgraded). Only MTR 3.2.2-compatible fixes are accepted."
 };
 
-export const SAFE_RESOURCE_SITES = [
+export interface SafeResourceSite {
+  name: string;
+  url?: string;
+  tagZh: string;
+  tagEn: string;
+  subLinks?: Array<{ labelZh: string; labelEn: string; url: string }>;
+}
+
+export const SAFE_RESOURCE_SITES: SafeResourceSite[] = [
   { name: "Modrinth", url: "https://modrinth.com/", tagZh: "首選安全", tagEn: "Recommended" },
   { name: "MTR Content DB", url: "https://addons.minecrafttransitrailway.com/", tagZh: "MTR 專用追加包", tagEn: "MTR Addons" },
+  {
+    name: "MTRBBS",
+    tagZh: "中文鐵路資源社群（主站／鏡像）",
+    tagEn: "MTR Community Forum (Global / CN)",
+    subLinks: [
+      { labelZh: "mtrbbs.top", labelEn: "mtrbbs.top", url: "https://www.mtrbbs.top/" },
+      { labelZh: "mtrbbs.com.cn", labelEn: "mtrbbs.com.cn", url: "https://www.mtrbbs.com.cn/" }
+    ]
+  },
   { name: "CurseForge", url: "https://www.curseforge.com/minecraft", tagZh: "老牌模組站", tagEn: "Classic Hub" },
   { name: "Planet Minecraft", url: "https://www.planetminecraft.com/texture-packs/", tagZh: "資源包", tagEn: "Resource Packs" }
 ];
@@ -88,11 +105,11 @@ const dict = {
     tabMods: "模組",
     tabRps: "資源包",
     searchFilterPlaceholder: "搜尋名稱或簡介...",
-    sideBoth: "雙端",
-    sideClient: "純客戶端",
+    sideBoth: "客戶端及伺服器端",
+    sideClient: "客戶端",
     optionalModBadge: "可選",
     rpAuto: "進遊戲自動套用",
-    rpOptional: "預先下載（可自行開啟）",
+    rpOptional: "遊戲內手動啟用",
     noRpsYet: "暫時未有已發佈嘅資源包。管理員可於後台從 Modrinth 加入或直接上傳 .zip！",
     sourceLink: "來源",
     // Auth (Unified 2-tab: Login / Register)
@@ -128,15 +145,18 @@ const dict = {
     roleOwnerBadge: "主管理員",
     roleAdminBadge: "管理員",
     devModeLabel: "開發者模式",
-    devModeHint: "顯示底層設定檔路徑、同步屬性與原始檔名（手機與電腦自動同步）",
+    devModeHint: "顯示底層設定檔路徑、同步屬性與原始檔名（跨裝置自動同步）",
     devModeOnToast: "已開啟開發者模式",
     devModeOffToast: "已關閉開發者模式",
     offlineBanner: "目前離線，寫入操作已暫停",
     clearOfflineCacheBtn: "清除離線快取",
     clearOfflineCacheDoneToast: "已清除離線快取",
     clearOfflineCacheFailToast: "清除離線快取失敗",
+    sharePageBtn: "分享",
+    shareCopiedToast: "已複製頁面連結！",
     // Search & Pagination
     clearSearchAria: "清除搜尋內容與結果",
+    clearSearchBtn: "清除搜尋",
     loadMoreBtn: "載入更多結果",
     loadingMore: "載入更多中...",
     noSearchResults: "找不到符合條件的結果，請嘗試其他關鍵字。",
@@ -204,7 +224,8 @@ const dict = {
     addToQueue: "加入待發佈",
     checkUpdatesBtn: "檢查模組更新",
     checkingUpdates: "查詢 Modrinth 中...",
-    scanCustomFilesBtn: "掃描自訂檔案",
+    scanCustomFilesBtn: "手動檔配對 Modrinth",
+    scanCustomFilesHint: "僅檢查非 Modrinth 手動上傳檔案能否轉為自動追蹤更新",
     scanningCustomFiles: "掃描指紋與名稱中...",
     switchToModrinthBtn: "改用 Modrinth 來源",
     uploadAnywayBtn: "照常上傳",
@@ -216,7 +237,7 @@ const dict = {
     safeUpdateAvailable: "安全更新",
     onlyMtr4Newer: "僅有 MTR 4 新版（略過）",
     moveToAuto: "改為進遊戲自動套用",
-    moveToOptional: "改為預先下載（可自行開啟）",
+    moveToOptional: "改為遊戲內手動啟用",
     deleteSelected: "將已勾選加入移除清單",
     editDescBtn: "編輯用途描述",
     editDescModalTitle: "編輯用途描述（繁／英雙語）",
@@ -230,13 +251,13 @@ const dict = {
     optionalEnableLabel: "讓玩家自由勾選（可選）",
     optionalDefaultLabel: "首次啟動自動勾選（玩家仍可自由取消）",
     optionalDescLabel: "顯示給玩家的簡短說明（選填）",
-    optionalBothBlocked: "伺服器與電腦皆需安裝的模組不可設為可選（僅純客戶端模組支援）",
+    optionalBothBlocked: "客戶端及伺服器端模組不可設為可選（僅客戶端模組支援）",
     uploadZipTitle: "拖拉上傳本地 .zip 資源包或 .jar 自訂模組",
     uploadZipHint: "支援最大 95MB 串流直傳；選檔後立即在瀏覽器瞬讀 fabric.mod.json / pack.mcmeta 與縮圖預覽，並向 Modrinth 反查 SHA-512。超過 95MB 仍會自動解析並引導使用外部雲端連結。",
     externalUrlTitle: "貼上外部下載連結（GitHub / Google Drive / Dropbox / Pixeldrain / CurseForge / 直鏈）",
     aternosModalTitle: "已送出全部變更！Aternos 同步提醒",
-    aternosNoChanges: "本次變更全部屬於純客戶端模組或資源包，無需改動 Aternos 伺服器！",
-    aternosReminder: "以下為本次有變動的「雙端」模組，請記得喺 Aternos 伺服器同步更新；純客戶端模組與資源包無需裝上 Aternos：",
+    aternosNoChanges: "本次變更全部屬於客戶端模組或資源包，無需改動 Aternos 伺服器！",
+    aternosReminder: "以下為本次有變動的「客戶端及伺服器端」模組，請記得喺 Aternos 伺服器同步更新；客戶端模組與資源包無需裝上 Aternos：",
     openAternos: "打開 Aternos 模組頁面",
     openWorkflow: "查看背景同步進度",
     whatsappModalTitle: "審批完成！一鍵複製 WhatsApp 雙語通知文案",
@@ -289,11 +310,11 @@ const dict = {
     tabMods: "Mods",
     tabRps: "Packs",
     searchFilterPlaceholder: "Filter by name or summary...",
-    sideBoth: "Server & Client",
-    sideClient: "Client Only",
+    sideBoth: "Client & Server",
+    sideClient: "Client",
     optionalModBadge: "Optional",
     rpAuto: "Auto-Apply on Launch",
-    rpOptional: "Pre-downloaded (Optional)",
+    rpOptional: "Manual enable in-game",
     noRpsYet: "No resource packs published yet. Admins can add them from Modrinth or upload .zip files in the Admin Panel.",
     sourceLink: "Source",
     // Auth (Unified 2-tab: Sign In / Register)
@@ -329,15 +350,18 @@ const dict = {
     roleOwnerBadge: "Owner",
     roleAdminBadge: "Admin",
     devModeLabel: "Developer Mode",
-    devModeHint: "Show internal file paths, sync metadata & raw filenames (synced across devices)",
+    devModeHint: "Show internal file paths, sync metadata & raw filenames (Syncs across devices)",
     devModeOnToast: "Developer Mode enabled",
     devModeOffToast: "Developer Mode disabled",
     offlineBanner: "Currently offline — write actions are paused",
     clearOfflineCacheBtn: "Clear Offline Cache",
     clearOfflineCacheDoneToast: "Offline cache cleared",
     clearOfflineCacheFailToast: "Failed to clear offline cache",
+    sharePageBtn: "Share",
+    shareCopiedToast: "Page link copied!",
     // Search & Pagination
     clearSearchAria: "Clear search text and results",
+    clearSearchBtn: "Clear Search",
     loadMoreBtn: "Load more",
     loadingMore: "Loading more...",
     noSearchResults: "No matching results found. Try a different keyword.",
@@ -405,7 +429,8 @@ const dict = {
     addToQueue: "Add to Queue",
     checkUpdatesBtn: "Check Mod Updates",
     checkingUpdates: "Checking Modrinth...",
-    scanCustomFilesBtn: "Scan Custom Files",
+    scanCustomFilesBtn: "Match Manual Files to Modrinth",
+    scanCustomFilesHint: "Only checks whether manually uploaded non-Modrinth files can switch to auto-tracked updates",
     scanningCustomFiles: "Scanning hashes & names...",
     switchToModrinthBtn: "Switch to Modrinth",
     uploadAnywayBtn: "Upload Anyway",
@@ -417,7 +442,7 @@ const dict = {
     safeUpdateAvailable: "Safe Update",
     onlyMtr4Newer: "Newer is MTR 4 only (skip)",
     moveToAuto: "Switch to Auto-Apply",
-    moveToOptional: "Switch to Pre-downloaded (Optional)",
+    moveToOptional: "Switch to Manual Enable In-Game",
     deleteSelected: "Queue Selected for Removal",
     editDescBtn: "Edit Description",
     editDescModalTitle: "Edit Bilingual Description",
@@ -431,13 +456,13 @@ const dict = {
     optionalEnableLabel: "Let players toggle (Optional)",
     optionalDefaultLabel: "Pre-checked on first launch (players can still toggle off)",
     optionalDescLabel: "Short note shown to players (optional)",
-    optionalBothBlocked: "Server & Client mods cannot be optional (client-only mods only)",
+    optionalBothBlocked: "Client & Server mods cannot be optional (client mods only)",
     uploadZipTitle: "Drag & Drop Local .zip Resource Pack or .jar Mod",
     uploadZipHint: "Supports streaming direct upload up to 95MB. Instantly inspects fabric.mod.json / pack.mcmeta & icon via File.slice() and checks Modrinth SHA-512. Files over 95MB are still inspected with cloud-link guidance.",
     externalUrlTitle: "Paste External Download URL (GitHub / Google Drive / Dropbox / Pixeldrain / CurseForge / Direct)",
     aternosModalTitle: "Changes Submitted! Aternos Sync Reminder",
-    aternosNoChanges: "All changes in this batch are client-only mods or resource packs. No Aternos server changes needed!",
-    aternosReminder: "The following Server & Client mods changed — please sync them on Aternos. Client-only mods and resource packs do not need to be added to Aternos:",
+    aternosNoChanges: "All changes in this batch are client mods or resource packs. No Aternos server changes needed!",
+    aternosReminder: "The following Client & Server mods changed — please sync them on Aternos. Client mods and resource packs do not need to be added to Aternos:",
     openAternos: "Open Aternos Mods",
     openWorkflow: "View Sync Progress",
     whatsappModalTitle: "Resolved! Copy Bilingual WhatsApp Announcement",

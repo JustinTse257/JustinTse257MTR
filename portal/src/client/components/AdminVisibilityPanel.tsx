@@ -1405,7 +1405,7 @@ export function AdminVisibilityPanel({
 
                       <div className="vis-sub-body stack-sm">
                         <fieldset className="vis-fieldset" disabled={writeDisabled}>
-                        <div className="vis-enable-row">
+                        <div className="vis-enable-row vis-enable-row-stack">
                           <label className="vis-switch-label">
                             <span className="muted-sm">{lang === "zh" ? "開啟遮蓋" : "Enable Mask"}</span>
                             <input
@@ -1419,11 +1419,11 @@ export function AdminVisibilityPanel({
                             />
                           </label>
                           {item.section === "server_connection" && (
-                            <span className="muted-xs" style={{ color: "var(--rail-red)" }}>
+                            <p className="vis-ip-hint">
                               {lang === "zh"
                                 ? "關閉遮蓋將向訪客公開伺服器 IP"
                                 : "Turning off masking exposes the server IP to guests."}
-                            </span>
+                            </p>
                           )}
                         </div>
 
@@ -2514,7 +2514,13 @@ export function AdminVisibilityPanel({
                         <strong>{entry.name}</strong>
                         {entry.kind === "mod" && entry.side && (
                           <span className={`badge ${entry.side === "client" ? "badge-client" : "badge-both"}`}>
-                            {entry.side === "client" ? (lang === "zh" ? "純電腦" : "Client") : lang === "zh" ? "雙端" : "Both"}
+                            {entry.side === "client"
+                              ? lang === "zh"
+                                ? "客戶端"
+                                : "Client"
+                              : lang === "zh"
+                                ? "客戶端及伺服器端"
+                                : "Client & Server"}
                           </span>
                         )}
                         {rpMeta && (

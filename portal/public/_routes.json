@@ -5,6 +5,7 @@
     "/assets/*",
     "/sw.js",
     "/icon-192.png",
+    "/icon-512.png",
     "/favicon.ico",
     "/favicon-32x32.png",
     "/apple-touch-icon.png",

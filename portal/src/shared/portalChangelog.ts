@@ -7,9 +7,29 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.6.3";
+export const CURRENT_PORTAL_VERSION = "v1.6.4";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.6.4",
+    date: "2026-12",
+    titleZh: "載入閃現修復、鎖定卡與手機三分頁打磨、文案淺白化、MTRBBS 與分享按鈕",
+    titleEn: "Bootstrap Flash Fix, Lock Card & Mobile Tab Polish, Plain Copy, MTRBBS & Share",
+    itemsZh: [
+      "消除一鍵同步指令卡載入前閃現（P0）：清空初始預設指令並改由 /api/bootstrap 完成後才渲染真實 curl / irm 指令或複製按鈕，載入期間先顯示純中性骨架佔位。",
+      "修復全站 3 處未定義 .badge-mtr3（改用 badge-danger / badge-both）及 4 處關閉按鈕缺字方塊 □（統一替換為 inline SVG CloseIcon）；修正白色鎖定卡於顯示登入／註冊按鈕時因 overflow: hidden 造成的底邊圓角裁切。",
+      "優化模組與資源包搜尋 0 結果空狀態（雙語提示與一鍵清除搜尋）；修復手機窄屏（360px–390px）「新增模組／資源包」三分頁的灰色橫向捲動條與截字問題。",
+      "動態組合待批核黃色提示橫幅（依 macOS/Windows 指令實際鎖定狀態與 pending 提交權限）；將伺服器 IP 提示移至開關正下方改為溫和淺色細字列；統一首頁 MTR Core 版本卡中性風格、啟動器提示框間距與長版本號換行。",
+      "全站文案淺白化（「跨裝置自動同步」、「手動檔配對 Modrinth」＋說明與連結 SVG、「客戶端」／「客戶端及伺服器端」、「標準同步（推薦）」vs「直連」、「遊戲內手動啟用」vs「同步時可選下載」）；建議板新增合併版 MTRBBS（mtrbbs.top 與 mtrbbs.com.cn）；補齊 512×512 /icon-512.png 與頁尾系統分享按鈕。"
+    ],
+    itemsEn: [
+      "Eliminated one-line sync command flash before /api/bootstrap completes (P0): cleared hardcoded initial commands and rendered a neutral loading skeleton until bootstrap finishes.",
+      "Fixed 3 undefined .badge-mtr3 usages (mapped to badge-danger / badge-both) and 4 missing-glyph close buttons (replaced with inline SVG CloseIcon). Switched lock overlay shells to CSS Grid stacking so cards with auth buttons never clip bottom corners.",
+      "Added bilingual zero-result empty states with a Clear Search button for Mods and Resource Packs. Fixed horizontal scrollbar and truncation on the mobile 3-tab Add card (360px–390px).",
+      "Made the pending-approval yellow banner dynamic based on actual macOS/Windows lock states and pending submit permission. Moved the server IP exposure notice below the toggle as a gentle subtle line. Unified MTR Core card styling, launcher tip spacing, and long version wrapping.",
+      "Plain-language copy pass across the portal (Syncs across devices, Match Manual Files to Modrinth with hint & link SVG, Client / Client & Server, Standard sync (Recommended) vs Direct link, Manual enable in-game vs Optional on sync). Added combined MTRBBS entry (mtrbbs.top & mtrbbs.com.cn), generated 512×512 /icon-512.png, and added a footer Share button with clipboard fallback."
+    ]
+  },
   {
     version: "v1.6.3",
     date: "2026-12",

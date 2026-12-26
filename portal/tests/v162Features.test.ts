@@ -30,7 +30,7 @@ describe("v1.6.2 Dark Frosted Terminal Lock Cards", () => {
     expect(lockedBlocks).toHaveLength(2);
 
     // macOS locked block
-    const macLocked = lockedBlocks[0].split(") : (")[0];
+    const macLocked = lockedBlocks[0].split(/\)\s*:\s*(?:config\.macInstallCmd\s*\?\s*)?\(/)[0];
     expect(macLocked).toContain("t.macInstallLabel");
     expect(macLocked).toContain("cmd-locked-badge");
     expect(macLocked).toContain("已鎖定");
@@ -41,7 +41,7 @@ describe("v1.6.2 Dark Frosted Terminal Lock Cards", () => {
     expect(macLocked).toContain("hideMessage={macNotice.hideMessage}");
 
     // Windows locked block
-    const winLocked = lockedBlocks[1].split(") : (")[0];
+    const winLocked = lockedBlocks[1].split(/\)\s*:\s*(?:config\.winInstallCmd\s*\?\s*)?\(/)[0];
     expect(winLocked).toContain("t.winInstallLabel");
     expect(winLocked).toContain("cmd-locked-badge");
     expect(winLocked).toContain("已鎖定");
@@ -106,7 +106,7 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   });
 
   it("bumps changelog to v1.6.2 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.3");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.4");
     const v162 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.2");
     expect(v162).toBeDefined();
     expect(v162!.itemsZh.length).toBeGreaterThanOrEqual(3);

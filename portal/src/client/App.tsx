@@ -21,6 +21,7 @@ import {
   ImageIcon,
   LogOutIcon,
   RefreshIcon,
+  ShareIcon,
   SlidersIcon,
   WifiOffIcon
 } from "./components/Icons";
@@ -47,8 +48,8 @@ const DEFAULT_CONFIG: PortalConfig = {
   mcVersion: "1.19.4",
   fabricLoaderMin: "0.18.4",
   mtrVersion: "3.2.2-hotfix-1",
-  macInstallCmd: "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash",
-  winInstallCmd: "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex",
+  macInstallCmd: "",
+  winInstallCmd: "",
   inviteRequired: false,
   repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
   aternosModsUrl: "https://aternos.org/addons/"
@@ -68,6 +69,7 @@ export function App() {
   );
 
   const [config, setConfig] = useState<PortalConfig>(DEFAULT_CONFIG);
+  const [bootstrapReady, setBootstrapReady] = useState(false);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [pack, setPack] = useState<PackInventory | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerConnectionResponse | null>(null);
@@ -175,6 +177,34 @@ export function App() {
     },
     [lang, showToast, t.copied]
   );
+
+  const handleShare = useCallback(async () => {
+    const shareUrl = typeof window !== "undefined" ? window.location.href : "";
+    const shareTitle = SITE_NAMES[lang];
+    const shareText =
+      lang === "zh"
+        ? `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin} · MTR ${config.mtrVersion}｜一鍵同步模組與資源包`
+        : `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin} · MTR ${config.mtrVersion} | One-line modpack sync`;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        // Fall through to clipboard fallback when Web Share fails unexpectedly
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast(t.shareCopiedToast, "ok");
+    } catch {
+      showToast(lang === "zh" ? "無法自動複製連結，請手動複製網址" : "Unable to copy URL automatically", "err");
+    }
+  }, [config.fabricLoaderMin, config.mcVersion, config.mtrVersion, lang, showToast, t.shareCopiedToast]);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -461,23 +491,48 @@ export function App() {
   }, [loadBootstrap, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   useEffect(() => {
-    loadConfig();
+    let active = true;
+    const initPortal = async () => {
+      try {
+        if (hasPendingLogout() || getPendingDevMode() !== null) {
+          await loadConfig();
+          const u = await loadSession();
+          if (active && window.location.hash === "#admin-members") {
+            setAdminInitialTab("members");
+            if (isStaffUser(u)) {
+              setPage("admin");
+            } else {
+              setAuthTab("login");
+              setAuthModalOpen(true);
+            }
+          }
+          return;
+        }
+        const u = await loadBootstrap();
+        if (active && window.location.hash === "#admin-members") {
+          setAdminInitialTab("members");
+          if (isStaffUser(u)) {
+            setPage("admin");
+          } else {
+            setAuthTab("login");
+            setAuthModalOpen(true);
+          }
+        }
+      } catch {
+        await Promise.allSettled([loadConfig(), loadSession()]);
+      } finally {
+        if (active) setBootstrapReady(true);
+      }
+    };
+    void initPortal();
     loadPack(false);
     loadServerInfo();
     loadSuggestions(false);
     loadDraftPolls();
-    loadSession().then((u) => {
-      if (window.location.hash === "#admin-members") {
-        setAdminInitialTab("members");
-        if (isStaffUser(u)) {
-          setPage("admin");
-        } else {
-          setAuthTab("login");
-          setAuthModalOpen(true);
-        }
-      }
-    });
-  }, [loadConfig, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
+    return () => {
+      active = false;
+    };
+  }, [loadBootstrap, loadConfig, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
   const maintVis = config.visibility?.site_maintenance;
   const suggestionsVis = config.visibility?.suggestions;
@@ -785,7 +840,7 @@ export function App() {
                         <div className="account-dropdown-meta">
                           <span className="account-dropdown-name">{user.displayName}</span>
                           <div className="row-gap wrap-row">
-                            {user.role === "owner" && <span className="badge badge-mtr3">{t.roleOwnerBadge}</span>}
+                            {user.role === "owner" && <span className="badge badge-danger">{t.roleOwnerBadge}</span>}
                             {user.role === "admin" && <span className="badge badge-both">{t.roleAdminBadge}</span>}
                             {user.role === "member" && user.status === "approved" && (
                               <span className="badge badge-client">{lang === "zh" ? "已驗證會員" : "Verified Member"}</span>
@@ -1033,6 +1088,7 @@ export function App() {
                 pack={pack}
                 serverInfo={serverInfo}
                 visibility={config.visibility}
+                bootstrapReady={bootstrapReady}
                 loading={loadingPack}
                 isOffline={isOffline}
                 isPreviewing={isPreviewing}
@@ -1107,6 +1163,16 @@ export function App() {
             <span>GitHub</span>
             <ExternalLinkIcon size={12} />
           </a>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            className="footer-share-btn"
+            onClick={() => void handleShare()}
+            aria-label={t.sharePageBtn}
+          >
+            <ShareIcon size={12} />
+            <span>{t.sharePageBtn}</span>
+          </button>
           <span aria-hidden="true">·</span>
           <button
             type="button"

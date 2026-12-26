@@ -319,22 +319,28 @@ export function AdminDraftsPanel({
                   <strong>{d.name}</strong>
                   {d.kind === "mod" && (
                     <span className={`badge ${d.side === "client" ? "badge-client" : "badge-both"}`}>
-                      {d.side === "client" ? (lang === "zh" ? "純客戶端" : "Client Only") : lang === "zh" ? "雙端" : "Both"}
+                      {d.side === "client"
+                        ? lang === "zh"
+                          ? "客戶端"
+                          : "Client"
+                        : lang === "zh"
+                          ? "客戶端及伺服器端"
+                          : "Client & Server"}
                     </span>
                   )}
                   {d.kind === "resourcepack" && (
                     <span className={`badge ${d.rpMode === "optional" ? "badge-optional" : "badge-paxi"}`}>
                       {d.rpMode === "optional"
                         ? lang === "zh"
-                          ? "預先下載（可選）"
-                          : "Pre-downloaded"
+                          ? "遊戲內手動啟用"
+                          : "Manual enable in-game"
                         : lang === "zh"
                           ? "自動套用"
                           : "Auto-Apply"}
                     </span>
                   )}
                   {d.ownerOnly && (
-                    <span className="badge badge-mtr3">
+                    <span className="badge badge-danger">
                       <LockIcon size={11} />
                       <span>{lang === "zh" ? "僅 Owner 可見" : "Owner Only"}</span>
                     </span>
@@ -489,8 +495,8 @@ export function AdminDraftsPanel({
                   value={editSide}
                   onChange={(e) => setEditSide(e.target.value as "both" | "client")}
                 >
-                  <option value="both">{lang === "zh" ? "雙端" : "Server & Client"}</option>
-                  <option value="client">{lang === "zh" ? "純客戶端" : "Client Only"}</option>
+                  <option value="both">{lang === "zh" ? "客戶端及伺服器端" : "Client & Server"}</option>
+                  <option value="client">{lang === "zh" ? "客戶端" : "Client"}</option>
                 </select>
               </div>
             ) : (
@@ -503,7 +509,7 @@ export function AdminDraftsPanel({
                   onChange={(e) => setEditRpMode(e.target.value as "auto" | "optional")}
                 >
                   <option value="auto">{lang === "zh" ? "進遊戲自動套用" : "Auto-Apply on Launch"}</option>
-                  <option value="optional">{lang === "zh" ? "預先下載（可自行開啟）" : "Pre-downloaded (Optional)"}</option>
+                  <option value="optional">{lang === "zh" ? "遊戲內手動啟用" : "Manual enable in-game"}</option>
                 </select>
               </div>
             )}

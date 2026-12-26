@@ -483,7 +483,7 @@ describe("v1.6.1 Auto Sync categoryId after batch-sync", () => {
 
 describe("v1.6.1 UI Integration & Compliance", () => {
   it("verifies per-OS terminal masking UI, hideMessage controls, categoryId propagation, changelog v1.6.1, and zero-CDN compliance", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.3");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.4");
     const v161 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.1");
     expect(v161).toBeDefined();
     expect(v161!.itemsZh.length).toBeGreaterThanOrEqual(3);

@@ -24,6 +24,7 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ClockIcon,
+  CloseIcon,
   CopyIcon,
   ExternalLinkIcon,
   PackageIcon,
@@ -755,7 +756,7 @@ export function SuggestionsView({
                             clearMrResults();
                           }}
                         >
-                          ✕
+                          <CloseIcon size={13} />
                         </button>
                       )}
                     </div>
@@ -1035,14 +1036,14 @@ export function SuggestionsView({
                       <div className="alert alert-warn">
                         <strong>
                           {lang === "zh"
-                            ? "雙端必裝（需同步伺服器，已鎖定不可設為可選模組）"
-                            : "Dual-side required (must sync with server; cannot be optional)"}
+                            ? "客戶端及伺服器端必裝（需同步伺服器，已鎖定不可設為可選模組）"
+                            : "Client & Server required (must sync with server; cannot be optional)"}
                         </strong>
                       </div>
                     ) : suggestedSide === "client" ? (
                       <div className="stack-sm">
                         <span className="badge badge-client">
-                          {lang === "zh" ? "純客戶端模組（自動判定）" : "Client-only Mod (auto-detected)"}
+                          {lang === "zh" ? "客戶端模組（自動判定）" : "Client Mod (auto-detected)"}
                         </span>
                         <label htmlFor="suggest-install-mode" className="muted-sm">
                           {t.installModeLabel}
@@ -1060,7 +1061,7 @@ export function SuggestionsView({
                     ) : (
                       <span className="muted-sm">
                         {lang === "zh"
-                          ? "待管理員確認（從上方 Modrinth 搜尋選取將自動判定雙端／純客戶端）"
+                          ? "待管理員確認（從上方 Modrinth 搜尋選取將自動判定客戶端／客戶端及伺服器端）"
                           : "Pending admin verification (picking from Modrinth search auto-detects side)"}
                       </span>
                     )}
@@ -1085,7 +1086,7 @@ export function SuggestionsView({
                         {lang === "zh" ? "進遊戲自動套用 (Paxi)" : "Auto-apply on launch (Paxi)"}
                       </option>
                       <option value="optional">
-                        {lang === "zh" ? "預先下載（可自行開啟）" : "Pre-download (Optional toggle)"}
+                        {lang === "zh" ? "遊戲內手動啟用" : "Manual enable in-game"}
                       </option>
                     </select>
                   </div>
@@ -1118,15 +1119,38 @@ export function SuggestionsView({
             <span>{t.safeSitesTitle}</span>
           </h3>
           <div className="safe-sites-list">
-            {SAFE_RESOURCE_SITES.map((s) => (
-              <a key={s.name} href={s.url} target="_blank" rel="noreferrer" className="safe-site-item">
-                <div>
-                  <strong>{s.name}</strong>
-                  <span className="muted-sm">{lang === "zh" ? s.tagZh : s.tagEn}</span>
+            {SAFE_RESOURCE_SITES.map((s) =>
+              s.subLinks && s.subLinks.length > 0 ? (
+                <div key={s.name} className="safe-site-group">
+                  <div className="safe-site-group-head">
+                    <strong>{s.name}</strong>
+                    <span className="muted-sm">{lang === "zh" ? s.tagZh : s.tagEn}</span>
+                  </div>
+                  <div className="safe-site-sublinks">
+                    {s.subLinks.map((sub) => (
+                      <a
+                        key={sub.url}
+                        href={sub.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="safe-site-sublink"
+                      >
+                        <span>{lang === "zh" ? sub.labelZh : sub.labelEn}</span>
+                        <ExternalLinkIcon size={12} />
+                      </a>
+                    ))}
+                  </div>
                 </div>
-                <ExternalLinkIcon size={14} />
-              </a>
-            ))}
+              ) : (
+                <a key={s.name} href={s.url} target="_blank" rel="noreferrer" className="safe-site-item">
+                  <div>
+                    <strong>{s.name}</strong>
+                    <span className="muted-sm">{lang === "zh" ? s.tagZh : s.tagEn}</span>
+                  </div>
+                  <ExternalLinkIcon size={14} />
+                </a>
+              )
+            )}
           </div>
           <p className="compat-tip">
             <AlertIcon size={14} className="compat-icon" />
@@ -1199,7 +1223,7 @@ export function SuggestionsView({
                 <article key={poll.id} className="board-item poll-card">
                   <div className="board-item-head">
                     <div className="board-item-title-row">
-                      <span className="badge badge-mtr3">
+                      <span className="badge badge-both">
                         {lang === "zh" ? "官方待定徵集" : "Official Poll"}
                       </span>
                       <span className="badge badge-neutral">

@@ -35,6 +35,7 @@ interface PublicHomeProps {
   pack: PackInventory | null;
   serverInfo: ServerConnectionResponse | null;
   visibility?: VisibilityMap;
+  bootstrapReady?: boolean;
   loading: boolean;
   isOffline?: boolean;
   isPreviewing?: boolean;
@@ -51,6 +52,7 @@ export function PublicHome({
   pack,
   serverInfo,
   visibility,
+  bootstrapReady = false,
   loading,
   isOffline = false,
   isPreviewing = false,
@@ -369,14 +371,29 @@ export function PublicHome({
                 <span className="spec-label">Fabric Loader</span>
                 <strong>≥ {config.fabricLoaderMin}</strong>
               </div>
-              <div className="spec-box spec-box-accent">
+              <div className="spec-box">
                 <span className="spec-label">MTR Core</span>
                 <strong>{config.mtrVersion}</strong>
               </div>
             </div>
           </div>
 
-          {installVis && !installVis.visible && installVis.displayMode === "notice" ? (
+          {!bootstrapReady ? (
+            <div className="install-loading-skel" aria-busy="true" aria-label={t.loading}>
+              <div className="vis-skel-grid-2">
+                {[0, 1].map((i) => (
+                  <div key={i} className="vis-skel-block">
+                    <div className="vis-skel-row">
+                      <span className="vis-skel-bar vis-skel-w-45" />
+                      <span className="vis-skel-pill" />
+                    </div>
+                    <span className="vis-skel-code" />
+                    <span className="vis-skel-bar vis-skel-w-65" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : installVis && !installVis.visible && installVis.displayMode === "notice" ? (
             <VisibilityNoticeOverlay
               lang={lang}
               hideMessage={installVis.hideMessage}
@@ -402,13 +419,6 @@ export function PublicHome({
                 </button>
               </div>
 
-              {user?.status === "pending" && (
-                <div className="install-pending-bar">
-                  <ClockIcon size={14} />
-                  <span>{t.installPendingNote}</span>
-                </div>
-              )}
-
               {(() => {
                 const macHidden = Boolean(installMacVis && !installMacVis.visible && installMacVis.displayMode === "hidden");
                 const winHidden = Boolean(installWinVis && !installWinVis.visible && installWinVis.displayMode === "hidden");
@@ -421,140 +431,187 @@ export function PublicHome({
                     ? installWinVis
                     : null;
 
+                const macUnlocked = !macHidden && !macNotice && Boolean(config.macInstallCmd);
+                const winUnlocked = !winHidden && !winNotice && Boolean(config.winInstallCmd);
+                const canPendingSuggest = Boolean(config.suggestionBoard?.allowSubmitRoles?.includes("pending"));
+
+                const buildPendingNote = () => {
+                  if (lang === "zh") {
+                    const installPart =
+                      macUnlocked && winUnlocked
+                        ? "你現已可安裝並同步整合包"
+                        : macUnlocked
+                          ? "你現已可使用 macOS 安裝指令（Windows 指令暫未開放）"
+                          : winUnlocked
+                            ? "你現已可使用 Windows 安裝指令（macOS 指令暫未開放）"
+                            : "一鍵安裝指令暫未對待批核帳號開放";
+                    const suggestPart = canPendingSuggest
+                      ? "並已可於建議板提交建議與催更。"
+                      : "待批核後即可提交建議與催更。";
+                    return `帳號待管理員批核中：${installPart}；${suggestPart}`;
+                  }
+                  const installPartEn =
+                    macUnlocked && winUnlocked
+                      ? "you can already install & sync the modpack"
+                      : macUnlocked
+                        ? "the macOS install command is available (Windows is currently locked)"
+                        : winUnlocked
+                          ? "the Windows install command is available (macOS is currently locked)"
+                          : "one-line install commands are currently locked for pending accounts";
+                  const suggestPartEn = canPendingSuggest
+                    ? "and you can already submit suggestions on the Board."
+                    : "suggestion submissions unlock once approved.";
+                  return `Account pending approval: ${installPartEn}; ${suggestPartEn}`;
+                };
+
+                const pendingBanner =
+                  user?.status === "pending" ? (
+                    <div className="install-pending-bar">
+                      <ClockIcon size={14} />
+                      <span>{buildPendingNote()}</span>
+                    </div>
+                  ) : null;
+
                 if (macHidden && winHidden) {
-                  return null;
+                  return pendingBanner;
                 }
 
                 if (macNotice && winNotice && terminalMerge?.enabled) {
                   const bothBlank = Boolean(macNotice.hideMessage && winNotice.hideMessage);
                   return (
-                    <div className="cmd-card-locked-merged">
-                      <VisibilityNoticeOverlay
-                        lang={lang}
-                        theme="dark"
-                        hideMessage={bothBlank}
-                        messageZh={bothBlank ? "" : terminalMerge.messageZh}
-                        messageEn={bothBlank ? "" : terminalMerge.messageEn}
-                        variant="commands"
-                        action={renderLockAuthActions(Boolean(macNotice.showAuthButtons || winNotice.showAuthButtons))}
-                      />
-                    </div>
+                    <>
+                      {pendingBanner}
+                      <div className="cmd-card-locked-merged">
+                        <VisibilityNoticeOverlay
+                          lang={lang}
+                          theme="dark"
+                          hideMessage={bothBlank}
+                          messageZh={bothBlank ? "" : terminalMerge.messageZh}
+                          messageEn={bothBlank ? "" : terminalMerge.messageEn}
+                          variant="commands"
+                          action={renderLockAuthActions(Boolean(macNotice.showAuthButtons || winNotice.showAuthButtons))}
+                        />
+                      </div>
+                    </>
                   );
                 }
 
                 const singleVisible = macHidden !== winHidden;
                 return (
-                  <div className="install-grid" style={singleVisible ? { gridTemplateColumns: "1fr" } : undefined}>
-                    {!macHidden &&
-                      (macNotice ? (
-                        <div className="cmd-card cmd-card-locked">
-                          <div className="cmd-header">
-                            <span className="cmd-title">
-                              <AppleIcon size={16} />
-                              <span>{t.macInstallLabel}</span>
-                            </span>
-                            <span className="cmd-locked-badge">
-                              <LockIcon size={12} aria-hidden="true" />
-                              <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
-                            </span>
+                  <>
+                    {pendingBanner}
+                    <div className="install-grid" style={singleVisible ? { gridTemplateColumns: "1fr" } : undefined}>
+                      {!macHidden &&
+                        (macNotice ? (
+                          <div className="cmd-card cmd-card-locked">
+                            <div className="cmd-header">
+                              <span className="cmd-title">
+                                <AppleIcon size={16} />
+                                <span>{t.macInstallLabel}</span>
+                              </span>
+                              <span className="cmd-locked-badge">
+                                <LockIcon size={12} aria-hidden="true" />
+                                <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                              </span>
+                            </div>
+                            <VisibilityNoticeOverlay
+                              lang={lang}
+                              theme="dark"
+                              hideMessage={macNotice.hideMessage}
+                              messageZh={macNotice.messageZh}
+                              messageEn={macNotice.messageEn}
+                              variant="terminal"
+                              action={renderLockAuthActions(macNotice.showAuthButtons)}
+                            />
                           </div>
-                          <VisibilityNoticeOverlay
-                            lang={lang}
-                            theme="dark"
-                            hideMessage={macNotice.hideMessage}
-                            messageZh={macNotice.messageZh}
-                            messageEn={macNotice.messageEn}
-                            variant="terminal"
-                            action={renderLockAuthActions(macNotice.showAuthButtons)}
-                          />
-                        </div>
-                      ) : (
-                        <div className="cmd-card">
-                          <div className="cmd-header">
-                            <span className="cmd-title">
-                              <AppleIcon size={16} />
-                              <span>{t.macInstallLabel}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary btn-nowrap"
-                              onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
-                            >
-                              <CopyIcon size={13} />
-                              <span>{t.copy}</span>
-                            </button>
+                        ) : config.macInstallCmd ? (
+                          <div className="cmd-card">
+                            <div className="cmd-header">
+                              <span className="cmd-title">
+                                <AppleIcon size={16} />
+                                <span>{t.macInstallLabel}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary btn-nowrap"
+                                onClick={() => onCopy(config.macInstallCmd, t.macInstallLabel)}
+                              >
+                                <CopyIcon size={13} />
+                                <span>{t.copy}</span>
+                              </button>
+                            </div>
+                            <pre className="cmd-code">
+                              <code>{config.macInstallCmd}</code>
+                            </pre>
+                            <details className="install-help">
+                              <summary className="install-help-summary">
+                                <span>{t.macHelpSummary}</span>
+                                <ChevronDownIcon size={14} className="details-chevron" />
+                              </summary>
+                              <ol className="install-help-steps">
+                                <li>{t.macHelpStep1}</li>
+                                <li>{t.macHelpStep2}</li>
+                              </ol>
+                            </details>
                           </div>
-                          <pre className="cmd-code">
-                            <code>{config.macInstallCmd}</code>
-                          </pre>
-                          <details className="install-help">
-                            <summary className="install-help-summary">
-                              <span>{t.macHelpSummary}</span>
-                              <ChevronDownIcon size={14} className="details-chevron" />
-                            </summary>
-                            <ol className="install-help-steps">
-                              <li>{t.macHelpStep1}</li>
-                              <li>{t.macHelpStep2}</li>
-                            </ol>
-                          </details>
-                        </div>
-                      ))}
+                        ) : null)}
 
-                    {!winHidden &&
-                      (winNotice ? (
-                        <div className="cmd-card cmd-card-locked">
-                          <div className="cmd-header">
-                            <span className="cmd-title">
-                              <WindowsIcon size={15} />
-                              <span>{t.winInstallLabel}</span>
-                            </span>
-                            <span className="cmd-locked-badge">
-                              <LockIcon size={12} aria-hidden="true" />
-                              <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
-                            </span>
+                      {!winHidden &&
+                        (winNotice ? (
+                          <div className="cmd-card cmd-card-locked">
+                            <div className="cmd-header">
+                              <span className="cmd-title">
+                                <WindowsIcon size={15} />
+                                <span>{t.winInstallLabel}</span>
+                              </span>
+                              <span className="cmd-locked-badge">
+                                <LockIcon size={12} aria-hidden="true" />
+                                <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                              </span>
+                            </div>
+                            <VisibilityNoticeOverlay
+                              lang={lang}
+                              theme="dark"
+                              hideMessage={winNotice.hideMessage}
+                              messageZh={winNotice.messageZh}
+                              messageEn={winNotice.messageEn}
+                              variant="terminal"
+                              action={renderLockAuthActions(winNotice.showAuthButtons)}
+                            />
                           </div>
-                          <VisibilityNoticeOverlay
-                            lang={lang}
-                            theme="dark"
-                            hideMessage={winNotice.hideMessage}
-                            messageZh={winNotice.messageZh}
-                            messageEn={winNotice.messageEn}
-                            variant="terminal"
-                            action={renderLockAuthActions(winNotice.showAuthButtons)}
-                          />
-                        </div>
-                      ) : (
-                        <div className="cmd-card">
-                          <div className="cmd-header">
-                            <span className="cmd-title">
-                              <WindowsIcon size={15} />
-                              <span>{t.winInstallLabel}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary btn-nowrap"
-                              onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
-                            >
-                              <CopyIcon size={13} />
-                              <span>{t.copy}</span>
-                            </button>
+                        ) : config.winInstallCmd ? (
+                          <div className="cmd-card">
+                            <div className="cmd-header">
+                              <span className="cmd-title">
+                                <WindowsIcon size={15} />
+                                <span>{t.winInstallLabel}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary btn-nowrap"
+                                onClick={() => onCopy(config.winInstallCmd, t.winInstallLabel)}
+                              >
+                                <CopyIcon size={13} />
+                                <span>{t.copy}</span>
+                              </button>
+                            </div>
+                            <pre className="cmd-code">
+                              <code>{config.winInstallCmd}</code>
+                            </pre>
+                            <details className="install-help">
+                              <summary className="install-help-summary">
+                                <span>{t.winHelpSummary}</span>
+                                <ChevronDownIcon size={14} className="details-chevron" />
+                              </summary>
+                              <ol className="install-help-steps">
+                                <li>{t.winHelpStep1}</li>
+                                <li>{t.winHelpStep2}</li>
+                              </ol>
+                            </details>
                           </div>
-                          <pre className="cmd-code">
-                            <code>{config.winInstallCmd}</code>
-                          </pre>
-                          <details className="install-help">
-                            <summary className="install-help-summary">
-                              <span>{t.winHelpSummary}</span>
-                              <ChevronDownIcon size={14} className="details-chevron" />
-                            </summary>
-                            <ol className="install-help-steps">
-                              <li>{t.winHelpStep1}</li>
-                              <li>{t.winHelpStep2}</li>
-                            </ol>
-                          </details>
-                        </div>
-                      ))}
-                  </div>
+                        ) : null)}
+                    </div>
+                  </>
                 );
               })()}
             </>
@@ -681,6 +738,17 @@ export function PublicHome({
               />
             ) : loading && !pack ? (
               <div className="empty-state">{t.loading}</div>
+            ) : filter.trim() && filteredMods.length === 0 ? (
+              <div className="empty-state empty-search-state" role="status">
+                <p>{t.noSearchResults}</p>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap"
+                  onClick={() => setFilter("")}
+                >
+                  {t.clearSearchBtn}
+                </button>
+              </div>
             ) : (
               <div className="inventory-grid">
                 {(() => {
@@ -873,6 +941,17 @@ export function PublicHome({
             />
           ) : loading && !pack ? (
             <div className="empty-state">{t.loading}</div>
+          ) : filter.trim() && filteredRps.length === 0 ? (
+            <div className="empty-state empty-search-state" role="status">
+              <p>{t.noSearchResults}</p>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary btn-nowrap"
+                onClick={() => setFilter("")}
+              >
+                {t.clearSearchBtn}
+              </button>
+            </div>
           ) : filteredRps.length === 0 && !(pack?.displayEntries?.resourcePacks || []).some((e) => e.kind !== "item") ? (
             <div className="empty-state">
               <p>{t.noRpsYet}</p>

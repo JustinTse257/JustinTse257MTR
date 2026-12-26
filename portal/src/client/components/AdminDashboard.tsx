@@ -44,11 +44,13 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
+  CloseIcon,
   CopyIcon,
   EditIcon,
   ExternalLinkIcon,
   InboxIcon,
   KeyIcon,
+  LinkSyncIcon,
   ListIcon,
   PackageIcon,
   RefreshIcon,
@@ -2511,7 +2513,10 @@ export function AdminDashboard({
                   onClick={() => setAddTab("external")}
                 >
                   <ExternalLinkIcon size={14} />
-                  <span>{lang === "zh" ? "外部連結／大檔拉取" : "External URL / Large File"}</span>
+                  <span className="hide-mobile">
+                    {lang === "zh" ? "外部連結／大檔拉取" : "External URL / Large File"}
+                  </span>
+                  <span className="show-mobile">{lang === "zh" ? "外部連結" : "External"}</span>
                 </button>
               </div>
             </section>
@@ -2577,7 +2582,7 @@ export function AdminDashboard({
                         clearMrResults();
                       }}
                     >
-                      ✕
+                      <CloseIcon size={13} />
                     </button>
                   )}
                 </div>
@@ -3135,8 +3140,8 @@ export function AdminDashboard({
                           setBatchDefaults((d) => ({ ...d, jarSide: e.target.value as "both" | "client" }))
                         }
                       >
-                        <option value="client">{lang === "zh" ? "純電腦 (client)" : "Client only"}</option>
-                        <option value="both">{lang === "zh" ? "雙端 (both)" : "Both server & client"}</option>
+                        <option value="client">{lang === "zh" ? "客戶端" : "Client"}</option>
+                        <option value="both">{lang === "zh" ? "客戶端及伺服器端" : "Client & Server"}</option>
                       </select>
                     </label>
                     <label className="field">
@@ -3148,8 +3153,8 @@ export function AdminDashboard({
                           setBatchDefaults((d) => ({ ...d, jarInstallMode: e.target.value as "auto" | "direct" }))
                         }
                       >
-                        <option value="auto">{lang === "zh" ? "自動 (packwiz)" : "Auto (packwiz)"}</option>
-                        <option value="direct">{lang === "zh" ? "直連 (direct)" : "Direct"}</option>
+                        <option value="auto">{lang === "zh" ? "標準同步（推薦）" : "Standard sync (Recommended)"}</option>
+                        <option value="direct">{lang === "zh" ? "直連" : "Direct link"}</option>
                       </select>
                     </label>
                     <label className="field">
@@ -3161,8 +3166,8 @@ export function AdminDashboard({
                           setBatchDefaults((d) => ({ ...d, rpMode: e.target.value as "auto" | "optional" }))
                         }
                       >
-                        <option value="auto">{lang === "zh" ? "自動套用 (auto)" : "Auto"}</option>
-                        <option value="optional">{lang === "zh" ? "可選資源包 (optional)" : "Optional"}</option>
+                        <option value="auto">{lang === "zh" ? "進遊戲自動套用" : "Auto-apply on launch"}</option>
+                        <option value="optional">{lang === "zh" ? "遊戲內手動啟用" : "Manual enable in-game"}</option>
                       </select>
                     </label>
                   </div>
@@ -3189,7 +3194,7 @@ export function AdminDashboard({
                           checked={batchDefaults.isOptional}
                           onChange={(e) => setBatchDefaults((d) => ({ ...d, isOptional: e.target.checked }))}
                         />
-                        <span>{lang === "zh" ? "設為可選（共通）" : "Optional (common)"}</span>
+                        <span>{lang === "zh" ? "同步時可選下載（共通）" : "Optional on sync (common)"}</span>
                       </label>
                       <label className="check-inline muted-xs">
                         <input
@@ -3338,8 +3343,8 @@ export function AdminDashboard({
                                     patchBatchRow(row.id, { jarSide: e.target.value as "both" | "client" }, "jarSide")
                                   }
                                 >
-                                  <option value="client">{lang === "zh" ? "純電腦" : "Client"}</option>
-                                  <option value="both">{lang === "zh" ? "雙端" : "Both"}</option>
+                                  <option value="client">{lang === "zh" ? "客戶端" : "Client"}</option>
+                                  <option value="both">{lang === "zh" ? "客戶端及伺服器端" : "Client & Server"}</option>
                                 </select>
                                 <select
                                   className="input input-sm"
@@ -3353,8 +3358,8 @@ export function AdminDashboard({
                                     )
                                   }
                                 >
-                                  <option value="auto">auto</option>
-                                  <option value="direct">direct</option>
+                                  <option value="auto">{lang === "zh" ? "標準同步（推薦）" : "Standard sync (Recommended)"}</option>
+                                  <option value="direct">{lang === "zh" ? "直連" : "Direct link"}</option>
                                 </select>
                               </>
                             ) : (
@@ -3366,8 +3371,8 @@ export function AdminDashboard({
                                   patchBatchRow(row.id, { rpMode: e.target.value as "auto" | "optional" }, "rpMode")
                                 }
                               >
-                                <option value="auto">{lang === "zh" ? "自動套用" : "Auto"}</option>
-                                <option value="optional">{lang === "zh" ? "可選包" : "Optional"}</option>
+                                <option value="auto">{lang === "zh" ? "進遊戲自動套用" : "Auto-apply on launch"}</option>
+                                <option value="optional">{lang === "zh" ? "遊戲內手動啟用" : "Manual enable in-game"}</option>
                               </select>
                             )}
                             <select
@@ -3389,7 +3394,7 @@ export function AdminDashboard({
                                 checked={row.isOptional}
                                 onChange={(e) => patchBatchRow(row.id, { isOptional: e.target.checked }, "isOptional")}
                               />
-                              <span>{lang === "zh" ? "可選" : "Optional"}</span>
+                              <span>{lang === "zh" ? "同步時可選下載" : "Optional on sync"}</span>
                             </label>
                             <label className="check-inline muted-xs">
                               <input
@@ -3791,8 +3796,8 @@ export function AdminDashboard({
                     >
                       <option value="rp_auto">{t.rpAuto} (.zip URL)</option>
                       <option value="rp_optional">{t.rpOptional} (.zip URL)</option>
-                      <option value="mod_both">{lang === "zh" ? "外部直鏈 Mod（雙端）" : "Direct Mod URL (Both)"}</option>
-                      <option value="mod_client">{lang === "zh" ? "外部直鏈 Mod（純客戶端）" : "Direct Mod URL (Client)"}</option>
+                      <option value="mod_both">{lang === "zh" ? "外部直鏈 Mod（客戶端及伺服器端）" : "Direct Mod URL (Client & Server)"}</option>
+                      <option value="mod_client">{lang === "zh" ? "外部直鏈 Mod（客戶端）" : "Direct Mod URL (Client)"}</option>
                       <option value="curseforge">CurseForge Mod URL</option>
                     </select>
                   </div>
@@ -3950,11 +3955,12 @@ export function AdminDashboard({
                     onClick={() => void handleScanCustomFiles(false)}
                     disabled={scanningCustom}
                   >
-                    <SearchIcon size={13} />
+                    <LinkSyncIcon size={13} />
                     <span>{scanningCustom ? t.scanningCustomFiles : t.scanCustomFilesBtn}</span>
                   </button>
                 </div>
               </div>
+              <p className="muted-xs scan-custom-hint">{t.scanCustomFilesHint}</p>
 
               {updateItems.length > 0 && (
                 <div className="update-list">
@@ -4706,7 +4712,7 @@ export function AdminDashboard({
                   onClick={() => removeQueueAt(i)}
                   aria-label="Remove from queue"
                 >
-                  ✕
+                  <CloseIcon size={13} />
                 </button>
               </li>
             ))}

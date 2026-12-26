@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from "react";
+import { CloseIcon } from "./Icons";
 
 interface ModalDialogProps {
   open: boolean;
@@ -79,7 +80,7 @@ export function ModalDialog({
           {title}
         </h1>
         <button type="button" className="btn-icon" onClick={() => dialogRef.current?.close()} aria-label={closeLabel}>
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="dialog-body">{children}</div>
