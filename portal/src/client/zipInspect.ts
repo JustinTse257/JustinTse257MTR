@@ -22,6 +22,10 @@ export interface ModJarInspectSuccess {
   iconDataUrl?: string;
   mcDependsRaw?: string;
   mc1194Compat: "compatible" | "incompatible" | "unknown";
+  dependsKeys?: string[];
+  conflicts?: string[];
+  modMenuBadges?: string[];
+  suggestedCategoryId?: string;
   warningZh?: string;
   warningEn?: string;
 }
@@ -36,6 +40,8 @@ export interface ResourcePackZipInspectSuccess {
   description: string;
   packFormat?: number;
   isPackFormat13: boolean;
+  mtrResourceKeys?: string[];
+  suggestedCategoryId?: string;
   iconDataUrl?: string;
   warningZh?: string;
   warningEn?: string;
@@ -548,6 +554,63 @@ function cleanFileStem(fileName: string): string {
     .trim();
 }
 
+export function suggestModCategoryId(input: {
+  modId?: string;
+  name?: string;
+  environment?: string;
+  dependsKeys?: string[];
+  modMenuBadges?: string[];
+  modrinthCategories?: string[];
+}): string {
+  const deps = (input.dependsKeys || []).map((k) => k.toLowerCase());
+  const badges = (input.modMenuBadges || []).map((b) => b.toLowerCase());
+  const mrCats = (input.modrinthCategories || []).map((c) => c.toLowerCase());
+  const idLow = (input.modId || "").toLowerCase();
+  const nameLow = (input.name || "").toLowerCase();
+
+  if (idLow === "mtr" || deps.includes("mtr") || nameLow.includes("mtr") || nameLow.includes("minecraft transit railway")) {
+    return "mtr-core";
+  }
+  if (badges.includes("library") || mrCats.includes("library")) {
+    return "library";
+  }
+  if (
+    mrCats.some((c) => c === "optimization" || c === "graphics" || c === "cursed") ||
+    /sodium|lithium|iris|phosphor|starlight|ferrite|indium|entityculling|modernfix|immediatelyfast|krypton/.test(idLow)
+  ) {
+    return "performance";
+  }
+  if (
+    mrCats.some((c) => c === "utility" || c === "management" || c === "social" || c === "storage" || c === "decoration") ||
+    input.environment === "client"
+  ) {
+    return "utility";
+  }
+  return "";
+}
+
+export function suggestResourcePackCategoryId(input: {
+  mtrResourceKeys?: string[];
+  name?: string;
+  modrinthCategories?: string[];
+}): string {
+  const keys = (input.mtrResourceKeys || []).map((k) => k.toLowerCase());
+  if (keys.includes("vehicles") || keys.includes("custom_trains")) {
+    return "mtr-vehicles";
+  }
+  if (keys.includes("signs") || keys.includes("rails") || keys.includes("objects") || keys.includes("lifts")) {
+    return "mtr-decor";
+  }
+  const n = (input.name || "").toLowerCase();
+  if (/train|mtr|rail|metro|tram|bus|fleet|載具|列車|鐵路/.test(n)) {
+    return "mtr-vehicles";
+  }
+  if (/sign|station|decor|站牌|裝飾|標誌/.test(n)) {
+    return "mtr-decor";
+  }
+  return "general-pack";
+}
+
 /**
  * Inspects a Fabric .jar mod using File.slice() without loading the whole file into memory.
  */
@@ -614,6 +677,42 @@ export async function inspectModJar(file: Blob, explicitName?: string): Promise<
     parsed.depends && typeof parsed.depends === "object" && !Array.isArray(parsed.depends)
       ? (parsed.depends as Record<string, unknown>)
       : undefined;
+  const dependsKeys = depends ? Object.keys(depends) : [];
+
+  const breaksObj =
+    parsed.breaks && typeof parsed.breaks === "object" && !Array.isArray(parsed.breaks)
+      ? (parsed.breaks as Record<string, unknown>)
+      : undefined;
+  const conflictsObj =
+    parsed.conflicts && typeof parsed.conflicts === "object" && !Array.isArray(parsed.conflicts)
+      ? (parsed.conflicts as Record<string, unknown>)
+      : undefined;
+  const conflicts = Array.from(
+    new Set([
+      ...(breaksObj ? Object.keys(breaksObj) : []),
+      ...(conflictsObj ? Object.keys(conflictsObj) : [])
+    ])
+  ).filter(Boolean);
+
+  let modMenuBadges: string[] = [];
+  if (parsed.custom && typeof parsed.custom === "object" && !Array.isArray(parsed.custom)) {
+    const modmenu = (parsed.custom as Record<string, unknown>).modmenu;
+    if (modmenu && typeof modmenu === "object" && !Array.isArray(modmenu)) {
+      const badges = (modmenu as Record<string, unknown>).badges;
+      if (Array.isArray(badges)) {
+        modMenuBadges = badges.filter((b): b is string => typeof b === "string" && b.trim().length > 0);
+      }
+    }
+  }
+
+  const suggestedCategoryId = suggestModCategoryId({
+    modId,
+    name,
+    environment,
+    dependsKeys,
+    modMenuBadges
+  });
+
   const compat = checkMinecraft1194Compat(depends);
 
   let iconDataUrl: string | undefined;
@@ -633,14 +732,18 @@ export async function inspectModJar(file: Blob, explicitName?: string): Promise<
     }
   }
 
-  let warningZh: string | undefined;
-  let warningEn: string | undefined;
+  const warningZhParts: string[] = [];
+  const warningEnParts: string[] = [];
   if (compat.status === "incompatible") {
-    warningZh = `相容性警告：fabric.mod.json 宣告需要 Minecraft「${compat.raw}」，可能不相容本服 MC 1.19.4。`;
-    warningEn = `Compatibility warning: fabric.mod.json declares Minecraft "${compat.raw}", which may not match MC 1.19.4.`;
+    warningZhParts.push(`相容性警告：fabric.mod.json 宣告需要 Minecraft「${compat.raw}」，可能不相容本服 MC 1.19.4。`);
+    warningEnParts.push(`Compatibility warning: fabric.mod.json declares Minecraft "${compat.raw}", which may not match MC 1.19.4.`);
   } else if (compat.status === "unknown") {
-    warningZh = "fabric.mod.json 未明確宣告 Minecraft 版本需求，請自行確認適用於 MC 1.19.4 Fabric。";
-    warningEn = "fabric.mod.json does not specify a Minecraft version constraint; please confirm MC 1.19.4 Fabric support.";
+    warningZhParts.push("fabric.mod.json 未明確宣告 Minecraft 版本需求，請自行確認適用於 MC 1.19.4 Fabric。");
+    warningEnParts.push("fabric.mod.json does not specify a Minecraft version constraint; please confirm MC 1.19.4 Fabric support.");
+  }
+  if (conflicts.length > 0) {
+    warningZhParts.push(`宣告衝突／不相容模組（breaks/conflicts）：${conflicts.slice(0, 6).join(", ")}。`);
+    warningEnParts.push(`Declares breaks/conflicts with: ${conflicts.slice(0, 6).join(", ")}.`);
   }
 
   return {
@@ -657,8 +760,12 @@ export async function inspectModJar(file: Blob, explicitName?: string): Promise<
     iconDataUrl,
     mcDependsRaw: compat.raw,
     mc1194Compat: compat.status,
-    warningZh,
-    warningEn
+    dependsKeys,
+    conflicts,
+    modMenuBadges,
+    suggestedCategoryId,
+    warningZh: warningZhParts.length > 0 ? warningZhParts.join(" ") : undefined,
+    warningEn: warningEnParts.length > 0 ? warningEnParts.join(" ") : undefined
   };
 }
 
@@ -737,6 +844,34 @@ export async function inspectResourcePackZip(
     }
   }
 
+  // Detect MTR custom resources via File.slice() to pre-fill suggested category
+  const mtrResEntry = entries.find((e) => e.name.toLowerCase() === "assets/mtr/mtr_custom_resources.json");
+  let mtrResourceKeys: string[] = [];
+  if (mtrResEntry && mtrResEntry.uncompressedSize <= 2 * 1024 * 1024) {
+    try {
+      const mtrBytes = await extractZipEntryBytes(file, mtrResEntry, 2 * 1024 * 1024);
+      const mtrJson = JSON.parse(UTF8_DECODER.decode(mtrBytes).replace(/^\uFEFF/, ""));
+      if (mtrJson && typeof mtrJson === "object" && !Array.isArray(mtrJson)) {
+        const knownKeys = ["vehicles", "custom_trains", "signs", "rails", "objects", "lifts"];
+        mtrResourceKeys = Object.keys(mtrJson).filter((k) => {
+          const val = (mtrJson as Record<string, unknown>)[k];
+          if (!knownKeys.includes(k.toLowerCase())) return false;
+          if (Array.isArray(val)) return val.length > 0;
+          if (val && typeof val === "object") return Object.keys(val).length > 0;
+          return Boolean(val);
+        });
+      }
+    } catch {
+      // Optional category hint; ignore malformed JSON
+    }
+  }
+
+  const packName = cleanFileStem(fileName);
+  const suggestedCategoryId = suggestResourcePackCategoryId({
+    mtrResourceKeys,
+    name: packName
+  });
+
   let warningZh: string | undefined;
   let warningEn: string | undefined;
   if (!isPackFormat13) {
@@ -750,10 +885,12 @@ export async function inspectResourcePackZip(
     fileName,
     fileSize: file.size,
     exceedsDirectLimit: file.size > MAX_DIRECT_UPLOAD_BYTES,
-    name: cleanFileStem(fileName),
+    name: packName,
     description,
     packFormat,
     isPackFormat13,
+    mtrResourceKeys,
+    suggestedCategoryId,
     iconDataUrl,
     warningZh,
     warningEn

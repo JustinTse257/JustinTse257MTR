@@ -250,6 +250,12 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
+  adminModrinthLookupBatch: (hashes: string[]) =>
+    req<import("../shared/types").BatchModrinthLookupResponse>("/api/admin/modrinth-lookup-batch", {
+      method: "POST",
+      body: JSON.stringify({ hashes })
+    }),
+
   adminScanCustomFiles: () => req<CustomFilesScanResponse>("/api/admin/scan-custom-files"),
 
   adminListDismissedCustomScans: () =>
@@ -430,6 +436,8 @@ export const api = {
     mergeAdjacentLocked?: boolean;
     mergedLockedTemplateZh?: string;
     mergedLockedTemplateEn?: string;
+    categories?: import("../shared/types").PackCategory[];
+    itemCategories?: Record<string, string>;
   }) =>
     req<{
       ok: boolean;
@@ -440,6 +448,7 @@ export const api = {
         mergeAdjacentLocked: boolean;
         mergedLockedTemplateZh: string;
         mergedLockedTemplateEn: string;
+        categories: import("../shared/types").PackCategory[];
       };
     }>("/api/admin/pack-display/settings", {
       method: "PATCH",
@@ -448,6 +457,7 @@ export const api = {
 
   adminUpdatePackItemVisibility: (payload: {
     path: string;
+    categoryId?: string | null;
     enabled?: boolean;
     displayMode?: import("../shared/types").VisibilityDisplayMode;
     messageZh?: string;
@@ -462,13 +472,14 @@ export const api = {
     allowUserIds?: string[];
     denyUserIds?: string[];
   }) =>
-    req<{ ok: boolean; items: import("../shared/types").AdminPackItemVisibilityEntry[] }>(
-      "/api/admin/pack-display/items",
-      {
-        method: "PUT",
-        body: JSON.stringify(payload)
-      }
-    ),
+    req<{
+      ok: boolean;
+      categories?: import("../shared/types").PackCategory[];
+      items: import("../shared/types").AdminPackItemVisibilityEntry[];
+    }>("/api/admin/pack-display/items", {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
 
   adminListDrafts: () =>
     req<{ items: import("../shared/types").PackDraftItem[] }>("/api/admin/drafts"),

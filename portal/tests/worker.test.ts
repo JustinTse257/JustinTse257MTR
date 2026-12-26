@@ -2466,8 +2466,13 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
     const guestText = await guestRes.text();
     expect(guestText).not.toContain("secret-mtr.example");
     expect(guestText).not.toContain("status.secret-mtr.example");
-    const guestJson = JSON.parse(guestText) as Record<string, unknown>;
-    expect(guestJson).toEqual({ authorized: false, hasAddress: true });
+    const guestJson = JSON.parse(guestText) as { visible?: boolean; displayMode?: string; messageZh?: string; messageEn?: string };
+    expect(guestJson).toEqual({
+      visible: false,
+      displayMode: "notice",
+      messageZh: "登入並通過審批後即可查看伺服器連線位址",
+      messageEn: "Sign in and get approved to view the server address."
+    });
 
     // Guest cannot PATCH /api/admin/server-info
     const guestPatch = await handleApiRequest(
@@ -2501,7 +2506,12 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
     const pendingText = await pendingRes.text();
     expect(pendingText).not.toContain("secret-mtr.example");
     expect(pendingText).not.toContain("status.secret-mtr.example");
-    expect(JSON.parse(pendingText)).toEqual({ authorized: false, hasAddress: true });
+    expect(JSON.parse(pendingText)).toEqual({
+      visible: false,
+      displayMode: "notice",
+      messageZh: "帳號審批通過後即可查看伺服器連線位址",
+      messageEn: "Your account is pending approval. The server address will appear once approved."
+    });
 
     // Pending member cannot PATCH /api/admin/server-info
     const pendingPatch = await handleApiRequest(

@@ -1,4 +1,4 @@
-import type { VisibilityRole, VisibilitySectionKey } from "./types";
+import type { PackCategory, VisibilityRole, VisibilityRoleMessages, VisibilitySectionKey } from "./types";
 
 export const VISIBILITY_SECTIONS: readonly VisibilitySectionKey[] = [
   "site_maintenance",
@@ -28,8 +28,8 @@ export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: str
     en: "Site is under maintenance. Please check back soon."
   },
   server_connection: {
-    zh: "內容籌備中，稍後開放",
-    en: "Content is being prepared. Check back soon."
+    zh: "登入並通過審批後即可查看伺服器連線位址",
+    en: "Sign in and get approved to view the server address."
   },
   install_sync: {
     zh: "內容籌備中，稍後開放",
@@ -48,3 +48,24 @@ export const DEFAULT_VISIBILITY_MESSAGES: Record<VisibilitySectionKey, { zh: str
     en: "Content is being prepared. Check back soon."
   }
 };
+
+export const DEFAULT_SERVER_CONN_ROLE_MESSAGES: VisibilityRoleMessages = {
+  guest: {
+    messageZh: "登入並通過審批後即可查看伺服器連線位址",
+    messageEn: "Sign in and get approved to view the server address."
+  },
+  pending: {
+    messageZh: "帳號審批通過後即可查看伺服器連線位址",
+    messageEn: "Your account is pending approval. The server address will appear once approved."
+  }
+};
+
+export const DEFAULT_PACK_CATEGORIES: readonly PackCategory[] = [
+  { id: "mtr-core", nameZh: "MTR 核心／擴展", nameEn: "MTR Core & Addons", order: 0 },
+  { id: "library", nameZh: "前置 API", nameEn: "Libraries & APIs", order: 1 },
+  { id: "performance", nameZh: "畫面優化", nameEn: "Performance & Visuals", order: 2 },
+  { id: "utility", nameZh: "實用輔助", nameEn: "Utilities", order: 3 },
+  { id: "mtr-vehicles", nameZh: "列車／載具包", nameEn: "Trains & Vehicles", order: 4 },
+  { id: "mtr-decor", nameZh: "站牌與裝飾包", nameEn: "Signs & Decor", order: 5 },
+  { id: "general-pack", nameZh: "一般材質／音效包", nameEn: "General Textures & Audio", order: 6 }
+];

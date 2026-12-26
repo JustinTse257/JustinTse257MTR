@@ -183,22 +183,30 @@ describe("v1.5.1 Unmasked Role Copy vs Enabled Mask Notice", () => {
     );
     expect(cfgRes.status).toBe(200);
 
-    // Guest sees role gate payload, NOT masked maintenance notice
+    // Under v1.6.0 unified rules, server_connection defaults to enabled notice lock with per-role prompts
     const guestRes = await handleApiRequest(new Request("https://portal.example/api/server-info"), env);
     expect(guestRes.status).toBe(200);
     const guestJson = (await guestRes.json()) as Record<string, unknown>;
-    expect(guestJson).toEqual({ authorized: false, hasAddress: true });
-    expect(guestJson.messageZh).toBeUndefined();
+    expect(guestJson).toEqual({
+      visible: false,
+      displayMode: "notice",
+      messageZh: "登入並通過審批後即可查看伺服器連線位址",
+      messageEn: "Sign in and get approved to view the server address."
+    });
 
-    // Pending sees role gate payload, NOT masked maintenance notice
+    // Pending receives pending-specific approval notice (not generic maintenance copy)
     const pendingRes = await handleApiRequest(
       new Request("https://portal.example/api/server-info", { headers: { Cookie: pending.cookie } }),
       env
     );
     expect(pendingRes.status).toBe(200);
     const pendingJson = (await pendingRes.json()) as Record<string, unknown>;
-    expect(pendingJson).toEqual({ authorized: false, hasAddress: true });
-    expect(pendingJson.messageZh).toBeUndefined();
+    expect(pendingJson).toEqual({
+      visible: false,
+      displayMode: "notice",
+      messageZh: "帳號審批通過後即可查看伺服器連線位址",
+      messageEn: "Your account is pending approval. The server address will appear once approved."
+    });
 
     // Approved receives actual server address
     const approvedRes = await handleApiRequest(
@@ -220,6 +228,7 @@ describe("v1.5.1 Unmasked Role Copy vs Enabled Mask Notice", () => {
           displayMode: "notice",
           messageZh: "伺服器連線維護中",
           messageEn: "Server connection under maintenance",
+          roleMessages: null,
           allowedRoles: ["admin"]
         })
       }),
@@ -351,7 +360,6 @@ describe("v1.5.1 UI Precision, Drag Handle Sorting & Compliance", () => {
   it("removes misleading maintenance copy from PublicHome empty address state and drives navigation/views via effectiveUser", () => {
     expect(publicHomeSource).not.toContain("連線位址維護中／暫未開放");
     expect(publicHomeSource).toContain("管理員尚未設定主連線位址");
-    expect(publicHomeSource).toContain("待管理員批核後顯示連線位址");
 
     // App.tsx routes Console visibility and child views through effectiveIsStaff / effectiveUser
     expect(appSource).toContain("const effectiveUser: PublicUser | null = isPreviewing ? previewEffectiveUser : user;");
@@ -375,11 +383,12 @@ describe("v1.5.1 UI Precision, Drag Handle Sorting & Compliance", () => {
     expect(panelSource).toContain("下移");
   });
 
-  it("updates changelog to v1.5.1 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.5.1");
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.5.1");
-    expect(PORTAL_CHANGELOG[0].itemsZh.length).toBeGreaterThanOrEqual(3);
-    expect(PORTAL_CHANGELOG[0].itemsEn.length).toBeGreaterThanOrEqual(3);
+  it("updates changelog to v1.6.0 while retaining v1.5.1 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.6.0");
+    const v151 = PORTAL_CHANGELOG.find((r) => r.version === "v1.5.1");
+    expect(v151).toBeDefined();
+    expect(v151!.itemsZh.length).toBeGreaterThanOrEqual(3);
+    expect(v151!.itemsEn.length).toBeGreaterThanOrEqual(3);
 
     expect(indexHtml).not.toContain("fonts.googleapis.com");
     expect(indexHtml).not.toContain("challenges.cloudflare.com");

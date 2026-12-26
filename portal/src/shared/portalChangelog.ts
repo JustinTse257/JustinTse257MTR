@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.5.1";
+export const CURRENT_PORTAL_VERSION = "v1.6.0";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.6.0",
+    date: "2026-12",
+    titleZh: "統一可見度權限、z-index 分層修復、三分頁批量防撞上傳與自訂類別系統",
+    titleEn: "Unified Visibility Defaults, z-index Layering, 3-Tab Batch Upload & Custom Categories",
+    itemsZh: [
+      "拆走舊硬性登入牆：install_sync 未開遮蓋時訪客可直接查看與複製一鍵同步指令；server_connection 系統預設改為開啟提示鎖定（僅放行 Admin 與已批核會員，並預設 guest／pending 雙語提示詞），關閉遮蓋即向訪客公開伺服器 IP（附紅字提醒），前後端統一以可見度規則為唯一依據。",
+      "統一全站 z-index 層級表（預覽／離線橫幅 30 < Header 與帳號下拉選單 50/55 < Modal 100 < Toast 120），修復帳號選單被預覽橫幅攔腰遮蓋問題；Guest 預覽下停用頁內登入／註冊按鈕；鎖定與標題套用 text-wrap: balance；清理殘留後台舊提示文字與空狀態裁切風險。",
+      "將「Modrinth 搜尋」、「本地批量上傳」、「外部連結／大檔拉取」合併為單張 3 分頁卡片，並支援多選 .jar/.zip（不設 accept 兼容 Android）本地 File.slice() 解析、類型隔離「一鍵全部套用」與 4 層防撞檢查（Modrinth 批次 SHA-512 反查、現有整合包／待發佈清單比對、隊列內部重複 Mod ID 標紅攔截、1.19.4 與 breaks/conflicts 衝突提示）。",
+      "將「現有資源包與模組管理」與「個別項目遮蓋／排序」合併為單一「整合包項目管理」面板（消除重複列表），新增自訂類別系統（新增／改名／刪除／排序）、上傳自動預填建議類別（讀取 fabric.mod.json 與 mtr_custom_resources.json），以及「按類別分組排列」（未分類歸尾、零空分類、鎖定項目不外洩名稱）。"
+    ],
+    itemsEn: [
+      "Removed legacy hardcoded login walls: unmasked install_sync commands are now directly readable by guests; server_connection defaults to enabled notice lock (admin & approved allowed, with default guest/pending bilingual copy), and disabling masking exposes the server IP as the single source of truth.",
+      "Unified portal z-index stacking (banners 30 < header/dropdown 50/55 < modals 100 < toast 120) so the account menu never gets clipped by preview or offline banners; disabled auth buttons during Guest preview; added text-wrap: balance on headings/lock titles; cleaned stale admin labels and queue empty-state spacing.",
+      "Merged Modrinth Search, Local Batch Upload, and External URL Import into one 3-tab card with multi-file File.slice() inspection (no accept attribute for Android), type-isolated Apply All defaults, and 4-layer collision detection (batch Modrinth SHA-512 lookup, pack/queue duplicate checks, internal duplicate Mod ID blocking, and 1.19.4/breaks/conflicts warnings).",
+      "Consolidated existing inventory management and per-item masking/sorting into a single Pack Items Management panel with custom category CRUD/reordering, automatic category suggestion (fabric.mod.json & mtr_custom_resources.json), and Group by Category sorting (uncategorized last, no empty groups, zero locked item leakage)."
+    ]
+  },
   {
     version: "v1.5.1",
     date: "2026-12",

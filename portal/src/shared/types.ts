@@ -80,7 +80,14 @@ export type DraftSourceType = "modrinth" | "curseforge" | "url" | "upload";
 export type DraftVisibility = "private" | "teaser" | "feedback";
 export type DraftExpireAction = "lock" | "hide";
 export type DraftCleanupAction = "delete" | "archive";
-export type PackSortMode = "default" | "name_asc" | "custom";
+export type PackSortMode = "default" | "name_asc" | "custom" | "category";
+
+export interface PackCategory {
+  id: string;
+  nameZh: string;
+  nameEn: string;
+  order: number;
+}
 
 export interface PackItemVisibilityRule {
   enabled: boolean;
@@ -102,6 +109,8 @@ export interface PackDisplaySettings {
   mergeAdjacentLocked: boolean;
   mergedLockedTemplateZh?: string;
   mergedLockedTemplateEn?: string;
+  categories?: PackCategory[];
+  itemCategories?: Record<string, string>;
   items: Record<string, PackItemVisibilityRule>;
 }
 
@@ -111,6 +120,7 @@ export interface AdminPackItemVisibilityEntry {
   kind: "mod" | "resourcepack";
   side?: "both" | "client" | "server";
   optional?: boolean;
+  categoryId?: string;
   enabled: boolean;
   displayMode: VisibilityDisplayMode;
   messageZh: string;
@@ -132,11 +142,20 @@ export interface AdminPackDisplayResponse {
   mergeAdjacentLocked: boolean;
   mergedLockedTemplateZh?: string;
   mergedLockedTemplateEn?: string;
+  categories: PackCategory[];
   items: AdminPackItemVisibilityEntry[];
   isOwner: boolean;
 }
 
 export type PackDisplayEntry<T> =
+  | {
+      kind: "category_header";
+      token: string;
+      categoryId: string;
+      nameZh: string;
+      nameEn: string;
+      count: number;
+    }
   | { kind: "item"; item: T }
   | {
       kind: "locked";
@@ -282,6 +301,7 @@ export interface PackModItem {
   optionalDescription?: string;
   descriptionZh?: string;
   descriptionEn?: string;
+  categoryId?: string;
 }
 
 export interface PackResourcePackItem {
@@ -301,6 +321,7 @@ export interface PackResourcePackItem {
   optionalDescription?: string;
   descriptionZh?: string;
   descriptionEn?: string;
+  categoryId?: string;
 }
 
 export interface PackInventory {
@@ -314,6 +335,7 @@ export interface PackInventory {
   };
   sortMode?: PackSortMode;
   mergeAdjacentLocked?: boolean;
+  categories?: PackCategory[];
   displayEntries?: {
     mods: PackDisplayEntry<PackModItem>[];
     resourcePacks: PackDisplayEntry<PackResourcePackItem>[];
@@ -322,6 +344,23 @@ export interface PackInventory {
   cached: boolean;
   mods: PackModItem[];
   resourcePacks: PackResourcePackItem[];
+}
+
+export interface BatchModrinthLookupHit {
+  projectId: string;
+  projectTitle: string;
+  projectSlug?: string;
+  versionId: string;
+  versionNumber: string;
+  filename: string;
+  downloadUrl: string;
+  pageUrl: string;
+  categories?: string[];
+  gameVersions?: string[];
+}
+
+export interface BatchModrinthLookupResponse {
+  matches: Record<string, BatchModrinthLookupHit>;
 }
 
 export type SuggestionType = "mod" | "resourcepack" | "mod-update";

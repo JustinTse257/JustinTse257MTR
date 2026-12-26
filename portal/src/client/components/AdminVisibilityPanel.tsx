@@ -3,6 +3,10 @@ import type {
   AdminPackItemVisibilityEntry,
   AdminVisibilityItem,
   Lang,
+  PackCategory,
+  PackInventory,
+  PackModItem,
+  PackResourcePackItem,
   PackSortMode,
   PublicUser,
   VisibilityDisplayMode,
@@ -13,10 +17,11 @@ import type {
 import {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_PACK_CATEGORIES,
   DEFAULT_VISIBILITY_MESSAGES
 } from "../../shared/visibilityDefaults";
 import { api } from "../api";
-import { CheckIcon, ChevronDownIcon, LockIcon, RefreshIcon, ShieldIcon } from "./Icons";
+import { CheckIcon, ChevronDownIcon, EditIcon, LockIcon, RefreshIcon, ShieldIcon, SlidersIcon, TrashIcon } from "./Icons";
 
 interface AdminVisibilityPanelProps {
   lang: Lang;
@@ -25,6 +30,33 @@ interface AdminVisibilityPanelProps {
   isOffline?: boolean;
   isPreviewing?: boolean;
   onlineSyncVersion?: number;
+  mode?: "all" | "sections_only" | "items_only";
+  onGoManageItems?: () => void;
+  pack?: PackInventory | null;
+  isDevMode?: boolean;
+  selectedRemovePaths?: Record<string, boolean>;
+  onToggleRemovePath?: (path: string, checked: boolean) => void;
+  onBatchRemove?: () => void;
+  onEditDesc?: (target: {
+    path: string;
+    name: string;
+    filename: string;
+    kind: "mod" | "resourcepack";
+    modrinthProjectId?: string;
+    modrinthVersionId?: string;
+    descriptionZh?: string;
+    descriptionEn?: string;
+  }) => void;
+  onEditOptional?: (target: {
+    path: string;
+    name: string;
+    kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+    optional?: boolean;
+    optionalDefault?: boolean;
+    optionalDescription?: string;
+  }) => void;
+  onMoveRpMode?: (rp: PackResourcePackItem) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onVisibilityChanged: () => void;
 }
@@ -188,10 +220,22 @@ export function AdminVisibilityPanel({
   isOffline = false,
   isPreviewing = false,
   onlineSyncVersion = 0,
+  mode = "all",
+  onGoManageItems,
+  pack,
+  isDevMode = false,
+  selectedRemovePaths,
+  onToggleRemovePath,
+  onBatchRemove,
+  onEditDesc,
+  onEditOptional,
+  onMoveRpMode,
   onToast,
   onVisibilityChanged
 }: AdminVisibilityPanelProps) {
   const writeDisabled = isOffline || isPreviewing;
+  const showSections = mode === "all" || mode === "sections_only";
+  const showItems = mode === "all" || mode === "items_only";
 
   const [sections, setSections] = useState<AdminVisibilityItem[]>([]);
   const [savedSnapshots, setSavedSnapshots] = useState<Record<string, string>>({});
@@ -202,19 +246,41 @@ export function AdminVisibilityPanel({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [resetPendingMap, setResetPendingMap] = useState<Record<string, boolean>>({});
 
-  // v1.5.0: Per-item visibility, sorting mode & mergeAdjacentLocked
+  // v1.5.0 / v1.6.0: Per-item visibility, sorting mode, custom categories & mergeAdjacentLocked
   const [sortMode, setSortMode] = useState<PackSortMode>("default");
   const [mergeAdjacentLocked, setMergeAdjacentLocked] = useState(true);
   const [mergedTemplateZh, setMergedTemplateZh] = useState("{count} 個籌備中項目");
   const [mergedTemplateEn, setMergedTemplateEn] = useState("{count} items in preparation");
   const [customOrderMods, setCustomOrderMods] = useState<string[]>([]);
   const [customOrderRps, setCustomOrderRps] = useState<string[]>([]);
+  const [categories, setCategories] = useState<PackCategory[]>(() =>
+    DEFAULT_PACK_CATEGORIES.map((c, idx) => ({ ...c, order: idx }))
+  );
+  const [newCatZh, setNewCatZh] = useState("");
+  const [newCatEn, setNewCatEn] = useState("");
   const [packItems, setPackItems] = useState<AdminPackItemVisibilityEntry[]>([]);
   const [savingDisplaySettings, setSavingDisplaySettings] = useState(false);
   const [savingItemPath, setSavingItemPath] = useState<string | null>(null);
   const [itemResetPending, setItemResetPending] = useState<Record<string, boolean>>({});
   const [itemMemberPicker, setItemMemberPicker] = useState<Record<string, string>>({});
   const [itemFilterKind, setItemFilterKind] = useState<"mod" | "resourcepack">("mod");
+
+  const modByPath = useMemo(() => {
+    const map = new Map<string, PackModItem>();
+    for (const m of pack?.mods || []) map.set(m.path, m);
+    return map;
+  }, [pack]);
+
+  const rpByPath = useMemo(() => {
+    const map = new Map<string, PackResourcePackItem>();
+    for (const r of pack?.resourcePacks || []) map.set(r.path, r);
+    return map;
+  }, [pack]);
+
+  const selectedRemoveCount = useMemo(() => {
+    if (!selectedRemovePaths) return 0;
+    return Object.values(selectedRemovePaths).filter(Boolean).length;
+  }, [selectedRemovePaths]);
 
   // v1.5.1: Dedicated drag handle (≡) state & refs for custom item sorting
   const [dragPath, setDragPath] = useState<string | null>(null);
@@ -260,6 +326,9 @@ export function AdminVisibilityPanel({
         setMergedTemplateEn(pdRes.mergedLockedTemplateEn || "{count} items in preparation");
         setCustomOrderMods(pdRes.customOrderMods || []);
         setCustomOrderRps(pdRes.customOrderRps || []);
+        if (Array.isArray(pdRes.categories)) {
+          setCategories(pdRes.categories);
+        }
         setPackItems(pdRes.items || []);
         setItemResetPending({});
       }
@@ -699,21 +768,74 @@ export function AdminVisibilityPanel({
     }
   };
 
+  const addCategory = () => {
+    const zh = newCatZh.trim();
+    const en = newCatEn.trim();
+    if (!zh && !en) return;
+    const rawSlug = (en || zh)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32);
+    const baseId = rawSlug || `cat-${Date.now().toString(36)}`;
+    let id = baseId;
+    let seq = 2;
+    const existingIds = new Set(categories.map((c) => c.id));
+    while (existingIds.has(id)) {
+      id = `${baseId}-${seq}`;
+      seq += 1;
+    }
+    setCategories((prev) => [
+      ...prev,
+      { id, nameZh: zh || en, nameEn: en || zh, order: prev.length }
+    ]);
+    setNewCatZh("");
+    setNewCatEn("");
+  };
+
+  const renameCategory = (id: string, field: "nameZh" | "nameEn", value: string) => {
+    setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, [field]: value } : c)));
+  };
+
+  const moveCategoryOrder = (id: string, dir: -1 | 1) => {
+    setCategories((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      if (idx === -1) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next.map((c, i) => ({ ...c, order: i }));
+    });
+  };
+
+  const removeCategory = (id: string) => {
+    setCategories((prev) => prev.filter((c) => c.id !== id).map((c, i) => ({ ...c, order: i })));
+    setPackItems((prev) =>
+      prev.map((it) => (it.categoryId === id ? { ...it, categoryId: "" } : it))
+    );
+  };
+
   const handleSaveDisplaySettings = async () => {
     if (writeDisabled) return;
     setSavingDisplaySettings(true);
     try {
-      await api.adminUpdatePackDisplaySettings({
+      const res = await api.adminUpdatePackDisplaySettings({
         sortMode,
         mergeAdjacentLocked,
         mergedLockedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
         mergedLockedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
         customOrderMods,
-        customOrderRps
+        customOrderRps,
+        categories: categories.map((c, idx) => ({ ...c, order: idx }))
       });
+      if (Array.isArray(res.settings?.categories)) {
+        setCategories(res.settings.categories);
+      }
       onVisibilityChanged();
       onToast(
-        lang === "zh" ? "已儲存清單排列模式與鎖定合併設定" : "Saved list sorting & locked merging settings",
+        lang === "zh" ? "已儲存清單排列模式、類別與鎖定合併設定" : "Saved sorting, categories & locked merging settings",
         "ok"
       );
     } catch (err) {
@@ -736,6 +858,7 @@ export function AdminVisibilityPanel({
     try {
       const res = await api.adminUpdatePackItemVisibility({
         path: entry.path,
+        categoryId: entry.categoryId || null,
         enabled: entry.enabled,
         displayMode: entry.displayMode,
         messageZh: entry.messageZh,
@@ -789,6 +912,7 @@ export function AdminVisibilityPanel({
   return (
     <div className="stack-lg">
       {/* 1. Section-level Visibility Panel */}
+      {showSections && (
       <section className="card stack-md" aria-labelledby="vis-panel-heading">
         <div className="section-toolbar">
           <h2 id="vis-panel-heading" className="section-title icon-heading">
@@ -932,6 +1056,13 @@ export function AdminVisibilityPanel({
                               {...({ switch: "" } as Record<string, string>)}
                             />
                           </label>
+                          {item.section === "server_connection" && (
+                            <span className="muted-xs" style={{ color: "var(--rail-red)" }}>
+                              {lang === "zh"
+                                ? "關閉遮蓋將向訪客公開伺服器 IP"
+                                : "Turning off masking exposes the server IP to guests."}
+                            </span>
+                          )}
                         </div>
 
                         <div className="field-grid-2">
@@ -1274,33 +1405,76 @@ export function AdminVisibilityPanel({
           </div>
         )}
       </section>
+      )}
 
-      {/* 2. Per-Item Visibility, Sorting Mode & Adjacent Locked Merging */}
+      {mode === "sections_only" && onGoManageItems && (
+        <section className="card row-between wrap-row" style={{ gap: "0.75rem" }}>
+          <div className="min-w-0">
+            <strong>
+              {lang === "zh" ? "個別模組／資源包遮蓋、類別與排序已整合" : "Item Masking, Categories & Sorting Merged"}
+            </strong>
+            <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
+              {lang === "zh"
+                ? "請前往「整合包項目管理」分頁，於單一列表統一調整排序、批次刪除、用途描述、類別標籤與個別可見度。"
+                : "Go to Pack Items Management to configure sorting, batch removal, descriptions, categories, and per-item visibility in one place."}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary btn-nowrap"
+            onClick={onGoManageItems}
+          >
+            <span>{lang === "zh" ? "前往整合包項目管理 →" : "Open Pack Items →"}</span>
+          </button>
+        </section>
+      )}
+
+      {/* 2. Unified Pack Items Management (Sorting, Categories, Inventory Actions & Per-Item Visibility) */}
+      {showItems && (
       <section className="card stack-md" aria-labelledby="vis-items-heading">
         <div className="section-toolbar">
           <h2 id="vis-items-heading" className="section-title icon-heading">
             <LockIcon size={16} />
             <span>
-              {lang === "zh" ? "個別項目遮蓋、排序與相鄰鎖定合併" : "Item Visibility, Sorting & Locked Merging"}
+              {lang === "zh"
+                ? "整合包項目管理（排序／類別／遮蓋）"
+                : "Pack Items Management (Sort / Categories / Mask)"}
             </span>
           </h2>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary btn-nowrap"
-            disabled={savingDisplaySettings || writeDisabled}
-            onClick={() => void handleSaveDisplaySettings()}
-          >
-            <CheckIcon size={13} />
-            <span>
-              {savingDisplaySettings
-                ? lang === "zh"
-                  ? "儲存中..."
-                  : "Saving..."
-                : lang === "zh"
-                  ? "儲存排序與合併設定"
-                  : "Save Display Settings"}
-            </span>
-          </button>
+          <div className="row-gap wrap-row">
+            {onBatchRemove && selectedRemoveCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger btn-nowrap"
+                disabled={writeDisabled}
+                onClick={onBatchRemove}
+              >
+                <TrashIcon size={13} />
+                <span>
+                  {lang === "zh"
+                    ? `批次刪除 (${selectedRemoveCount})`
+                    : `Remove Selected (${selectedRemoveCount})`}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-primary btn-nowrap"
+              disabled={savingDisplaySettings || writeDisabled}
+              onClick={() => void handleSaveDisplaySettings()}
+            >
+              <CheckIcon size={13} />
+              <span>
+                {savingDisplaySettings
+                  ? lang === "zh"
+                    ? "儲存中..."
+                    : "Saving..."
+                  : lang === "zh"
+                    ? "儲存排序、類別與合併設定"
+                    : "Save Display Settings"}
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="field-grid-2">
@@ -1315,9 +1489,12 @@ export function AdminVisibilityPanel({
               <option value="default">
                 {lang === "zh" ? "預設（必定優先 → 可選 → 鎖定）" : "Default (Required → Optional → Locked)"}
               </option>
+              <option value="category">
+                {lang === "zh" ? "按類別分組排列（未分類歸尾）" : "Group by Category (Uncategorized last)"}
+              </option>
               <option value="name_asc">{lang === "zh" ? "名稱 A–Z（鎖定置尾防洩漏）" : "Name A–Z (Locked at end)"}</option>
               <option value="custom">
-                {lang === "zh" ? "自訂排序（上移／下移／置頂）" : "Custom Order (Up / Down / Top)"}
+                {lang === "zh" ? "自訂排序（拖曳 ≡／上移／下移／置頂）" : "Custom Order (Drag ≡ / Up / Down / Top)"}
               </option>
             </select>
           </div>
@@ -1391,6 +1568,97 @@ export function AdminVisibilityPanel({
           </div>
         )}
 
+        {/* v1.6.0: Manage Custom Categories (Add / Rename / Delete / Reorder) */}
+        <details className="vis-sub-accordion cat-manager-accordion">
+          <summary className="vis-sub-summary">
+            <ChevronDownIcon size={14} className="vis-accordion-chevron" />
+            <span>
+              {lang === "zh"
+                ? `管理類別（${categories.length} 個 · 改動後請按右上「儲存排序、類別與合併設定」）`
+                : `Manage Categories (${categories.length} · click Save Display Settings to persist)`}
+            </span>
+          </summary>
+          <div className="vis-sub-body stack-sm">
+            <div className="cat-manager-list">
+              {categories.map((cat, cIdx) => (
+                <div key={cat.id} className="cat-manager-row">
+                  <input
+                    type="text"
+                    className="input input-sm"
+                    value={cat.nameZh}
+                    maxLength={40}
+                    aria-label={lang === "zh" ? `類別中文名稱：${cat.nameZh}` : `Category Chinese name: ${cat.id}`}
+                    onChange={(e) => renameCategory(cat.id, "nameZh", e.target.value)}
+                    placeholder={lang === "zh" ? "中文名稱" : "Chinese name"}
+                  />
+                  <input
+                    type="text"
+                    className="input input-sm"
+                    value={cat.nameEn}
+                    maxLength={40}
+                    aria-label={lang === "zh" ? `類別英文名稱：${cat.nameEn}` : `Category English name: ${cat.id}`}
+                    onChange={(e) => renameCategory(cat.id, "nameEn", e.target.value)}
+                    placeholder={lang === "zh" ? "英文名稱" : "English name"}
+                  />
+                  <div className="row-gap wrap-row">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost btn-nowrap"
+                      disabled={cIdx === 0 || writeDisabled}
+                      onClick={() => moveCategoryOrder(cat.id, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost btn-nowrap"
+                      disabled={cIdx === categories.length - 1 || writeDisabled}
+                      onClick={() => moveCategoryOrder(cat.id, 1)}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-danger btn-nowrap"
+                      disabled={writeDisabled}
+                      onClick={() => removeCategory(cat.id)}
+                    >
+                      <TrashIcon size={12} />
+                      <span>{lang === "zh" ? "刪除" : "Delete"}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="cat-manager-add">
+              <input
+                type="text"
+                className="input input-sm"
+                value={newCatZh}
+                maxLength={40}
+                placeholder={lang === "zh" ? "新類別中文名…" : "New category (ZH)…"}
+                onChange={(e) => setNewCatZh(e.target.value)}
+              />
+              <input
+                type="text"
+                className="input input-sm"
+                value={newCatEn}
+                maxLength={40}
+                placeholder={lang === "zh" ? "新類別英文名…" : "New category (EN)…"}
+                onChange={(e) => setNewCatEn(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary btn-nowrap"
+                disabled={writeDisabled || (!newCatZh.trim() && !newCatEn.trim())}
+                onClick={addCategory}
+              >
+                {lang === "zh" ? "+ 新增類別" : "+ Add Category"}
+              </button>
+            </div>
+          </div>
+        </details>
+
         <div className="seg-control seg-sm" role="tablist" aria-label={lang === "zh" ? "項目類型" : "Item kind"}>
           <button
             type="button"
@@ -1426,6 +1694,9 @@ export function AdminVisibilityPanel({
               const picked = itemMemberPicker[entry.path] || "";
               const allowIds = entry.allowUserIds || [];
               const denyIds = entry.denyUserIds || [];
+              const modMeta = entry.kind === "mod" ? modByPath.get(entry.path) : undefined;
+              const rpMeta = entry.kind === "resourcepack" ? rpByPath.get(entry.path) : undefined;
+              const catObj = entry.categoryId ? categories.find((c) => c.id === entry.categoryId) : undefined;
               if (entry.readOnly) {
                 return (
                   <article key={entry.path} className="vis-admin-card vis-admin-card-locked">
@@ -1452,12 +1723,27 @@ export function AdminVisibilityPanel({
                     <div className="vis-accordion-summary-main min-w-0">
                       <div className="row-gap wrap-row">
                         <strong>{entry.name}</strong>
-                        <span className={`badge ${entry.enabled ? "badge-danger" : "badge-neutral"}`}>
-                          {entry.enabled ? (lang === "zh" ? "已遮蓋" : "Masked") : lang === "zh" ? "正常顯示" : "Open"}
-                        </span>
+                        {entry.kind === "mod" && entry.side && (
+                          <span className={`badge ${entry.side === "client" ? "badge-client" : "badge-both"}`}>
+                            {entry.side === "client" ? (lang === "zh" ? "純電腦" : "Client") : lang === "zh" ? "雙端" : "Both"}
+                          </span>
+                        )}
+                        {rpMeta && (
+                          <span className={`badge ${rpMeta.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
+                            {rpMeta.mode === "auto" ? (lang === "zh" ? "自動套用" : "Auto") : lang === "zh" ? "可選包" : "Optional"}
+                          </span>
+                        )}
                         {entry.optional && (
                           <span className="badge badge-optional-mod">{lang === "zh" ? "可選" : "Optional"}</span>
                         )}
+                        {catObj && (
+                          <span className="badge badge-category">
+                            {lang === "zh" ? catObj.nameZh : catObj.nameEn}
+                          </span>
+                        )}
+                        <span className={`badge ${entry.enabled ? "badge-danger" : "badge-neutral"}`}>
+                          {entry.enabled ? (lang === "zh" ? "已遮蓋" : "Masked") : lang === "zh" ? "正常顯示" : "Open"}
+                        </span>
                       </div>
                       <p className="vis-summary-line muted-xs">
                         {entry.enabled
@@ -1471,11 +1757,113 @@ export function AdminVisibilityPanel({
                           : lang === "zh"
                             ? "跟隨版塊可見度設定"
                             : "Follows section visibility"}
+                        {modMeta?.versionLabel ? ` · ${modMeta.versionLabel}` : ""}
                       </p>
                     </div>
                   </summary>
 
                   <div className="vis-admin-body stack-sm">
+                    {/* Unified Inventory Controls: Category Assignment & Quick Actions */}
+                    <div className="item-unified-controls">
+                      <label className="field" style={{ maxWidth: 260 }}>
+                        <span className="muted-xs">{lang === "zh" ? "所屬類別（儲存此項目生效）" : "Category (saved with item)"}</span>
+                        <select
+                          className="input input-sm"
+                          value={entry.categoryId || ""}
+                          onChange={(e) =>
+                            patchPackItemLocal(entry.path, (cur) => ({ ...cur, categoryId: e.target.value }))
+                          }
+                        >
+                          <option value="">{lang === "zh" ? "未分類" : "Uncategorized"}</option>
+                          {categories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {lang === "zh" ? cat.nameZh : cat.nameEn}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="row-gap wrap-row" style={{ alignItems: "flex-end" }}>
+                        {onToggleRemovePath && (
+                          <label className="check-inline muted-xs">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedRemovePaths?.[entry.path])}
+                              onChange={(e) => onToggleRemovePath(entry.path, e.target.checked)}
+                            />
+                            <span>{lang === "zh" ? "勾選批次刪除" : "Select to remove"}</span>
+                          </label>
+                        )}
+                        {onEditDesc && (modMeta || rpMeta) && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-ghost btn-nowrap"
+                            disabled={writeDisabled}
+                            onClick={() => {
+                              const m = modMeta || rpMeta!;
+                              onEditDesc({
+                                path: m.path,
+                                name: m.name,
+                                filename: m.filename,
+                                kind: entry.kind,
+                                modrinthProjectId: m.modrinthProjectId,
+                                modrinthVersionId: m.modrinthVersionId,
+                                descriptionZh: m.descriptionZh,
+                                descriptionEn: m.descriptionEn
+                              });
+                            }}
+                          >
+                            <EditIcon size={12} />
+                            <span>{lang === "zh" ? "編輯用途描述" : "Edit Description"}</span>
+                          </button>
+                        )}
+                        {onEditOptional &&
+                          ((entry.kind === "mod" && modMeta?.side === "client") ||
+                            (entry.kind === "resourcepack" && rpMeta?.isMetafile)) && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-secondary btn-nowrap"
+                              disabled={writeDisabled}
+                              onClick={() => {
+                                const m = modMeta || rpMeta!;
+                                onEditOptional({
+                                  path: m.path,
+                                  name: m.name,
+                                  kind: entry.kind,
+                                  side: modMeta?.side,
+                                  optional: m.optional,
+                                  optionalDefault: m.optionalDefault,
+                                  optionalDescription: m.optionalDescription
+                                });
+                              }}
+                            >
+                              <SlidersIcon size={12} />
+                              <span>{lang === "zh" ? "必定／可選設定" : "Optional Settings"}</span>
+                            </button>
+                          )}
+                        {onMoveRpMode && rpMeta && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-secondary btn-nowrap"
+                            disabled={writeDisabled}
+                            onClick={() => onMoveRpMode(rpMeta)}
+                          >
+                            ⇄ {rpMeta.mode === "auto"
+                              ? lang === "zh"
+                                ? "改為可選包"
+                                : "Move to Optional"
+                              : lang === "zh"
+                                ? "改為自動套用"
+                                : "Move to Auto"}
+                          </button>
+                        )}
+                      </div>
+                      {isDevMode && (modMeta || rpMeta) && (
+                        <div className="dev-meta-line mono break-word">
+                          {entry.path} · {(modMeta || rpMeta)!.filename}
+                        </div>
+                      )}
+                    </div>
+
                     {sortMode === "custom" && (
                       <div className="row-gap wrap-row">
                         <span className="muted-xs">{lang === "zh" ? "自訂位置：" : "Order:"}</span>
@@ -1809,6 +2197,7 @@ export function AdminVisibilityPanel({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

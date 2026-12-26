@@ -1033,6 +1033,7 @@ export function App() {
                 visibility={config.visibility}
                 loading={loadingPack}
                 isOffline={isOffline}
+                isPreviewing={isPreviewing}
                 onRefresh={() => {
                   loadConfig();
                   loadPack(effectiveIsStaff && !isPreviewing);

@@ -9,6 +9,7 @@ import type {
   ModrinthSearchHit,
   ModrinthVersionOption,
   ModUpdateCheckItem,
+  PackCategory,
   PackDraftItem,
   PackInventory,
   PortalConfig,
@@ -17,12 +18,21 @@ import type {
   SuggestionItem,
   TrashedSuggestionRecord
 } from "../../shared/types";
+import { DEFAULT_PACK_CATEGORIES } from "../../shared/visibilityDefaults";
 import { api } from "../api";
+import {
+  analyzeQueueCollisions,
+  applyBatchDefaultsToQueue,
+  type BatchUploadDefaults,
+  type BatchUploadRow,
+  type BatchUploadTouchedField
+} from "../batchUploadHelpers";
 import { DECLINE_PRESETS, getDict } from "../i18n";
 import {
   inspectModJar,
   inspectResourcePackZip,
   MAX_DIRECT_UPLOAD_BYTES,
+  suggestModCategoryId,
   type ModJarInspectSuccess,
   type ResourcePackZipInspectSuccess
 } from "../zipInspect";
@@ -106,7 +116,34 @@ export function AdminDashboard({
   const isDevMode = isOwner && Boolean(currentUser.devMode);
   const [subTab, setSubTab] = useState<
     "members" | "modrinth" | "external" | "manage" | "drafts" | "review" | "server" | "visibility" | "audit"
-  >(initialTab);
+  >(initialTab === "external" ? "modrinth" : initialTab);
+  const [addTab, setAddTab] = useState<"modrinth" | "upload" | "external">(
+    initialTab === "external" ? "upload" : "modrinth"
+  );
+  const [batchUploadRows, setBatchUploadRows] = useState<BatchUploadRow[]>([]);
+  const [batchUploadParsing, setBatchUploadParsing] = useState(false);
+  const [batchUploadRunning, setBatchUploadRunning] = useState(false);
+  const [batchForceOverwrite, setBatchForceOverwrite] = useState(false);
+  const [batchDefaults, setBatchDefaults] = useState<BatchUploadDefaults>({
+    jarSide: "client",
+    jarInstallMode: "auto",
+    rpMode: "auto",
+    isOptional: false,
+    optDefault: true,
+    optDesc: "",
+    asDraft: false,
+    draftOwnerOnly: false,
+    categoryId: ""
+  });
+  const [batchUploadError, setBatchUploadError] = useState("");
+  const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+  const packCategories: PackCategory[] = useMemo(
+    () =>
+      Array.isArray(pack?.categories) && pack.categories.length > 0
+        ? pack.categories
+        : DEFAULT_PACK_CATEGORIES.map((c, idx) => ({ ...c, order: idx })),
+    [pack?.categories]
+  );
 
   // Server connection info editor state (synced with App offline status — never stored in localStorage)
   const [srvAddress, setSrvAddress] = useState(serverInfo?.address ?? "");
@@ -1009,6 +1046,346 @@ export function AdminDashboard({
     }
   };
 
+  // ─── v1.6.0: Multi-file Batch Upload Queue & 4-Layer Collision Detection ───
+  const batchCollision = useMemo(
+    () =>
+      analyzeQueueCollisions(
+        batchUploadRows,
+        pack?.mods || [],
+        pack?.resourcePacks || [],
+        queue
+      ),
+    [batchUploadRows, pack?.mods, pack?.resourcePacks, queue]
+  );
+  const resolvedBatchRows = batchCollision.rows;
+  const batchHasInternalDuplicates = batchCollision.hasInternalDuplicates;
+
+  const handleBatchSelectFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setBatchUploadError("");
+    setBatchUploadParsing(true);
+    const files = Array.from(fileList);
+    const parsedRows: BatchUploadRow[] = [];
+    const errors: string[] = [];
+
+    try {
+      for (const file of files) {
+        const lower = file.name.toLowerCase();
+        const isJar = lower.endsWith(".jar");
+        const isZip = lower.endsWith(".zip");
+        if (!isJar && !isZip) {
+          errors.push(
+            lang === "zh"
+              ? `${file.name}：僅支援 .jar 或 .zip 檔案`
+              : `${file.name}: Only .jar or .zip files are supported`
+          );
+          continue;
+        }
+        const inspected = isJar
+          ? await inspectModJar(file, file.name)
+          : await inspectResourcePackZip(file, file.name);
+        if (!inspected.ok) {
+          errors.push(`${file.name}：${lang === "zh" ? inspected.errorZh : inspected.errorEn}`);
+          continue;
+        }
+        let sha512 = "";
+        if (!inspected.exceedsDirectLimit) {
+          try {
+            sha512 = await computeFileSha512(file);
+          } catch {
+            sha512 = "";
+          }
+        }
+        const autoCat = inspected.suggestedCategoryId || batchDefaults.categoryId || "";
+        const validAutoCat = packCategories.some((c) => c.id === autoCat) ? autoCat : "";
+        const defaultJarSide: "both" | "client" =
+          inspected.kind === "mod" && inspected.environment === "client"
+            ? "client"
+            : batchDefaults.jarSide;
+
+        parsedRows.push({
+          id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          kind: inspected.kind,
+          inspect: inspected,
+          sha512,
+          jarSide: defaultJarSide,
+          jarInstallMode: batchDefaults.jarInstallMode,
+          rpMode: batchDefaults.rpMode,
+          isOptional: batchDefaults.isOptional,
+          optDefault: batchDefaults.optDefault,
+          optDesc: batchDefaults.optDesc,
+          asDraft: batchDefaults.asDraft,
+          draftOwnerOnly: isOwner ? batchDefaults.draftOwnerOnly : false,
+          categoryId: validAutoCat,
+          touchedFields: {},
+          conflictAction: "overwrite",
+          status: "ready"
+        });
+      }
+
+      // Layer 1: Batch SHA-512 reverse lookup via official Modrinth POST /v2/version_files
+      const hashes = parsedRows
+        .map((r) => r.sha512)
+        .filter((h) => /^[a-f0-9]{128}$/.test(h));
+      if (hashes.length > 0 && !isOffline && !isPreviewing) {
+        try {
+          const mrRes = await api.adminModrinthLookupBatch(hashes);
+          const matches = mrRes.matches || {};
+          for (const row of parsedRows) {
+            const hit = row.sha512 ? matches[row.sha512.toLowerCase()] : undefined;
+            if (hit) {
+              row.modrinthMatch = hit;
+              // Enrich suggested category with Modrinth categories if still empty
+              if (!row.categoryId && row.kind === "mod" && row.inspect.kind === "mod") {
+                const enriched = suggestModCategoryId({
+                  modId: row.inspect.modId,
+                  name: row.inspect.name,
+                  environment: row.inspect.environment,
+                  dependsKeys: row.inspect.dependsKeys,
+                  modMenuBadges: row.inspect.modMenuBadges,
+                  modrinthCategories: hit.categories
+                });
+                if (enriched && packCategories.some((c) => c.id === enriched)) {
+                  row.categoryId = enriched;
+                }
+              }
+            }
+          }
+        } catch {
+          // Non-fatal; allow admin to proceed with manual review
+        }
+      }
+
+      if (errors.length > 0) {
+        setBatchUploadError(errors.join("；"));
+      }
+      if (parsedRows.length > 0) {
+        setBatchUploadRows((prev) => [...prev, ...parsedRows]);
+        onToast(
+          lang === "zh"
+            ? `已解析 ${parsedRows.length} 個檔案並加入待上傳隊列（尚未開始上傳）`
+            : `Parsed ${parsedRows.length} file(s) into the upload queue (not uploaded yet)`,
+          "ok"
+        );
+      }
+    } finally {
+      setBatchUploadParsing(false);
+      if (batchFileInputRef.current) batchFileInputRef.current.value = "";
+    }
+  };
+
+  const patchBatchRow = (
+    rowId: string,
+    patch: Partial<BatchUploadRow>,
+    touchedField?: BatchUploadTouchedField
+  ) => {
+    setBatchUploadRows((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        return {
+          ...row,
+          ...patch,
+          touchedFields: touchedField
+            ? { ...row.touchedFields, [touchedField]: true }
+            : row.touchedFields
+        };
+      })
+    );
+  };
+
+  const removeBatchRow = (rowId: string) => {
+    setBatchUploadRows((prev) => prev.filter((r) => r.id !== rowId));
+  };
+
+  const handleApplyBatchDefaults = () => {
+    setBatchUploadRows((prev) =>
+      applyBatchDefaultsToQueue(prev, batchDefaults, batchForceOverwrite)
+    );
+    onToast(
+      lang === "zh"
+        ? batchForceOverwrite
+          ? "已強制套用批次預設（類型隔離）至全部待上傳項目"
+          : "已套用批次預設（類型隔離，保留已手動微調行）"
+        : batchForceOverwrite
+          ? "Force-applied type-isolated defaults to all queued files"
+          : "Applied type-isolated defaults (manual overrides preserved)",
+      "ok"
+    );
+  };
+
+  const handleUseOfficialModrinthSource = (row: BatchUploadRow) => {
+    const hit = row.modrinthMatch;
+    if (!hit) return;
+    if (row.kind === "mod") {
+      const side = row.jarSide;
+      const opt =
+        side === "client" && row.isOptional
+          ? {
+              optional: true,
+              optional_default: row.optDefault,
+              optional_description: row.optDesc.trim() || undefined
+            }
+          : {};
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url: hit.pageUrl,
+          side,
+          meta_folder: "mods",
+          name: hit.projectTitle,
+          ...opt
+        }
+      ]);
+    } else {
+      const rpOpt =
+        row.isOptional
+          ? {
+              optional: true as const,
+              optional_default: row.optDefault,
+              optional_description: row.optDesc.trim() || undefined
+            }
+          : {};
+      pushQueue([
+        {
+          op: "modrinth_add",
+          url: hit.pageUrl,
+          meta_folder: row.rpMode === "auto" ? "config/paxi/resourcepacks" : "resourcepacks",
+          name: hit.projectTitle,
+          ...rpOpt
+        }
+      ]);
+    }
+    patchBatchRow(row.id, {
+      status: "done",
+      statusMsg: lang === "zh" ? "已改用 Modrinth 官方源加入待發佈清單" : "Queued from official Modrinth source"
+    });
+  };
+
+  const handleStartBatchUpload = async () => {
+    if (isOffline || isPreviewing || batchUploadRunning) return;
+    if (batchHasInternalDuplicates) {
+      onToast(
+        lang === "zh"
+          ? "隊列內存在重複 Mod ID，請先移除或改為跳過後再開始上傳"
+          : "Duplicate Mod IDs detected inside upload queue — resolve before uploading.",
+        "err"
+      );
+      return;
+    }
+
+    const targets = resolvedBatchRows.filter((r) => r.status === "ready" || r.status === "error");
+    if (targets.length === 0) return;
+
+    setBatchUploadRunning(true);
+    let successCount = 0;
+    try {
+      for (const row of targets) {
+        if (row.conflictAction === "skip") {
+          patchBatchRow(row.id, {
+            status: "skipped",
+            statusMsg: lang === "zh" ? "已略過" : "Skipped"
+          });
+          continue;
+        }
+        if (row.inspect.exceedsDirectLimit) {
+          patchBatchRow(row.id, {
+            status: "error",
+            statusMsg:
+              lang === "zh"
+                ? "超過 95 MB 直傳上限，請改用「外部連結／大檔拉取」分頁"
+                : "Exceeds 95 MB limit — use External URL / Large File Import"
+          });
+          continue;
+        }
+
+        patchBatchRow(row.id, {
+          status: "uploading",
+          statusMsg: lang === "zh" ? "串流上傳中…" : "Uploading…"
+        });
+
+        try {
+          if (row.asDraft) {
+            const uploaded = await api.adminUploadDraftFile(row.file);
+            await api.adminCreateDraft({
+              kind: row.kind,
+              name: row.inspect.name,
+              sourceType: "upload",
+              url: uploaded.downloadUrl,
+              side: row.kind === "mod" ? row.jarSide : undefined,
+              rpMode: row.kind === "resourcepack" ? row.rpMode : undefined,
+              optionDefault: row.optDefault,
+              optionDescription: row.optDesc.trim() || undefined,
+              attachmentAssetId: uploaded.assetId,
+              attachmentAssetName: uploaded.assetName,
+              attachmentReleaseTag: uploaded.releaseTag,
+              ownerOnly: isOwner ? row.draftOwnerOnly : false
+            });
+            patchBatchRow(row.id, {
+              status: "done",
+              statusMsg: lang === "zh" ? "已暫存至草稿區" : "Saved as draft"
+            });
+          } else {
+            const uploaded = await api.adminUploadRelease(row.file);
+            const displayName = row.inspect.name?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
+            const optDescClean = row.optDesc.trim() || undefined;
+            const op: BatchOperation =
+              row.kind === "mod"
+                ? {
+                    op: "url_add_mod",
+                    url: uploaded.downloadUrl,
+                    side: row.jarSide,
+                    name: displayName,
+                    ...(row.jarSide === "client" && row.isOptional
+                      ? { optional: true, optional_default: row.optDefault, optional_description: optDescClean }
+                      : {})
+                  }
+                : row.rpMode === "auto"
+                  ? {
+                      op: "url_add_rp_auto",
+                      url: uploaded.downloadUrl,
+                      name: displayName,
+                      ...(row.isOptional
+                        ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
+                        : {})
+                    }
+                  : {
+                      op: "url_add_rp_optional",
+                      url: uploaded.downloadUrl,
+                      name: displayName,
+                      ...(row.isOptional
+                        ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
+                        : {})
+                    };
+            pushQueue([op]);
+            patchBatchRow(row.id, {
+              status: "done",
+              statusMsg: lang === "zh" ? "已上傳並加入待發佈清單" : "Uploaded & queued"
+            });
+          }
+          successCount += 1;
+        } catch (err) {
+          patchBatchRow(row.id, {
+            status: "error",
+            statusMsg: err instanceof Error ? err.message : "Upload failed"
+          });
+        }
+      }
+
+      if (successCount > 0) {
+        void loadDrafts();
+        onToast(
+          lang === "zh"
+            ? `批量上傳完成：${successCount} 個項目已成功處理`
+            : `Batch upload complete: ${successCount} item(s) processed`,
+          "ok"
+        );
+      }
+    } finally {
+      setBatchUploadRunning(false);
+    }
+  };
+
   const uploadLocalFileToReleaseAndQueue = async (file: File, inspectedName?: string) => {
     if (uploadAsDraft) {
       await uploadLocalFileToDraft(file, inspectedName);
@@ -1844,22 +2221,12 @@ export function AdminDashboard({
             <button
               type="button"
               role="tab"
-              aria-selected={subTab === "modrinth"}
-              className={`tab-btn ${subTab === "modrinth" ? "active" : ""}`}
+              aria-selected={subTab === "modrinth" || subTab === "external"}
+              className={`tab-btn ${subTab === "modrinth" || subTab === "external" ? "active" : ""}`}
               onClick={() => setSubTab("modrinth")}
             >
-              <SearchIcon size={15} />
-              <span>{t.adminTabModrinth}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === "external"}
-              className={`tab-btn ${subTab === "external" ? "active" : ""}`}
-              onClick={() => setSubTab("external")}
-            >
               <PackageIcon size={15} />
-              <span>{t.adminTabExternal}</span>
+              <span>{lang === "zh" ? "新增模組／資源包" : "Add Mods / Packs"}</span>
             </button>
             <button
               type="button"
@@ -1869,7 +2236,7 @@ export function AdminDashboard({
               onClick={() => setSubTab("manage")}
             >
               <WrenchIcon size={15} />
-              <span>{t.adminTabManage}</span>
+              <span>{lang === "zh" ? "整合包項目管理" : "Pack Items"}</span>
             </button>
             <button
               type="button"
@@ -2071,10 +2438,84 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* 2. Modrinth Live Search + Standalone Add Form + Batch Queue */}
-        {subTab === "modrinth" && (
+        {/* 2. Unified Add Mods / Resource Packs (3 Tabs: Modrinth Search, Local Batch Upload, External URL) */}
+        {(subTab === "modrinth" || subTab === "external") && (
           <div className="stack-md">
-            <section className="card stack-md">
+            <section className="card add-item-tabs-card">
+              <div className="section-toolbar">
+                <h2 className="section-title icon-heading">
+                  <PackageIcon size={17} />
+                  <span>{lang === "zh" ? "新增模組／資源包" : "Add Mods / Resource Packs"}</span>
+                </h2>
+              </div>
+              <div
+                className="add-tablist"
+                role="tablist"
+                aria-label={lang === "zh" ? "新增方式" : "Add method"}
+                onKeyDown={(e) => {
+                  const order: Array<"modrinth" | "upload" | "external"> = ["modrinth", "upload", "external"];
+                  const curIdx = order.indexOf(addTab);
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setAddTab(order[(curIdx + 1) % order.length]);
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setAddTab(order[(curIdx - 1 + order.length) % order.length]);
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    setAddTab(order[0]);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    setAddTab(order[order.length - 1]);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  id="add-tab-modrinth"
+                  role="tab"
+                  aria-selected={addTab === "modrinth"}
+                  className="add-tab-btn"
+                  onClick={() => setAddTab("modrinth")}
+                >
+                  <SearchIcon size={14} />
+                  <span>{lang === "zh" ? "Modrinth 搜尋" : "Modrinth Search"}</span>
+                </button>
+                <button
+                  type="button"
+                  id="add-tab-upload"
+                  role="tab"
+                  aria-selected={addTab === "upload"}
+                  className="add-tab-btn"
+                  onClick={() => setAddTab("upload")}
+                >
+                  <ArrowUpIcon size={14} />
+                  <span>
+                    {lang === "zh" ? "本地批量上傳" : "Local Batch Upload"}
+                    {resolvedBatchRows.length > 0 ? ` (${resolvedBatchRows.length})` : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  id="add-tab-external"
+                  role="tab"
+                  aria-selected={addTab === "external"}
+                  className="add-tab-btn"
+                  onClick={() => setAddTab("external")}
+                >
+                  <ExternalLinkIcon size={14} />
+                  <span>{lang === "zh" ? "外部連結／大檔拉取" : "External URL / Large File"}</span>
+                </button>
+              </div>
+            </section>
+
+            <div
+              role="tabpanel"
+              aria-labelledby="add-tab-modrinth"
+              hidden={addTab !== "modrinth"}
+              className="stack-md"
+            >
+              <section className="card stack-md">
               <div className="section-toolbar">
                 <div className="seg-control">
                   <button
@@ -2542,15 +2983,431 @@ export function AdminDashboard({
                 </div>
               </form>
             </section>
-          </div>
-        )}
+            </div>
 
-        {/* 3. External URL & Local .zip / .jar Upload with SHA-512 Modrinth Lookup */}
-        {subTab === "external" && (
-          <div className="stack-md">
-            <section className="card stack-sm">
-              <h2 className="section-title">{t.uploadZipTitle}</h2>
-              <p className="muted-note">{t.uploadZipHint}</p>
+            {/* Tab 2: Local Batch Upload Queue (multiple, no accept attr for Android compat) */}
+            <div
+              role="tabpanel"
+              aria-labelledby="add-tab-upload"
+              hidden={addTab !== "upload"}
+              className="stack-md"
+            >
+              <section className="card stack-md">
+                <div className="section-toolbar">
+                  <div className="min-w-0">
+                    <h2 className="section-title">
+                      {lang === "zh" ? "本地批量上傳（.jar／.zip 防撞隊列）" : "Local Batch Upload (.jar / .zip Queue)"}
+                    </h2>
+                    <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
+                      {lang === "zh"
+                        ? "支援一次多選多個檔案（不設 accept 兼容 Android）。選檔後先於瀏覽器用 File.slice() 解析並執行 4 層防撞檢查，確認後才逐一串流上傳。"
+                        : "Select multiple .jar/.zip files (no accept attribute for Android compatibility). Files are inspected locally with File.slice() and checked across 4 collision layers before uploading."}
+                    </p>
+                  </div>
+                  <div className="row-gap wrap-row">
+                    {resolvedBatchRows.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-nowrap"
+                        disabled={batchUploadRunning}
+                        onClick={() => setBatchUploadRows([])}
+                      >
+                        {lang === "zh" ? "清空上傳隊列" : "Clear Queue"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary btn-nowrap"
+                      disabled={
+                        batchUploadRunning ||
+                        batchUploadParsing ||
+                        isOffline ||
+                        isPreviewing ||
+                        batchHasInternalDuplicates ||
+                        resolvedBatchRows.filter((r) => r.status === "ready" || r.status === "error").length === 0
+                      }
+                      onClick={() => void handleStartBatchUpload()}
+                    >
+                      <RocketIcon size={14} />
+                      <span>
+                        {batchUploadRunning
+                          ? lang === "zh"
+                            ? "逐一上傳中…"
+                            : "Uploading…"
+                          : lang === "zh"
+                            ? `全部開始上傳 (${resolvedBatchRows.filter((r) => r.status === "ready" || r.status === "error").length})`
+                            : `Upload All (${resolvedBatchRows.filter((r) => r.status === "ready" || r.status === "error").length})`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* File Dropzone (multiple, intentionally NO accept attr for Android file picker compatibility) */}
+                <div className="batch-dropzone-row">
+                  <input
+                    ref={batchFileInputRef}
+                    id="batch-upload-files"
+                    type="file"
+                    multiple
+                    className="sr-only"
+                    disabled={batchUploadParsing || batchUploadRunning || isOffline || isPreviewing}
+                    onChange={(e) => void handleBatchSelectFiles(e.target.files)}
+                  />
+                  <label
+                    htmlFor="batch-upload-files"
+                    className={`batch-dropzone ${batchUploadParsing ? "batch-dropzone-busy" : ""}`}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (batchUploadParsing || batchUploadRunning || isOffline || isPreviewing) return;
+                      void handleBatchSelectFiles(e.dataTransfer.files);
+                    }}
+                  >
+                    <ArrowUpIcon size={18} />
+                    <span>
+                      {batchUploadParsing
+                        ? lang === "zh"
+                          ? "正在以 File.slice() 解析檔案與批次反查 Modrinth…"
+                          : "Inspecting files with File.slice() & checking Modrinth…"
+                        : lang === "zh"
+                          ? "點擊或拖放多個 .jar／.zip 檔案加入待上傳隊列（單檔上限 95 MB）"
+                          : "Click or drop multiple .jar / .zip files into the queue (95 MB max each)"}
+                    </span>
+                  </label>
+                </div>
+
+                {batchUploadError && (
+                  <div className="alert alert-danger" role="alert">
+                    {batchUploadError}
+                  </div>
+                )}
+
+                {batchHasInternalDuplicates && (
+                  <div className="alert alert-danger" role="alert">
+                    {lang === "zh"
+                      ? "偵測到隊列內部存在重複 Mod ID（已標紅），請移除或將重複項切換為「跳過」後再開始上傳。"
+                      : "Duplicate Mod IDs detected inside the upload queue (highlighted in red). Remove or skip duplicates before uploading."}
+                  </div>
+                )}
+
+                {/* Type-isolated Batch Defaults with One-Click Apply All */}
+                <div className="optional-box stack-sm">
+                  <div className="section-toolbar">
+                    <strong className="muted-sm">
+                      {lang === "zh"
+                        ? "批次預設（按類型隔離：.jar 端點只套 .jar、.zip 套用方式只套 .zip）"
+                        : "Batch Defaults (type-isolated: .jar fields → mods only, .zip fields → packs only)"}
+                    </strong>
+                    <div className="row-gap wrap-row">
+                      <label className="check-inline muted-xs">
+                        <input
+                          type="checkbox"
+                          checked={batchForceOverwrite}
+                          onChange={(e) => setBatchForceOverwrite(e.target.checked)}
+                        />
+                        <span>{lang === "zh" ? "強制覆寫已手動微調的行" : "Force overwrite manual edits"}</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary btn-nowrap"
+                        disabled={resolvedBatchRows.length === 0 || batchUploadRunning}
+                        onClick={handleApplyBatchDefaults}
+                      >
+                        <CheckIcon size={13} />
+                        <span>{lang === "zh" ? "一鍵全部套用" : "Apply All"}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="field-grid-3">
+                    <label className="field">
+                      <span className="muted-xs">{lang === "zh" ? ".jar 端點（僅 .jar）" : ".jar Side (mods only)"}</span>
+                      <select
+                        className="input input-sm"
+                        value={batchDefaults.jarSide}
+                        onChange={(e) =>
+                          setBatchDefaults((d) => ({ ...d, jarSide: e.target.value as "both" | "client" }))
+                        }
+                      >
+                        <option value="client">{lang === "zh" ? "純電腦 (client)" : "Client only"}</option>
+                        <option value="both">{lang === "zh" ? "雙端 (both)" : "Both server & client"}</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="muted-xs">{lang === "zh" ? ".jar 安裝方式（僅 .jar）" : ".jar Mode (mods only)"}</span>
+                      <select
+                        className="input input-sm"
+                        value={batchDefaults.jarInstallMode}
+                        onChange={(e) =>
+                          setBatchDefaults((d) => ({ ...d, jarInstallMode: e.target.value as "auto" | "direct" }))
+                        }
+                      >
+                        <option value="auto">{lang === "zh" ? "自動 (packwiz)" : "Auto (packwiz)"}</option>
+                        <option value="direct">{lang === "zh" ? "直連 (direct)" : "Direct"}</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="muted-xs">{lang === "zh" ? ".zip 套用方式（僅 .zip）" : ".zip Mode (packs only)"}</span>
+                      <select
+                        className="input input-sm"
+                        value={batchDefaults.rpMode}
+                        onChange={(e) =>
+                          setBatchDefaults((d) => ({ ...d, rpMode: e.target.value as "auto" | "optional" }))
+                        }
+                      >
+                        <option value="auto">{lang === "zh" ? "自動套用 (auto)" : "Auto"}</option>
+                        <option value="optional">{lang === "zh" ? "可選資源包 (optional)" : "Optional"}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="field-grid-3">
+                    <label className="field">
+                      <span className="muted-xs">{lang === "zh" ? "共通類別（未手動改行）" : "Common Category"}</span>
+                      <select
+                        className="input input-sm"
+                        value={batchDefaults.categoryId}
+                        onChange={(e) => setBatchDefaults((d) => ({ ...d, categoryId: e.target.value }))}
+                      >
+                        <option value="">{lang === "zh" ? "保留自動預填／未分類" : "Keep auto / uncategorized"}</option>
+                        {packCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {lang === "zh" ? c.nameZh : c.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="row-gap wrap-row" style={{ alignItems: "flex-end", paddingBottom: "0.3rem" }}>
+                      <label className="check-inline muted-xs">
+                        <input
+                          type="checkbox"
+                          checked={batchDefaults.isOptional}
+                          onChange={(e) => setBatchDefaults((d) => ({ ...d, isOptional: e.target.checked }))}
+                        />
+                        <span>{lang === "zh" ? "設為可選（共通）" : "Optional (common)"}</span>
+                      </label>
+                      <label className="check-inline muted-xs">
+                        <input
+                          type="checkbox"
+                          checked={batchDefaults.asDraft}
+                          onChange={(e) => setBatchDefaults((d) => ({ ...d, asDraft: e.target.checked }))}
+                        />
+                        <span>{lang === "zh" ? "暫存草稿（共通）" : "Save as draft (common)"}</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Upload Queue Rows */}
+                {resolvedBatchRows.length === 0 ? (
+                  <p className="muted-note">
+                    {lang === "zh"
+                      ? "目前待上傳隊列為空，請選擇或拖放 .jar／.zip 檔案。"
+                      : "Upload queue is empty. Select or drop .jar / .zip files above."}
+                  </p>
+                ) : (
+                  <div className="batch-queue-list">
+                    {resolvedBatchRows.map((row) => {
+                      const modInspect = row.inspect.kind === "mod" ? row.inspect : null;
+                      const rpInspect = row.inspect.kind === "resourcepack" ? row.inspect : null;
+                      const statusCls =
+                        row.duplicateInQueue || row.status === "error"
+                          ? "batch-row-error"
+                          : row.status === "done"
+                            ? "batch-row-done"
+                            : row.existingMatch || (modInspect && modInspect.conflicts?.length)
+                              ? "batch-row-warn"
+                              : "";
+                      return (
+                        <article key={row.id} className={`batch-queue-row ${statusCls}`}>
+                          <div className="batch-row-head">
+                            <div className="min-w-0">
+                              <div className="row-gap wrap-row">
+                                <strong>{row.inspect.name}</strong>
+                                <span className={`badge ${row.kind === "mod" ? "badge-both" : "badge-paxi"}`}>
+                                  {row.kind === "mod" ? ".jar 模組" : ".zip 資源包"}
+                                </span>
+                                {modInspect?.version && <span className="version-tag">{modInspect.version}</span>}
+                                <span className="muted-xs">
+                                  {(row.file.size / (1024 * 1024)).toFixed(1)} MB
+                                </span>
+                                {Object.keys(row.touchedFields).length > 0 && (
+                                  <span className="badge badge-neutral">
+                                    {lang === "zh" ? "已手動微調" : "Edited"}
+                                  </span>
+                                )}
+                                {row.status !== "ready" && (
+                                  <span className={`badge ${row.status === "done" ? "badge-ok" : row.status === "error" ? "badge-danger" : "badge-neutral"}`}>
+                                    {row.statusMsg || row.status}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="muted-xs mono break-word">
+                                {row.file.name}
+                                {modInspect?.modId ? ` · id=${modInspect.modId}` : ""}
+                                {row.sha512 ? ` · sha512=${row.sha512.slice(0, 12)}…` : ""}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost btn-nowrap"
+                              disabled={batchUploadRunning}
+                              onClick={() => removeBatchRow(row.id)}
+                            >
+                              {lang === "zh" ? "移除" : "Remove"}
+                            </button>
+                          </div>
+
+                          {/* 4-Layer Collision Alerts */}
+                          <div className="batch-alerts stack-xs">
+                            {row.modrinthMatch && row.status !== "done" && (
+                              <div className="alert alert-ok alert-inline row-between wrap-row">
+                                <span>
+                                  {lang === "zh"
+                                    ? `Modrinth 有官方源：${row.modrinthMatch.projectTitle} (${row.modrinthMatch.versionNumber})`
+                                    : `Official Modrinth match: ${row.modrinthMatch.projectTitle} (${row.modrinthMatch.versionNumber})`}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-primary btn-nowrap"
+                                  disabled={batchUploadRunning}
+                                  onClick={() => handleUseOfficialModrinthSource(row)}
+                                >
+                                  {lang === "zh" ? "一鍵改用官方源" : "Use Official Source"}
+                                </button>
+                              </div>
+                            )}
+
+                            {row.existingMatch && (
+                              <div className="alert alert-warn alert-inline row-between wrap-row">
+                                <span>
+                                  {lang === "zh"
+                                    ? `與${row.existingMatch.source === "pack" ? "現有整合包" : "待發佈清單"}「${row.existingMatch.label}」重複（${row.existingMatch.reason}）`
+                                    : `Matches ${row.existingMatch.source === "pack" ? "existing pack" : "publish queue"} "${row.existingMatch.label}" (${row.existingMatch.reason})`}
+                                </span>
+                                <select
+                                  className="input input-sm"
+                                  style={{ width: "auto" }}
+                                  value={row.conflictAction}
+                                  onChange={(e) =>
+                                    patchBatchRow(row.id, {
+                                      conflictAction: e.target.value as "overwrite" | "skip"
+                                    })
+                                  }
+                                >
+                                  <option value="overwrite">{lang === "zh" ? "覆寫更新" : "Overwrite"}</option>
+                                  <option value="skip">{lang === "zh" ? "跳過" : "Skip"}</option>
+                                </select>
+                              </div>
+                            )}
+
+                            {row.duplicateInQueue && (
+                              <div className="alert alert-danger alert-inline">
+                                {lang === "zh"
+                                  ? "隊列內部重複 Mod ID！請移除或改為跳過此項目後再開始上傳。"
+                                  : "Duplicate Mod ID inside queue! Remove or skip before uploading."}
+                              </div>
+                            )}
+
+                            {modInspect?.warningZh && (
+                              <div className="alert alert-warn alert-inline">
+                                {lang === "zh" ? modInspect.warningZh : modInspect.warningEn}
+                              </div>
+                            )}
+                            {rpInspect?.warningZh && (
+                              <div className="alert alert-warn alert-inline">
+                                {lang === "zh" ? rpInspect.warningZh : rpInspect.warningEn}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Per-row overrides */}
+                          <div className="batch-row-controls">
+                            {row.kind === "mod" ? (
+                              <>
+                                <select
+                                  className="input input-sm"
+                                  value={row.jarSide}
+                                  aria-label={lang === "zh" ? "端點" : "Side"}
+                                  onChange={(e) =>
+                                    patchBatchRow(row.id, { jarSide: e.target.value as "both" | "client" }, "jarSide")
+                                  }
+                                >
+                                  <option value="client">{lang === "zh" ? "純電腦" : "Client"}</option>
+                                  <option value="both">{lang === "zh" ? "雙端" : "Both"}</option>
+                                </select>
+                                <select
+                                  className="input input-sm"
+                                  value={row.jarInstallMode}
+                                  aria-label={lang === "zh" ? "安裝方式" : "Install mode"}
+                                  onChange={(e) =>
+                                    patchBatchRow(
+                                      row.id,
+                                      { jarInstallMode: e.target.value as "auto" | "direct" },
+                                      "jarInstallMode"
+                                    )
+                                  }
+                                >
+                                  <option value="auto">auto</option>
+                                  <option value="direct">direct</option>
+                                </select>
+                              </>
+                            ) : (
+                              <select
+                                className="input input-sm"
+                                value={row.rpMode}
+                                aria-label={lang === "zh" ? "資源包模式" : "Pack mode"}
+                                onChange={(e) =>
+                                  patchBatchRow(row.id, { rpMode: e.target.value as "auto" | "optional" }, "rpMode")
+                                }
+                              >
+                                <option value="auto">{lang === "zh" ? "自動套用" : "Auto"}</option>
+                                <option value="optional">{lang === "zh" ? "可選包" : "Optional"}</option>
+                              </select>
+                            )}
+                            <select
+                              className="input input-sm"
+                              value={row.categoryId}
+                              aria-label={lang === "zh" ? "類別" : "Category"}
+                              onChange={(e) => patchBatchRow(row.id, { categoryId: e.target.value }, "categoryId")}
+                            >
+                              <option value="">{lang === "zh" ? "未分類" : "Uncategorized"}</option>
+                              {packCategories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {lang === "zh" ? c.nameZh : c.nameEn}
+                                </option>
+                              ))}
+                            </select>
+                            <label className="check-inline muted-xs">
+                              <input
+                                type="checkbox"
+                                checked={row.isOptional}
+                                onChange={(e) => patchBatchRow(row.id, { isOptional: e.target.checked }, "isOptional")}
+                              />
+                              <span>{lang === "zh" ? "可選" : "Optional"}</span>
+                            </label>
+                            <label className="check-inline muted-xs">
+                              <input
+                                type="checkbox"
+                                checked={row.asDraft}
+                                onChange={(e) => patchBatchRow(row.id, { asDraft: e.target.checked }, "asDraft")}
+                              />
+                              <span>{lang === "zh" ? "存草稿" : "Draft"}</span>
+                            </label>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <details className="card vis-sub-accordion">
+                <summary className="vis-sub-summary">
+                  <ChevronDownIcon size={14} className="vis-accordion-chevron" />
+                  <span>{lang === "zh" ? "進階：單檔即時檢查上傳（備用）" : "Advanced: Single-file upload (fallback)"}</span>
+                </summary>
+                <div className="vis-sub-body stack-sm">
+                  <h3 className="section-title-sm">{t.uploadZipTitle}</h3>
+                  <p className="muted-note">{t.uploadZipHint}</p>
 
               <div className="field-grid-2">
                 <div className="field">
@@ -2893,8 +3750,17 @@ export function AdminDashboard({
                   </div>
                 </div>
               )}
-            </section>
+                </div>
+              </details>
+            </div>
 
+            {/* Tab 3: External URL & Large File Background Import */}
+            <div
+              role="tabpanel"
+              aria-labelledby="add-tab-external"
+              hidden={addTab !== "external"}
+              className="stack-md"
+            >
             <section className="card stack-sm">
               <h2 className="section-title">{t.externalUrlTitle}</h2>
               <p className="muted-sm" style={{ margin: 0 }}>
@@ -3049,6 +3915,7 @@ export function AdminDashboard({
                 )}
               </form>
             </section>
+            </div>
           </div>
         )}
 
@@ -3293,189 +4160,46 @@ export function AdminDashboard({
               </details>
             </section>
 
-            <section className="card stack-sm">
-              <div className="section-toolbar">
-                <h2 className="section-title">
-                  {lang === "zh" ? "現有資源包與模組管理" : "Manage Existing Resource Packs & Mods"}
-                </h2>
-                {selectedRemoveCount > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger btn-nowrap"
-                    onClick={queueBatchRemovals}
-                  >
-                    <TrashIcon size={13} />
-                    <span>
-                      {t.deleteSelected} ({selectedRemoveCount})
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              <h3 className="section-title-sm">{t.tabRps}</h3>
-              {(pack?.resourcePacks || []).length === 0 ? (
-                <p className="muted-note">{t.noRpsYet}</p>
-              ) : (
-                <div className="member-list">
-                  {(pack?.resourcePacks || []).map((rp) => (
-                    <div key={rp.path} className="member-row">
-                      <label className="row-gap check-row-label">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selectedRemovePaths[rp.path])}
-                          onChange={(e) =>
-                            setSelectedRemovePaths((prev) => ({ ...prev, [rp.path]: e.target.checked }))
-                          }
-                        />
-                        <div className="min-w-0">
-                          <div className="row-gap wrap-row">
-                            <strong>{rp.name}</strong>
-                            <span className={`badge ${rp.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                              {rp.mode === "auto" ? t.rpAuto : t.rpOptional}
-                            </span>
-                            {rp.optional && (
-                              <span className="badge badge-optional-mod" title={rp.optionalDescription || undefined}>
-                                {t.optionalModBadge} ({rp.optionalDefault !== false ? "ON" : "OFF"})
-                              </span>
-                            )}
-                          </div>
-                          {isDevMode && (
-                            <div className="dev-meta-line mono break-word">
-                              {rp.path} · {rp.filename}
-                              {rp.optional ? ` · optional=true (default=${rp.optionalDefault !== false})` : ""}
-                            </div>
-                          )}
-                        </div>
-                      </label>
-                      <div className="row-gap wrap-row">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost btn-nowrap"
-                          onClick={() =>
-                            openDescModal({
-                              path: rp.path,
-                              name: rp.name,
-                              filename: rp.filename,
-                              kind: "resourcepack",
-                              modrinthProjectId: rp.modrinthProjectId,
-                              modrinthVersionId: rp.modrinthVersionId,
-                              descriptionZh: rp.descriptionZh,
-                              descriptionEn: rp.descriptionEn
-                            })
-                          }
-                        >
-                          <EditIcon size={13} />
-                          <span>{t.editDescBtn}</span>
-                        </button>
-                        {rp.isMetafile && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-secondary btn-nowrap"
-                            onClick={() => {
-                              setOptTarget({ path: rp.path, name: rp.name, kind: "resourcepack" });
-                              setOptEnabled(Boolean(rp.optional));
-                              setOptDefault(rp.optionalDefault !== false);
-                              setOptDesc(rp.optionalDescription || "");
-                            }}
-                          >
-                            <SlidersIcon size={13} />
-                            <span>{t.optionalSettingBtn}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-secondary btn-nowrap"
-                          onClick={() =>
-                            pushQueue([
-                              {
-                                op: "move_rp",
-                                from: rp.path,
-                                to_mode: rp.mode === "auto" ? "optional" : "auto",
-                                name: rp.name
-                              }
-                            ])
-                          }
-                        >
-                          ⇄ {rp.mode === "auto" ? t.moveToOptional : t.moveToAuto}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <hr className="divider" />
-              <h3 className="section-title-sm">{t.tabMods}</h3>
-              <div className="member-list">
-                {(pack?.mods || []).map((m) => (
-                  <div key={m.path} className="member-row">
-                    <label className="row-gap check-row-label">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedRemovePaths[m.path])}
-                        onChange={(e) =>
-                          setSelectedRemovePaths((prev) => ({ ...prev, [m.path]: e.target.checked }))
-                        }
-                      />
-                      <div className="min-w-0">
-                        <div className="row-gap wrap-row">
-                          <strong>{m.name}</strong>
-                          <span className={`badge ${m.side === "client" ? "badge-client" : "badge-both"}`}>
-                            {m.side === "client" ? t.sideClient : t.sideBoth}
-                          </span>
-                          {m.side === "client" && m.optional && (
-                            <span className="badge badge-optional-mod">{t.optionalModBadge}</span>
-                          )}
-                        </div>
-                        <div className="muted-sm">{m.versionLabel}</div>
-                        {isDevMode && (
-                          <div className="dev-meta-line mono break-word">
-                            {m.path} · side=&quot;{m.side}&quot; · {m.filename}
-                            {m.optional ? ` · optional=true (default=${m.optionalDefault !== false})` : ""}
-                          </div>
-                        )}
-                      </div>
-                    </label>
-                    <div className="row-gap wrap-row">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost btn-nowrap"
-                        onClick={() =>
-                          openDescModal({
-                            path: m.path,
-                            name: m.name,
-                            filename: m.filename,
-                            kind: "mod",
-                            modrinthProjectId: m.modrinthProjectId,
-                            modrinthVersionId: m.modrinthVersionId,
-                            descriptionZh: m.descriptionZh,
-                            descriptionEn: m.descriptionEn
-                          })
-                        }
-                      >
-                        <EditIcon size={13} />
-                        <span>{t.editDescBtn}</span>
-                      </button>
-                      {m.side === "client" && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-secondary btn-nowrap"
-                          onClick={() => {
-                            setOptTarget({ path: m.path, name: m.name, kind: "mod", side: m.side });
-                            setOptEnabled(Boolean(m.optional));
-                            setOptDefault(m.optionalDefault !== false);
-                            setOptDesc(m.optionalDescription || "");
-                          }}
-                        >
-                          <SlidersIcon size={13} />
-                          <span>{t.optionalSettingBtn}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
+            <AdminVisibilityPanel
+              mode="items_only"
+              lang={lang}
+              isOwner={isOwner}
+              users={users}
+              isOffline={isOffline}
+              isPreviewing={isPreviewing}
+              onlineSyncVersion={onlineSyncVersion}
+              pack={pack}
+              isDevMode={isDevMode}
+              selectedRemovePaths={selectedRemovePaths}
+              onToggleRemovePath={(itemPath, checked) =>
+                setSelectedRemovePaths((prev) => ({ ...prev, [itemPath]: checked }))
+              }
+              onBatchRemove={queueBatchRemovals}
+              onEditDesc={(target) => openDescModal(target)}
+              onEditOptional={(target) => {
+                setOptTarget({
+                  path: target.path,
+                  name: target.name,
+                  kind: target.kind,
+                  side: target.side
+                });
+                setOptEnabled(Boolean(target.optional));
+                setOptDefault(target.optionalDefault !== false);
+                setOptDesc(target.optionalDescription || "");
+              }}
+              onMoveRpMode={(rp) =>
+                pushQueue([
+                  {
+                    op: "move_rp",
+                    from: rp.path,
+                    to_mode: rp.mode === "auto" ? "optional" : "auto",
+                    name: rp.name
+                  }
+                ])
+              }
+              onToast={onToast}
+              onVisibilityChanged={onRefreshAll}
+            />
           </div>
         )}
 
@@ -3750,8 +4474,8 @@ export function AdminDashboard({
               <label className="field">
                 <span>
                   {lang === "zh"
-                    ? "主連線位址（可留空；留空時首頁顯示「連線位址維護中／暫未開放」）"
-                    : 'Primary Server Address (optional; leave blank to show "Under Maintenance / Unavailable")'}
+                    ? "主連線位址（可留空；留空時首頁顯示「管理員尚未設定主連線位址」）"
+                    : 'Primary Server Address (optional; leave blank to show "Server address has not been configured yet.")'}
                 </span>
                 <input
                   className="input mono"
@@ -3858,6 +4582,8 @@ export function AdminDashboard({
         {/* 5c. Page & Section Visibility Settings */}
         {subTab === "visibility" && (
           <AdminVisibilityPanel
+            mode="sections_only"
+            onGoManageItems={() => setSubTab("manage")}
             lang={lang}
             isOwner={isOwner}
             users={users}

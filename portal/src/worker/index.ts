@@ -6,6 +6,8 @@ import type {
   DraftExpireAction,
   DraftSourceType,
   DraftVisibility,
+  BatchModrinthLookupHit,
+  PackCategory,
   PackSortMode,
   PortalConfig,
   PublicUser,
@@ -106,6 +108,8 @@ import {
   getPackDisplaySettings,
   getVisibilityRules,
   isVisibilitySectionKey,
+  sanitizeItemCategories,
+  sanitizePackCategories,
   savePackDisplaySettings,
   updatePackItemVisibilityRule,
   updateVisibilityRule,
@@ -845,6 +849,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         visibility: { mods: modsVis, resourcepacks: rpVis },
         sortMode: displaySettings.sortMode,
         mergeAdjacentLocked: displaySettings.mergeAdjacentLocked,
+        categories: displaySettings.categories,
         displayEntries: {
           mods: modBuilt.displayEntries,
           resourcePacks: rpBuilt.displayEntries
@@ -856,7 +861,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       });
     }
 
-    // 3b. RBAC + Visibility-filtered Server Connection Info (zero real address/note/helperUrl if masked or unauthorized)
+    // 3b. Visibility-driven Server Connection Info (zero real address/note/helperUrl if masked)
     if (path === "/api/server-info" && method === "GET") {
       const [realUser, rules] = await Promise.all([
         resolveSessionUser(request, env),
@@ -869,13 +874,6 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       }
 
       const conn = await getServerConnection(env.PORTAL_KV);
-      if (!isVerifiedMember(user)) {
-        const redacted: ServerConnectionResponse = {
-          authorized: false,
-          hasAddress: Boolean(conn.address)
-        };
-        return json(redacted);
-      }
       const full: ServerConnectionResponse = {
         authorized: true,
         hasAddress: Boolean(conn.address),
@@ -1517,6 +1515,103 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       }
 
       // Admin/Owner: pre-upload SHA-512 fingerprint & name/version lookup on Modrinth
+      if (path === "/api/admin/modrinth-lookup-batch" && method === "POST") {
+        const body = await readJsonBody<{ hashes?: unknown }>(request);
+        if (!body || !Array.isArray(body.hashes)) {
+          return json({ error: "請提供 SHA-512 陣列 / Please provide a hashes array." }, 400);
+        }
+        const hashes = Array.from(
+          new Set(
+            body.hashes
+              .map((h) => (typeof h === "string" ? h.trim().toLowerCase() : ""))
+              .filter((h) => /^[a-f0-9]{128}$/.test(h))
+          )
+        ).slice(0, 100);
+        if (hashes.length === 0) {
+          return json({ matches: {} });
+        }
+
+        const mrHeaders = {
+          "Content-Type": "application/json",
+          "User-Agent": "JustinTse257MTR-Portal/1.6.0 (github.com/JustinTse257/JustinTse257MTR)"
+        };
+        const vfRes = await fetch("https://api.modrinth.com/v2/version_files", {
+          method: "POST",
+          headers: mrHeaders,
+          body: JSON.stringify({ hashes, algorithm: "sha512" })
+        });
+        if (!vfRes.ok) {
+          return json(
+            { error: `Modrinth 批次反查失敗 (HTTP ${vfRes.status}) / Modrinth batch lookup failed.` },
+            502
+          );
+        }
+        const vfMap = (await vfRes.json()) as Record<
+          string,
+          {
+            id: string;
+            project_id: string;
+            version_number: string;
+            game_versions?: string[];
+            files?: Array<{ url: string; filename: string; primary?: boolean }>;
+          }
+        >;
+
+        const projectIds = Array.from(
+          new Set(
+            Object.values(vfMap || {})
+              .map((v) => v?.project_id)
+              .filter((id): id is string => typeof id === "string" && id.length > 0)
+          )
+        );
+        const projectMap = new Map<string, { title: string; slug?: string; categories?: string[]; project_type?: string }>();
+        if (projectIds.length > 0) {
+          try {
+            const pRes = await fetch(
+              `https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(projectIds))}`,
+              { headers: { "User-Agent": mrHeaders["User-Agent"] } }
+            );
+            if (pRes.ok) {
+              const pList = (await pRes.json()) as Array<{
+                id: string;
+                title: string;
+                slug?: string;
+                categories?: string[];
+                project_type?: string;
+              }>;
+              for (const p of pList || []) {
+                if (p?.id) projectMap.set(p.id, p);
+              }
+            }
+          } catch {
+            // Project enrichment is best-effort
+          }
+        }
+
+        const matches: Record<string, BatchModrinthLookupHit> = {};
+        for (const [hashKey, ver] of Object.entries(vfMap || {})) {
+          if (!ver || !ver.project_id) continue;
+          const file = ver.files?.find((f) => f.primary) || ver.files?.[0];
+          if (!file?.url) continue;
+          const proj = projectMap.get(ver.project_id);
+          const pType = proj?.project_type === "resourcepack" ? "resourcepack" : "mod";
+          const slugOrId = proj?.slug || ver.project_id;
+          matches[hashKey.toLowerCase()] = {
+            projectId: ver.project_id,
+            projectTitle: proj?.title || slugOrId,
+            projectSlug: proj?.slug,
+            versionId: ver.id,
+            versionNumber: ver.version_number || "",
+            filename: file.filename || "",
+            downloadUrl: file.url,
+            pageUrl: `https://modrinth.com/${pType}/${slugOrId}/version/${ver.id}`,
+            categories: proj?.categories || [],
+            gameVersions: ver.game_versions || []
+          };
+        }
+        return json({ matches });
+      }
+
       if (path === "/api/admin/modrinth-lookup" && method === "POST") {
         const body = await readJsonBody<{
           sha512?: string;
@@ -1986,7 +2081,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         });
       }
 
-      // Admin/Owner: Per-Item Pack Visibility, Sorting Mode & Merge Adjacent Locked
+      // Admin/Owner: Per-Item Pack Visibility, Sorting Mode, Categories & Merge Adjacent Locked
       if (path === "/api/admin/pack-display" && method === "GET") {
         const [inventory, settings, allUsers] = await Promise.all([
           getPackInventory(env, false),
@@ -2007,6 +2102,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked: settings.mergeAdjacentLocked,
           mergedLockedTemplateZh: settings.mergedLockedTemplateZh,
           mergedLockedTemplateEn: settings.mergedLockedTemplateEn,
+          categories: sanitizePackCategories(settings.categories),
           items,
           isOwner: isOwner(user)
         });
@@ -2020,13 +2116,18 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked?: boolean;
           mergedLockedTemplateZh?: string;
           mergedLockedTemplateEn?: string;
+          categories?: PackCategory[];
+          itemCategories?: Record<string, string>;
         }>(request);
         if (!body || typeof body !== "object") {
           return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
         }
         const current = await getPackDisplaySettings(env.PORTAL_KV);
         const nextSortMode: PackSortMode =
-          body.sortMode === "name_asc" || body.sortMode === "custom" || body.sortMode === "default"
+          body.sortMode === "name_asc" ||
+          body.sortMode === "custom" ||
+          body.sortMode === "category" ||
+          body.sortMode === "default"
             ? body.sortMode
             : current.sortMode;
         const cleanPaths = (arr?: string[]) =>
@@ -2047,6 +2148,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           body.mergedLockedTemplateEn !== undefined
             ? String(body.mergedLockedTemplateEn).trim().slice(0, 120) || "{count} items in preparation"
             : current.mergedLockedTemplateEn || "{count} items in preparation";
+        const nextCategories =
+          body.categories !== undefined
+            ? sanitizePackCategories(body.categories)
+            : sanitizePackCategories(current.categories);
+        const validCatIds = new Set(nextCategories.map((c) => c.id));
+        const rawItemCats = body.itemCategories !== undefined ? body.itemCategories : current.itemCategories;
+        const nextItemCategories = sanitizeItemCategories(rawItemCats, validCatIds);
         const nextSettings = {
           ...current,
           sortMode: nextSortMode,
@@ -2055,15 +2163,21 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           mergeAdjacentLocked:
             body.mergeAdjacentLocked !== undefined ? Boolean(body.mergeAdjacentLocked) : current.mergeAdjacentLocked,
           mergedLockedTemplateZh: nextTemplateZh,
-          mergedLockedTemplateEn: nextTemplateEn
+          mergedLockedTemplateEn: nextTemplateEn,
+          categories: nextCategories,
+          itemCategories: nextItemCategories
         };
         await savePackDisplaySettings(env.PORTAL_KV, nextSettings);
 
         await recordAuditAndNotify(env, ctx, user, {
           action: "visibility_update",
-          summaryZh: `更新清單排列與合併設定（${nextSortMode}，合併相鄰鎖定：${nextSettings.mergeAdjacentLocked ? "開" : "關"}）`,
-          summaryEn: `Updated pack display settings (${nextSortMode}, merge locked: ${nextSettings.mergeAdjacentLocked})`,
-          details: { sortMode: nextSortMode, mergeAdjacentLocked: nextSettings.mergeAdjacentLocked },
+          summaryZh: `更新清單排列與類別設定（${nextSortMode}，合併相鄰鎖定：${nextSettings.mergeAdjacentLocked ? "開" : "關"}，類別數：${nextCategories.length}）`,
+          summaryEn: `Updated pack display settings (${nextSortMode}, merge locked: ${nextSettings.mergeAdjacentLocked}, categories: ${nextCategories.length})`,
+          details: {
+            sortMode: nextSortMode,
+            mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
+            categoryCount: nextCategories.length
+          },
           ownerOnly: false
         });
 
@@ -2075,13 +2189,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
             customOrderRps: nextSettings.customOrderRps,
             mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
             mergedLockedTemplateZh: nextSettings.mergedLockedTemplateZh,
-            mergedLockedTemplateEn: nextSettings.mergedLockedTemplateEn
+            mergedLockedTemplateEn: nextSettings.mergedLockedTemplateEn,
+            categories: nextSettings.categories
           }
         });
       }
 
       if (path === "/api/admin/pack-display/items" && (method === "PUT" || method === "PATCH")) {
-        const body = await readJsonBody<{ path?: string } & VisibilityRulePatch>(request);
+        const body = await readJsonBody<{ path?: string; categoryId?: string | null } & VisibilityRulePatch>(request);
         if (!body || typeof body.path !== "string" || !body.path.trim()) {
           return json({ error: "請提供項目 path / Item path is required." }, 400);
         }
@@ -2112,6 +2227,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
 
         return json({
           ok: true,
+          categories: sanitizePackCategories(res.settings.categories),
           items: buildAdminPackItemEntries(
             inventory.mods,
             inventory.resourcePacks,

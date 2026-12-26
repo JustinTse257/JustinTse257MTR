@@ -20,7 +20,6 @@ import {
   ExternalLinkIcon,
   HelpCircleIcon,
   InfoTipIcon,
-  LockIcon,
   RefreshIcon,
   ServerIcon,
   WindowsIcon
@@ -37,6 +36,7 @@ interface PublicHomeProps {
   visibility?: VisibilityMap;
   loading: boolean;
   isOffline?: boolean;
+  isPreviewing?: boolean;
   onRefresh: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
   onGoSuggestions: () => void;
@@ -52,6 +52,7 @@ export function PublicHome({
   visibility,
   loading,
   isOffline = false,
+  isPreviewing = false,
   onRefresh,
   onOpenAuth,
   onGoSuggestions,
@@ -167,7 +168,6 @@ export function PublicHome({
     { q: t.faqQ4, a: t.faqA4 }
   ];
 
-  const isVerified = Boolean(user && (user.role === "owner" || user.role === "admin" || user.status === "approved"));
   const serverNote =
     lang === "zh"
       ? serverInfo?.noteZh || serverInfo?.noteEn || ""
@@ -175,7 +175,7 @@ export function PublicHome({
 
   return (
     <div className="stack-lg">
-      {/* Server Connection Address Card (Visibility + RBAC filtered on backend) */}
+      {/* Server Connection Address Card (Visibility-driven single source of truth) */}
       {!isServerHidden && (
         <section className="card server-addr-card">
           <div className="server-addr-head">
@@ -191,47 +191,40 @@ export function PublicHome({
           </div>
 
           {serverVis && !serverVis.visible && serverVis.displayMode === "notice" ? (
-            <VisibilityNoticeOverlay
-              lang={lang}
-              messageZh={serverVis.messageZh}
-              messageEn={serverVis.messageEn}
-              variant="card"
-            />
-          ) : !user ? (
-            <div className="server-addr-locked">
-              <div className="server-addr-locked-copy">
-                <LockIcon size={15} />
-                <span>
-                  {lang === "zh"
-                    ? "登入並通過審核後即可查看伺服器連線位址"
-                    : "Sign in and get approved to view the server connection address."}
-                </span>
-              </div>
-              <div className="row-gap wrap-row">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary btn-nowrap"
-                  onClick={() => onOpenAuth("login")}
-                >
-                  {t.authTabLogin}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary btn-nowrap"
-                  onClick={() => onOpenAuth("register")}
-                >
-                  {t.authTabRegister}
-                </button>
-              </div>
-            </div>
-          ) : !isVerified ? (
-            <div className="server-addr-pending">
-              <ClockIcon size={15} />
-              <span>
-                {lang === "zh"
-                  ? "待管理員批核後顯示連線位址（你現已可先於下方安裝及同步模組）"
-                  : "Server address will appear once an admin approves your account (you can already install & sync mods below)."}
-              </span>
+            <div className="stack-sm">
+              <VisibilityNoticeOverlay
+                lang={lang}
+                messageZh={serverVis.messageZh}
+                messageEn={serverVis.messageEn}
+                variant="card"
+              />
+              {!user && (
+                <div className="row-gap wrap-row center-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary btn-nowrap"
+                    disabled={isOffline || isPreviewing}
+                    title={isPreviewing ? (lang === "zh" ? "預覽視角為唯讀模式" : "Read-only in preview mode") : undefined}
+                    onClick={() => onOpenAuth("login")}
+                  >
+                    {t.authTabLogin}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    disabled={isOffline || isPreviewing}
+                    title={isPreviewing ? (lang === "zh" ? "預覽視角為唯讀模式" : "Read-only in preview mode") : undefined}
+                    onClick={() => onOpenAuth("register")}
+                  >
+                    {t.authTabRegister}
+                  </button>
+                  {isPreviewing && (
+                    <span className="muted-xs">
+                      {lang === "zh" ? "（預覽視角中，登入／註冊已停用）" : "(Auth disabled during View As preview)"}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="stack-sm">
@@ -362,43 +355,13 @@ export function PublicHome({
                 </button>
               </div>
 
-              {!user ? (
-                <div className="install-gate">
-                  <div className="install-gate-copy">
-                    <div className="install-gate-title-row">
-                      <LockIcon size={16} className="install-gate-icon" />
-                      <strong>{t.installGateTitle}</strong>
-                    </div>
-                    <p className="muted-note">{t.installGateDesc}</p>
-                  </div>
-                  <div className="row-gap wrap-row">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm btn-nowrap"
-                      disabled={isOffline}
-                      onClick={() => onOpenAuth("login")}
-                    >
-                      {t.authTabLogin}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm btn-nowrap"
-                      disabled={isOffline}
-                      onClick={() => onOpenAuth("register")}
-                    >
-                      {t.authTabRegister}
-                    </button>
-                  </div>
+              {user?.status === "pending" && (
+                <div className="install-pending-bar">
+                  <ClockIcon size={14} />
+                  <span>{t.installPendingNote}</span>
                 </div>
-              ) : (
-                <>
-                  {user.status === "pending" && (
-                    <div className="install-pending-bar">
-                      <ClockIcon size={14} />
-                      <span>{t.installPendingNote}</span>
-                    </div>
-                  )}
-                  <div className="install-grid">
+              )}
+              <div className="install-grid">
                     <div className="cmd-card">
                       <div className="cmd-header">
                         <span className="cmd-title">
@@ -459,8 +422,6 @@ export function PublicHome({
                       </details>
                     </div>
                   </div>
-                </>
-              )}
             </>
           )}
         </section>
@@ -637,6 +598,16 @@ export function PublicHome({
                     });
                   }
                   return entries.map((entry) => {
+                    if (entry.kind === "category_header") {
+                      return (
+                        <div key={entry.token} className="item-category-header" role="heading" aria-level={3}>
+                          <span className="item-category-title">
+                            {lang === "zh" ? entry.nameZh : entry.nameEn}
+                          </span>
+                          <span className="badge badge-neutral">{entry.count}</span>
+                        </div>
+                      );
+                    }
                     if (entry.kind === "locked_group") {
                       return (
                         <article key={entry.token} className="item-card item-card-locked-merged" aria-label={lang === "zh" ? `${entry.count} 個籌備中項目` : `${entry.count} items in preparation`}>
@@ -812,6 +783,16 @@ export function PublicHome({
                   });
                 }
                 return entries.map((entry) => {
+                  if (entry.kind === "category_header") {
+                    return (
+                      <div key={entry.token} className="item-category-header" role="heading" aria-level={3}>
+                        <span className="item-category-title">
+                          {lang === "zh" ? entry.nameZh : entry.nameEn}
+                        </span>
+                        <span className="badge badge-neutral">{entry.count}</span>
+                      </div>
+                    );
+                  }
                   if (entry.kind === "locked_group") {
                     return (
                       <article key={entry.token} className="item-card item-card-locked-merged" aria-label={lang === "zh" ? `${entry.count} 個籌備中項目` : `${entry.count} items in preparation`}>

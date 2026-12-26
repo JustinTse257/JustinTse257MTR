@@ -13,6 +13,8 @@ import type {
 import {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_PACK_CATEGORIES,
+  DEFAULT_SERVER_CONN_ROLE_MESSAGES,
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 } from "../shared/visibilityDefaults";
@@ -21,6 +23,8 @@ import type { StoredUserRecord } from "./types";
 export {
   ADMIN_MANAGEABLE_ROLES,
   ALL_VISIBILITY_ROLES,
+  DEFAULT_PACK_CATEGORIES,
+  DEFAULT_SERVER_CONN_ROLE_MESSAGES,
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 };
@@ -33,6 +37,22 @@ export function isVisibilitySectionKey(raw: string): raw is VisibilitySectionKey
 
 export function createDefaultVisibilityRule(section: VisibilitySectionKey): VisibilityRuleRecord {
   const msg = DEFAULT_VISIBILITY_MESSAGES[section];
+  if (section === "server_connection") {
+    return {
+      section,
+      enabled: true,
+      displayMode: "notice",
+      messageZh: msg.zh,
+      messageEn: msg.en,
+      roleMessages: {
+        guest: { ...DEFAULT_SERVER_CONN_ROLE_MESSAGES.guest },
+        pending: { ...DEFAULT_SERVER_CONN_ROLE_MESSAGES.pending }
+      },
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: []
+    };
+  }
   return {
     section,
     enabled: false,
@@ -620,6 +640,7 @@ export async function updateVisibilityRule(
 
 import type {
   AdminPackItemVisibilityEntry,
+  PackCategory,
   PackDisplayEntry,
   PackDisplaySettings,
   PackItemVisibilityRule,
@@ -649,6 +670,57 @@ export function formatMergedLockedText(template: string | undefined, count: numb
   return clean;
 }
 
+export function cloneDefaultPackCategories(): PackCategory[] {
+  return DEFAULT_PACK_CATEGORIES.map((c, idx) => ({ ...c, order: idx }));
+}
+
+export function sanitizePackCategories(raw: unknown): PackCategory[] {
+  if (!Array.isArray(raw)) return cloneDefaultPackCategories();
+  const seen = new Set<string>();
+  const out: PackCategory[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Partial<PackCategory>;
+    const rawId = typeof obj.id === "string" ? obj.id.trim().toLowerCase() : "";
+    const id = rawId.replace(/[^a-z0-9_-]/g, "").slice(0, 48);
+    if (!id || id === "__uncategorized__" || seen.has(id)) continue;
+    const nameZh = typeof obj.nameZh === "string" ? obj.nameZh.trim().slice(0, 40) : "";
+    const nameEn = typeof obj.nameEn === "string" ? obj.nameEn.trim().slice(0, 40) : "";
+    if (!nameZh && !nameEn) continue;
+    seen.add(id);
+    out.push({
+      id,
+      nameZh: nameZh || nameEn,
+      nameEn: nameEn || nameZh,
+      order: typeof obj.order === "number" && Number.isFinite(obj.order) ? obj.order : out.length
+    });
+  }
+  out.sort((a, b) => a.order - b.order);
+  return out.map((c, idx) => ({ ...c, order: idx })).slice(0, 40);
+}
+
+export function sanitizeItemCategories(
+  raw: unknown,
+  validCategoryIds: Set<string>
+): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = k.trim();
+    const cleanCat = typeof v === "string" ? v.trim().toLowerCase() : "";
+    if (
+      cleanKey &&
+      cleanKey.length <= 240 &&
+      !cleanKey.includes("..") &&
+      cleanCat &&
+      validCategoryIds.has(cleanCat)
+    ) {
+      out[cleanKey] = cleanCat;
+    }
+  }
+  return out;
+}
+
 export function createDefaultPackDisplaySettings(): PackDisplaySettings {
   return {
     sortMode: "default",
@@ -657,6 +729,8 @@ export function createDefaultPackDisplaySettings(): PackDisplaySettings {
     mergeAdjacentLocked: true,
     mergedLockedTemplateZh: DEFAULT_MERGED_LOCKED_TEMPLATE_ZH,
     mergedLockedTemplateEn: DEFAULT_MERGED_LOCKED_TEMPLATE_EN,
+    categories: cloneDefaultPackCategories(),
+    itemCategories: {},
     items: {}
   };
 }
@@ -720,7 +794,9 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
     const parsed = JSON.parse(raw) as Partial<PackDisplaySettings>;
     if (!parsed || typeof parsed !== "object") return defaults;
     const sortMode: PackSortMode =
-      parsed.sortMode === "name_asc" || parsed.sortMode === "custom" ? parsed.sortMode : "default";
+      parsed.sortMode === "name_asc" || parsed.sortMode === "custom" || parsed.sortMode === "category"
+        ? parsed.sortMode
+        : "default";
     const items: Record<string, PackItemVisibilityRule> = {};
     if (parsed.items && typeof parsed.items === "object") {
       for (const [key, val] of Object.entries(parsed.items)) {
@@ -738,6 +814,9 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       typeof parsed.mergedLockedTemplateEn === "string" && parsed.mergedLockedTemplateEn.trim()
         ? parsed.mergedLockedTemplateEn.trim().slice(0, 120)
         : DEFAULT_MERGED_LOCKED_TEMPLATE_EN;
+    const categories = sanitizePackCategories(parsed.categories);
+    const validCatIds = new Set(categories.map((c) => c.id));
+    const itemCategories = sanitizeItemCategories(parsed.itemCategories, validCatIds);
     return {
       sortMode,
       customOrderMods: sanitizePathList(parsed.customOrderMods),
@@ -745,6 +824,8 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       mergeAdjacentLocked: parsed.mergeAdjacentLocked !== false,
       mergedLockedTemplateZh,
       mergedLockedTemplateEn,
+      categories,
+      itemCategories,
       items
     };
   } catch {
@@ -914,61 +995,137 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     bucket.sort(cmpDefault);
   }
 
+  const categories = sanitizePackCategories(settings.categories);
+  const itemCategories = settings.itemCategories || {};
+  const validCatIds = new Set(categories.map((c) => c.id));
+
   const visibleItems: T[] = [];
   for (const b of bucket) {
-    if (b.rawItem) visibleItems.push(b.rawItem);
+    if (b.rawItem) {
+      const catId = itemCategories[b.rawItem.path];
+      const enriched = catId && validCatIds.has(catId) ? ({ ...b.rawItem, categoryId: catId } as T) : b.rawItem;
+      visibleItems.push(enriched);
+      b.entry = { kind: "item", item: enriched };
+      b.rawItem = enriched;
+    }
   }
 
-  if (!settings.mergeAdjacentLocked) {
+  const formatLockedRuns = (list: PackDisplayEntry<T>[]): PackDisplayEntry<T>[] => {
+    if (!settings.mergeAdjacentLocked) return list;
+    const merged: PackDisplayEntry<T>[] = [];
+    let pendingLocks: Array<Extract<PackDisplayEntry<T>, { kind: "locked" }>> = [];
+    let groupSeq = 0;
+
+    const flushLocks = () => {
+      if (pendingLocks.length === 0) return;
+      if (pendingLocks.length === 1) {
+        merged.push(pendingLocks[0]);
+      } else {
+        groupSeq += 1;
+        const count = pendingLocks.length;
+        merged.push({
+          kind: "locked_group",
+          token: `locked-group-${kind}-${groupSeq}`,
+          count,
+          messageZh: formatMergedLockedText(
+            settings.mergedLockedTemplateZh,
+            count,
+            DEFAULT_MERGED_LOCKED_TEMPLATE_ZH
+          ),
+          messageEn: formatMergedLockedText(
+            settings.mergedLockedTemplateEn,
+            count,
+            DEFAULT_MERGED_LOCKED_TEMPLATE_EN
+          )
+        });
+      }
+      pendingLocks = [];
+    };
+
+    for (const entry of list) {
+      if (entry.kind === "locked") {
+        pendingLocks.push(entry);
+      } else {
+        flushLocks();
+        merged.push(entry);
+      }
+    }
+    flushLocks();
+    return merged;
+  };
+
+  if (settings.sortMode === "category") {
+    const groupedVisible = new Map<string, InternalEntry[]>();
+    const uncategorized: InternalEntry[] = [];
+    const lockedEntries: InternalEntry[] = [];
+
+    for (const b of bucket) {
+      if (b.isLocked) {
+        // Keep locked & teaser slots strictly at the end without disclosing private category/name hints
+        lockedEntries.push(b);
+        continue;
+      }
+      const catId = b.rawItem?.categoryId;
+      if (catId && validCatIds.has(catId)) {
+        const list = groupedVisible.get(catId) || [];
+        list.push(b);
+        groupedVisible.set(catId, list);
+      } else {
+        uncategorized.push(b);
+      }
+    }
+
+    const assembled: PackDisplayEntry<T>[] = [];
+    const orderedVisibleItems: T[] = [];
+    let hasCategorized = false;
+
+    for (const cat of categories) {
+      const list = groupedVisible.get(cat.id);
+      if (!list || list.length === 0) continue; // Never render empty categories
+      hasCategorized = true;
+      list.sort(cmpDefault);
+      assembled.push({
+        kind: "category_header",
+        token: `cat-${kind}-${cat.id}`,
+        categoryId: cat.id,
+        nameZh: cat.nameZh,
+        nameEn: cat.nameEn,
+        count: list.length
+      });
+      for (const e of list) {
+        if (e.rawItem) orderedVisibleItems.push(e.rawItem);
+        assembled.push(e.entry);
+      }
+    }
+
+    if (uncategorized.length > 0) {
+      uncategorized.sort(cmpDefault);
+      if (hasCategorized) {
+        assembled.push({
+          kind: "category_header",
+          token: `cat-${kind}-__uncategorized__`,
+          categoryId: "__uncategorized__",
+          nameZh: "其他／未分類",
+          nameEn: "Other / Uncategorized",
+          count: uncategorized.length
+        });
+      }
+      for (const e of uncategorized) {
+        if (e.rawItem) orderedVisibleItems.push(e.rawItem);
+        assembled.push(e.entry);
+      }
+    }
+
+    const trailingLocked = formatLockedRuns(lockedEntries.map((e) => e.entry));
     return {
-      visibleItems,
-      displayEntries: bucket.map((b) => b.entry)
+      visibleItems: orderedVisibleItems,
+      displayEntries: [...assembled, ...trailingLocked]
     };
   }
 
-  const merged: PackDisplayEntry<T>[] = [];
-  let pendingLocks: Array<Extract<PackDisplayEntry<T>, { kind: "locked" }>> = [];
-  let groupSeq = 0;
-
-  const flushLocks = () => {
-    if (pendingLocks.length === 0) return;
-    if (pendingLocks.length === 1) {
-      merged.push(pendingLocks[0]);
-    } else {
-      groupSeq += 1;
-      const count = pendingLocks.length;
-      merged.push({
-        kind: "locked_group",
-        token: `locked-group-${kind}-${groupSeq}`,
-        count,
-        messageZh: formatMergedLockedText(
-          settings.mergedLockedTemplateZh,
-          count,
-          DEFAULT_MERGED_LOCKED_TEMPLATE_ZH
-        ),
-        messageEn: formatMergedLockedText(
-          settings.mergedLockedTemplateEn,
-          count,
-          DEFAULT_MERGED_LOCKED_TEMPLATE_EN
-        )
-      });
-    }
-    pendingLocks = [];
-  };
-
-  for (const b of bucket) {
-    if (b.entry.kind === "locked") {
-      pendingLocks.push(b.entry);
-    } else {
-      flushLocks();
-      merged.push(b.entry);
-    }
-  }
-  flushLocks();
-
   return {
     visibleItems,
-    displayEntries: merged
+    displayEntries: formatLockedRuns(bucket.map((b) => b.entry))
   };
 }
 
@@ -985,26 +1142,39 @@ export function buildAdminPackItemEntries(
     if (u.role === "admin") staffIds.add(u.id);
   }
 
+  const categories = sanitizePackCategories(settings.categories);
+  const validCatIds = new Set(categories.map((c) => c.id));
+  const itemCategories = settings.itemCategories || {};
+
   const allSource: Array<{
     path: string;
     name: string;
     kind: "mod" | "resourcepack";
     side?: "both" | "client" | "server";
     optional?: boolean;
+    categoryId?: string;
   }> = [
-    ...mods.map((m) => ({
-      path: m.path,
-      name: m.name,
-      kind: "mod" as const,
-      side: m.side,
-      optional: m.optional
-    })),
-    ...rps.map((r) => ({
-      path: r.path,
-      name: r.name,
-      kind: "resourcepack" as const,
-      optional: r.optional
-    }))
+    ...mods.map((m) => {
+      const catId = itemCategories[m.path];
+      return {
+        path: m.path,
+        name: m.name,
+        kind: "mod" as const,
+        side: m.side,
+        optional: m.optional,
+        categoryId: catId && validCatIds.has(catId) ? catId : ""
+      };
+    }),
+    ...rps.map((r) => {
+      const catId = itemCategories[r.path];
+      return {
+        path: r.path,
+        name: r.name,
+        kind: "resourcepack" as const,
+        optional: r.optional,
+        categoryId: catId && validCatIds.has(catId) ? catId : ""
+      };
+    })
   ];
 
   const out: AdminPackItemVisibilityEntry[] = [];
@@ -1074,7 +1244,7 @@ export function buildAdminPackItemEntries(
 export async function updatePackItemVisibilityRule(
   kv: KVNamespace,
   itemPath: string,
-  patch: VisibilityRulePatch,
+  patch: VisibilityRulePatch & { categoryId?: string | null },
   actor: PublicUser,
   allUsers: StoredUserRecord[]
 ): Promise<
@@ -1239,8 +1409,20 @@ export async function updatePackItemVisibilityRule(
     updatedBy: actor.displayName
   };
 
+  const validCatIds = new Set(sanitizePackCategories(settings.categories).map((c) => c.id));
+  const nextItemCategories: Record<string, string> = { ...(settings.itemCategories || {}) };
+  if (patch.categoryId !== undefined) {
+    const cleanCat = typeof patch.categoryId === "string" ? patch.categoryId.trim().toLowerCase() : "";
+    if (!cleanCat) {
+      delete nextItemCategories[cleanPath];
+    } else if (validCatIds.has(cleanCat)) {
+      nextItemCategories[cleanPath] = cleanCat;
+    }
+  }
+
   const nextSettings: PackDisplaySettings = {
     ...settings,
+    itemCategories: nextItemCategories,
     items: {
       ...settings.items,
       [cleanPath]: updatedRule
