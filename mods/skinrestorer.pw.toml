@@ -1,0 +1,13 @@
+name = "Skin Restorer"
+filename = "skinrestorer-2.11.1+1.19.4-fabric.jar"
+side = "server"
+
+[download]
+url = "https://cdn.modrinth.com/data/ghrZDhGW/versions/j6B56xN4/skinrestorer-2.11.1%2B1.19.4-fabric.jar"
+hash-format = "sha512"
+hash = "b9080c47327a1773fe16a343e22f3db6f95f81e807c072eb91e98cdd06dabfa313a0166028cad97899b9702a1600c9d0ebf4873324085377f9bd364ac0571a0d"
+
+[update]
+[update.modrinth]
+mod-id = "ghrZDhGW"
+version = "j6B56xN4"

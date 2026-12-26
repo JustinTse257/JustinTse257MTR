@@ -1,0 +1,13 @@
+name = "Supereme Back"
+filename = "superemeback-2.4.jar"
+side = "server"
+
+[download]
+url = "https://cdn.modrinth.com/data/pzE8fYLv/versions/RDzbdses/superemeback-2.4.jar"
+hash-format = "sha512"
+hash = "09f4a469dc2abe365cbf380168d02d9bf7c7e2ee543cded7693d9b6fb77addae65511517471a4d3936f780dece3276468c9257724c2b6564c47bfad4d5aa7cfe"
+
+[update]
+[update.modrinth]
+mod-id = "pzE8fYLv"
+version = "RDzbdses"

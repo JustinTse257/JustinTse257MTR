@@ -1,6 +1,10 @@
 hash-format = "sha256"
 
 [[files]]
+file = "install-linux.sh"
+hash = "fa90e8e22dbad1a20f81a329b1eecbeb3db8a93ac2faec7b734a34145565dd58"
+
+[[files]]
 file = "mods/architectury-api.pw.toml"
 hash = "34c16397b25b263eb55435eaf1ae758d6747da76fb7319734df0f92725c165cc"
 metafile = true
@@ -18,6 +22,21 @@ metafile = true
 [[files]]
 file = "mods/jcm.pw.toml"
 hash = "98c4caa6dc11b2a676875ddf67e1dcc76dd7a2d7a0a1ebe8bf42f1e17be6a1e6"
+metafile = true
+
+[[files]]
+file = "mods/krypton.pw.toml"
+hash = "9dd2808f043c1fb8dfcf699174790d6f082b6d56aff1fe4573927d8a722931bb"
+metafile = true
+
+[[files]]
+file = "mods/lithium.pw.toml"
+hash = "78abf7fccb5086b0a7353916b8e61cf52333743425f3f1f925ff5764881114fa"
+metafile = true
+
+[[files]]
+file = "mods/luckperms.pw.toml"
+hash = "143d4937fda7b6c9f99f9384b400f7f54926afd948f48a4a6f92b891d67c7f9e"
 metafile = true
 
 [[files]]
@@ -41,6 +60,11 @@ hash = "30d9a166680c973730242c0017ac8c21c57198ea97a2ba0f93023068b04ba4db"
 metafile = true
 
 [[files]]
+file = "mods/skinrestorer.pw.toml"
+hash = "8277593013e51b03261bc4b0a058d7aeaeeb0f688c453432b09bd1b707d35769"
+metafile = true
+
+[[files]]
 file = "mods/slideshow-fabric.pw.toml"
 hash = "f1b1e2f283bb5c3b4168764149e1a7f6e962ac8506894aa1d98318c4486009ad"
 metafile = true
@@ -56,8 +80,23 @@ hash = "03ccb0ef14fecec3b6cc380776fe9cabef2d6afcb8053390dcaf6560a678856a"
 metafile = true
 
 [[files]]
+file = "mods/superemeback.pw.toml"
+hash = "c551644ccdd00bfb2a4c0640586b7cdaaf7079589dd74c6c430bb7b08e9f03f0"
+metafile = true
+
+[[files]]
 file = "mods/the-tube.pw.toml"
 hash = "6de503eb242f7d25a0eb7c69d97e687c20f27a2337658e6c198c48316910bd56"
+metafile = true
+
+[[files]]
+file = "mods/worldedit-cui.pw.toml"
+hash = "eea0d7f09cb27e7ac78442bb4de4e91f71ea59e309409bafa94e2831a8cc5bfd"
+metafile = true
+
+[[files]]
+file = "mods/worldedit.pw.toml"
+hash = "d03dd6562019b108e376b63a3d614ee4fb66dd20977c1d58b223920cf531317a"
 metafile = true
 
 [[files]]
