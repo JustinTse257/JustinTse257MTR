@@ -1,0 +1,8 @@
+name = "ORTP v1.16a JCM addon"
+filename = "ORTP_v1.16a_JCM_addon.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/ORTP_v1.16a_JCM_addon.zip"
+hash-format = "sha256"
+hash = "5c27eec1a943ca46dfcac00a547566dc08ee2c2a5433ddd06f917728b20f576a"

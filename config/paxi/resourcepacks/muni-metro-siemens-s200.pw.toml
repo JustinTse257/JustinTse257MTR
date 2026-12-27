@@ -1,0 +1,8 @@
+name = "Muni Metro Siemens S200"
+filename = "Muni_Metro_Siemens_S200.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/Muni_Metro_Siemens_S200.zip"
+hash-format = "sha256"
+hash = "4b78ab6372093f49787b36ce9e62d70381f44ef268e8615e7a0daf104a607b58"

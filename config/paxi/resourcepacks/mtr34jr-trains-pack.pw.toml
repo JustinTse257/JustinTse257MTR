@@ -1,0 +1,13 @@
+name = "[MTR3/4]JR Trains Pack"
+filename = "MTR_srt_JRtrains_240506.zip"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/mDCv77tr/versions/D8PrDF6z/MTR_srt_JRtrains_240506.zip"
+hash-format = "sha512"
+hash = "8368a1bc45509d9cd6b4df901d0774408b5755c7ebf275dcd85afa98472a392ce33e19630b34e0436b27976173d0cce78dfdf45ef72e39b4f79ee3ac7b69d4b6"
+
+[update]
+[update.modrinth]
+mod-id = "mDCv77tr"
+version = "D8PrDF6z"

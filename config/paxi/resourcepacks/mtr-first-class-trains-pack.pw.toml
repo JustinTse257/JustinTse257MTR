@@ -1,0 +1,13 @@
+name = "[MTR3/4] First Class Trains Pack"
+filename = "MTR First Class Trains Pack V2.0.zip"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/fUnFZLO1/versions/Uwdybu2C/MTR%20First%20Class%20Trains%20Pack%20V2.0.zip"
+hash-format = "sha512"
+hash = "60676203d3ed6cad40f48a1ccefd4e63f25ebd5ea72498a2ddbf706cda2544d5ef75e1768645ec8742a81b219fd62d484281eb341f689880a034188a034cd851"
+
+[update]
+[update.modrinth]
+mod-id = "fUnFZLO1"
+version = "Uwdybu2C"

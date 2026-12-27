@@ -1,0 +1,8 @@
+name = "MTR style PIDS v1.2.1"
+filename = "MTR_style_PIDS_v1.2.1.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/MTR_style_PIDS_v1.2.1.zip"
+hash-format = "sha256"
+hash = "40f5a4c255b200ec601ef75a7b30f5ecfd00eeccf7b22d8335094f7daaf91945"

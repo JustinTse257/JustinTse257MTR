@@ -1,0 +1,8 @@
+name = "MLRwithFirstClassV1.1"
+filename = "MLRwithFirstClassV1.1.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/MLRwithFirstClassV1.1.zip"
+hash-format = "sha256"
+hash = "c53d608e9307ddb1073f9bac83de758137207f4783a073f6b6edad13d3242cfc"

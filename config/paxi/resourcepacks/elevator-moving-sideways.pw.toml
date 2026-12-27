@@ -1,0 +1,8 @@
+name = "elevator moving sideways"
+filename = "elevator_moving_sideways.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/elevator_moving_sideways.zip"
+hash-format = "sha256"
+hash = "ceb3d2bb209312e13e1491989d860924cb571f4c2c4bdbcc3718c48ed9229f06"

@@ -1,0 +1,8 @@
+name = "Hong Kong MTR Branded K-Train"
+filename = "Hong_Kong_MTR_Branded_K-Train.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/Hong_Kong_MTR_Branded_K-Train.zip"
+hash-format = "sha256"
+hash = "82fba39fce3e125f16e463ce84896d729a8bf64a0df2c14a6927c865712d40ea"

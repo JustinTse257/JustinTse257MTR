@@ -1,0 +1,8 @@
+name = "APM 100 TPA Addon"
+filename = "APM_100_TPA_Addon.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/APM_100_TPA_Addon.zip"
+hash-format = "sha256"
+hash = "4870c754e2cb0ad3f22fe69a6143c0dbd72edf4cf508bfe9f57f1a2263e3c10e"

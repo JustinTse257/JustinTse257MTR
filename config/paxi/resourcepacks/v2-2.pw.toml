@@ -1,0 +1,8 @@
+name = "地铁视听觉优化追加包(RCC模组适配版) v2.2"
+filename = "_RCC._v2.2.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/_RCC._v2.2.zip"
+hash-format = "sha256"
+hash = "601e5f84314a4355e24940c682998d58359d5e42187775d3aef25ed668f5e2c9"

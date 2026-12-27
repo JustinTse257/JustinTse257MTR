@@ -1,0 +1,8 @@
+name = "Hong Kong MTR Branded SP1900"
+filename = "Hong_Kong_MTR_Branded_SP1900.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/Hong_Kong_MTR_Branded_SP1900.zip"
+hash-format = "sha256"
+hash = "b4800fd15db3dd7383c6f5e9e581595b3a2a21f97dcec494ab585c93cf651a79"

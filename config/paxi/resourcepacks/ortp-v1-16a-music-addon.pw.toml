@@ -1,0 +1,8 @@
+name = "ORTP v1.16a music addon"
+filename = "ORTP_v1.16a_music_addon.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/ORTP_v1.16a_music_addon.zip"
+hash-format = "sha256"
+hash = "192e37600600e0ba0a242c4c6c66e8e376964dbafccffef04da7712553a9ff57"

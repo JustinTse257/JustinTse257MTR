@@ -1,0 +1,8 @@
+name = "MTR Creation(Train) v1.9"
+filename = "MTR_Creation.Train._v1.9_20230626.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/MTR_Creation.Train._v1.9_20230626.zip"
+hash-format = "sha256"
+hash = "03799a14a6a6e34a3917f71a611628363db51af9f03db6324bcac80f6939f66b"

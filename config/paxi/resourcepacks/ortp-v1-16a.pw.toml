@@ -1,0 +1,8 @@
+name = "ORTP v1.16a"
+filename = "ORTP_v1.16a.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/ORTP_v1.16a.zip"
+hash-format = "sha256"
+hash = "50e19f0e4754b897cdef594adcf1bf9a23e817ec90dd4c8aec0be4247ee55a53"

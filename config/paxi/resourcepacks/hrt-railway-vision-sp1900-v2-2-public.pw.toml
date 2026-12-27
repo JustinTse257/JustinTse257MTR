@@ -1,0 +1,8 @@
+name = "HRT Railway Vision SP1900 V2.2 Public"
+filename = "HRT_Railway_Vision_SP1900_V2.2_Public.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/HRT_Railway_Vision_SP1900_V2.2_Public.zip"
+hash-format = "sha256"
+hash = "ccbabb8ff11c9b22cba6a925d5ba6d8cb2cee59c43602ee43eb97720c62a473f"

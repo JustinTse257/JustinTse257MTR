@@ -1,0 +1,8 @@
+name = "Yutong U12 ElectricBus addon v2.2"
+filename = "Yutong_U12_ElectricBus_addon_v2.2.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/Yutong_U12_ElectricBus_addon_v2.2.zip"
+hash-format = "sha256"
+hash = "e6e49a34f2836ba4f6d336aad9a20c7fe90da2e0c17419612fa51b4dd67f37c4"

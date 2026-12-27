@@ -1,6 +1,91 @@
 hash-format = "sha256"
 
 [[files]]
+file = "config/paxi/resourcepacks/apm-100-tpa-addon.pw.toml"
+hash = "aa5afb0707886c6af4bf07a4dc73d22ef01a80d88628fcb7a8623d7e713fb948"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/elevator-moving-sideways.pw.toml"
+hash = "2752c7de2e68096f8381fdffbfdaef9b572ba5d3d2cbb268990473b86b815b12"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/hong-kong-mtr-branded-k-train.pw.toml"
+hash = "b4a9a7c231b3437d0dc28e8be4835f3508099f071174c9afc5eb85cd679cd99c"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/hong-kong-mtr-branded-sp1900.pw.toml"
+hash = "13ffd3c8a7c0603084d1d3a6369f6781fd62494cf2bf7dd1af233372065f2c12"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/hrt-railway-vision-sp1900-v2-2-public.pw.toml"
+hash = "26d206f6d4b38891e35ff3376e4901d36002425d76adf40aed83b484d120c2fa"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mini-plane-2-0.pw.toml"
+hash = "93680dac549160eed8dab6601147467fa0515a0c50fc907790c78d6715d608d0"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mlrwithfirstclassv1-1.pw.toml"
+hash = "dd94b7d06813c35848efdd28bf71189bb5904d68365e833d1d7ebb9f1700450f"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mtr-creation-v1-9.pw.toml"
+hash = "81f24df8ca48c128c7a74744767e1b2e4956daea033e0cbb6abe38ffd94c4e1f"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mtr-first-class-trains-pack.pw.toml"
+hash = "db5cd79a9fdc210e0e5d00a4ce4c76081832a16015041cd7e2c364d6de511b5d"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mtr-style-pids-v1-2-1.pw.toml"
+hash = "401954cb0de0871d1364c6d873b897bb03a316e8ebb4ff6c939f875d38e08323"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/mtr34jr-trains-pack.pw.toml"
+hash = "be693ba09b744620042ab2f26b1ed18629d7619cbb1dcce2eec58126780723a4"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/muni-metro-siemens-s200.pw.toml"
+hash = "54aa7f7c58afe37c240ee3e8caa62ea2ced2915f6df308398411efce2a7e4f6e"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/ortp-v1-16a-jcm-addon.pw.toml"
+hash = "1351136e8a3359345c08604ff1d88881e9193f0e3a060f5fc685cc95159f0a5d"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/ortp-v1-16a-music-addon.pw.toml"
+hash = "3ddff6fc8c2068463c14f9025365eeea14a59ecfcee4e408748fa55b1ceaff5f"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/ortp-v1-16a.pw.toml"
+hash = "9c1e20e09f3ca22d5a7814f3d0b6ca42e7077d6d03419c68f8b8730f28d4f896"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/v2-2.pw.toml"
+hash = "e73d655ad229c884abb8e9f638ecf95f6af02905c432abc66c07b1790f00ea3f"
+metafile = true
+
+[[files]]
+file = "config/paxi/resourcepacks/yutong-u12-electricbus-addon-v2-2.pw.toml"
+hash = "205069dcc624492463dda9d086ea0edee70554d71bdf83a7dd7d09872cedd419"
+metafile = true
+
+[[files]]
 file = "install-linux.sh"
 hash = "fa90e8e22dbad1a20f81a329b1eecbeb3db8a93ac2faec7b734a34145565dd58"
 

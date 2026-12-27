@@ -1,0 +1,8 @@
+name = "Mini plane 2.0"
+filename = "Mini_plane_2.0.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/Mini_plane_2.0.zip"
+hash-format = "sha256"
+hash = "dd07322ac540baf87d8c8f1672a5ebcef66eb4e321dd555c517e669c5074d3a8"
