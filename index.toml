@@ -75,8 +75,8 @@ hash = "9dd2808f043c1fb8dfcf699174790d6f082b6d56aff1fe4573927d8a722931bb"
 metafile = true
 
 [[files]]
-file = "mods/language-reload.pw.toml"
-hash = "ac0ad4db81e200c8735228700777333fe0ca3bc12cbd068d1f4c55d5a7c0d1d8"
+file = "mods/lazy-language-loader.pw.toml"
+hash = "2c37f59e27875bfdf67e78cd6f66382ca3f566213575991edcf08d01ba50fb65"
 metafile = true
 
 [[files]]
