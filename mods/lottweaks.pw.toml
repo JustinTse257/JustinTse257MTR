@@ -1,0 +1,12 @@
+name = "LotTweaks"
+filename = "LotTweaks-mc1.19.4-fabric-2.3.4.jar"
+side = "client"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/LotTweaks-mc1.19.4-fabric-2.3.4.jar"
+hash-format = "sha256"
+hash = "2b42c9e3ee6d18c3618bebc0b842750346b99de2e770180443b6998fe2047c4f"
+
+[option]
+optional = true
+default = true

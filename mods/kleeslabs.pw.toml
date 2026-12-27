@@ -1,0 +1,13 @@
+name = "KleeSlabs"
+filename = "kleeslabs-fabric-1.19.4-14.1.0.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/7uh75ruZ/versions/apMMRpdH/kleeslabs-fabric-1.19.4-14.1.0.jar"
+hash-format = "sha512"
+hash = "dbb4b56f34c84cece3b12beaccf846299ca2027bf1082c3ac20a399b5c915860aca98ab132b29cbdf6575196b8a5863f37ecedbfd9229576da834eaa5c2a2cef"
+
+[update]
+[update.modrinth]
+mod-id = "7uh75ruZ"
+version = "apMMRpdH"

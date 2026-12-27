@@ -1,0 +1,12 @@
+name = "WI Zoom"
+filename = "WI-Zoom-1.4-MC1.19.4.jar"
+side = "client"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/WI-Zoom-1.4-MC1.19.4.jar"
+hash-format = "sha256"
+hash = "dfecda015fc67a9eefd0d48b4d2aa0340dec691e421f7ba55f4ea2301b80fb5b"
+
+[option]
+optional = true
+default = true

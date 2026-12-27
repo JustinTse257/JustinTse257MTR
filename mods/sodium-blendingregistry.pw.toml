@@ -1,0 +1,18 @@
+name = "Sodium Blending Registry"
+filename = "sodium-blendingregistry-0.4.10.2.jar"
+side = "client"
+
+[download]
+url = "https://cdn.modrinth.com/data/iq71kojm/versions/oJJbVqHJ/sodium-blendingregistry-0.4.10.2.jar"
+hash-format = "sha512"
+hash = "14833b3a34776c2f8fad392ff27698b374673350a2671722a42047cfc7f161cecacfd7b3c69a749cae9e88137462fe09b5ca69e1814f1d54bd6c7d1696b24c5a"
+
+[update]
+[update.modrinth]
+mod-id = "iq71kojm"
+version = "oJJbVqHJ"
+
+[option]
+optional = true
+default = true
+description = "需要Sodium; Sodium required"

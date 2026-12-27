@@ -1,0 +1,13 @@
+name = "Tree Harvester"
+filename = "treeharvester-1.19.4-8.2.jar"
+side = "both"
+
+[download]
+url = "https://cdn.modrinth.com/data/abooMhox/versions/W4ncrk8M/treeharvester-1.19.4-8.2.jar"
+hash-format = "sha512"
+hash = "4c11ff4dea8c04a85a70ed45ea1722a28800b1e37bb229736797aa6045d294e3eae29c2532274c76683dbd53342f188c90631c95c308aa3a13c82394f8a1ddca"
+
+[update]
+[update.modrinth]
+mod-id = "abooMhox"
+version = "W4ncrk8M"

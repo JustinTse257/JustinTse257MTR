@@ -1,0 +1,17 @@
+name = "Dynamic Sound Filters"
+filename = "DynamicSoundFilters-1.4.0+1.19.4.jar"
+side = "client"
+
+[download]
+url = "https://cdn.modrinth.com/data/JV2wFevs/versions/cPnstDbE/DynamicSoundFilters-1.4.0%2B1.19.4.jar"
+hash-format = "sha512"
+hash = "6d1859be52b80167193c316612c12c00e010b69dc4e6124c4360f382ada1cef1d537c2a669ee60c8f37b924c304e0c6abe609fe1093167e961fd3e7556e0c956"
+
+[update]
+[update.modrinth]
+mod-id = "JV2wFevs"
+version = "cPnstDbE"
+
+[option]
+optional = true
+default = false

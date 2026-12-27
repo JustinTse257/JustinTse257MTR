@@ -10,6 +10,26 @@ hash = "34c16397b25b263eb55435eaf1ae758d6747da76fb7319734df0f92725c165cc"
 metafile = true
 
 [[files]]
+file = "mods/balm.pw.toml"
+hash = "33e50f03471b98a1474127ef48903cdd4dbd0a28e61c80260eeeaa3c6ee60230"
+metafile = true
+
+[[files]]
+file = "mods/cloth-config.pw.toml"
+hash = "79aaa3977274f2dfe851592d25237abc98fa889a3b9c0d1ccbc1de295e115b26"
+metafile = true
+
+[[files]]
+file = "mods/collective.pw.toml"
+hash = "b8885c48ae2c0121cf68c6689849debdb4b62a70990be12e267ae71a6e7ff0d0"
+metafile = true
+
+[[files]]
+file = "mods/dynamic-sound-filters.pw.toml"
+hash = "4822008b056e4e7a7262f84e5e147b9b57300a11d16e467d05f9859398896118"
+metafile = true
+
+[[files]]
 file = "mods/fabric-api.pw.toml"
 hash = "b01b73b7e30086bd19fb8c290ecd54fe3048432d4a17db21434bb8ef70eced7b"
 metafile = true
@@ -20,8 +40,33 @@ hash = "2a3da2df085eb5531597ddb614f69e6e68e3a5582db20265462ea409cc20526a"
 metafile = true
 
 [[files]]
+file = "mods/indium.pw.toml"
+hash = "6e901783fbf0999a916172815a19f5dedf7ad180ac6023e28977eb048ffa8601"
+metafile = true
+
+[[files]]
+file = "mods/iris.pw.toml"
+hash = "a6b73ce4637b798134f7a2a9aea269cfd5357d297d29be7ce8b6b85195c42a23"
+metafile = true
+
+[[files]]
+file = "mods/jade.pw.toml"
+hash = "df0567d6f37e45fe0134ab79f247c7b2a3f3e57af152f149788d79dd68b9d03f"
+metafile = true
+
+[[files]]
 file = "mods/jcm.pw.toml"
 hash = "98c4caa6dc11b2a676875ddf67e1dcc76dd7a2d7a0a1ebe8bf42f1e17be6a1e6"
+metafile = true
+
+[[files]]
+file = "mods/jei.pw.toml"
+hash = "098fcd708e60b938b10b325670ed0aecf6de664e30a453266a7a11766f36e60a"
+metafile = true
+
+[[files]]
+file = "mods/kleeslabs.pw.toml"
+hash = "9e278206023cd7fe5f7b8dcb14a7261d80c6984424e7b2908f41b7103af7dec5"
 metafile = true
 
 [[files]]
@@ -30,8 +75,23 @@ hash = "9dd2808f043c1fb8dfcf699174790d6f082b6d56aff1fe4573927d8a722931bb"
 metafile = true
 
 [[files]]
+file = "mods/language-reload.pw.toml"
+hash = "ac0ad4db81e200c8735228700777333fe0ca3bc12cbd068d1f4c55d5a7c0d1d8"
+metafile = true
+
+[[files]]
+file = "mods/lazydfu.pw.toml"
+hash = "9fdfa49e5d9ba11e8ad9b41c6b916cc3845707b0b691206f10681193c7392aa2"
+metafile = true
+
+[[files]]
 file = "mods/lithium.pw.toml"
 hash = "78abf7fccb5086b0a7353916b8e61cf52333743425f3f1f925ff5764881114fa"
+metafile = true
+
+[[files]]
+file = "mods/lottweaks.pw.toml"
+hash = "c568ff27c3f58ee35c6b697b050c700860e6b5c6ac6e23c7263409d9cec18607"
 metafile = true
 
 [[files]]
@@ -45,6 +105,11 @@ hash = "8bfe6445d62e07a4740634b1f35cf2e102ad7665e22e668e0bf29fa1625b8b16"
 metafile = true
 
 [[files]]
+file = "mods/modmenu.pw.toml"
+hash = "7dced28ee71f5d4457ebbd731a5575740ce1e1b338a73479f2a08c6edeba65d2"
+metafile = true
+
+[[files]]
 file = "mods/mtr-ante.pw.toml"
 hash = "661f24f73410252591a403c3807e31a8e4df5404fa90a24855fd783a7ba33e0d"
 metafile = true
@@ -55,8 +120,18 @@ hash = "ccb16bea7eba3edae1a2b88a315f87b3745ce2c4c98d4a54a48f2c0fc5842ce3"
 metafile = true
 
 [[files]]
+file = "mods/phosphor.pw.toml"
+hash = "164a44324aff4b8f53c1751be4b5f5cafc9c7cb676f1f66aff20cef24df73d25"
+metafile = true
+
+[[files]]
 file = "mods/reality-city-construction.pw.toml"
 hash = "30d9a166680c973730242c0017ac8c21c57198ea97a2ba0f93023068b04ba4db"
+metafile = true
+
+[[files]]
+file = "mods/reeses-sodium-options.pw.toml"
+hash = "d8af96e6cf4e90909ff03b492b9bace11392ec690b0bd6c1848db8ae9f0ca18a"
 metafile = true
 
 [[files]]
@@ -67,6 +142,26 @@ metafile = true
 [[files]]
 file = "mods/slideshow-fabric.pw.toml"
 hash = "f1b1e2f283bb5c3b4168764149e1a7f6e962ac8506894aa1d98318c4486009ad"
+metafile = true
+
+[[files]]
+file = "mods/smoothboot-fabric.pw.toml"
+hash = "26bdf263727232c29b61d096cb0d98c10b896b8e973d7dad95040d604b28e561"
+metafile = true
+
+[[files]]
+file = "mods/sodium-blendingregistry.pw.toml"
+hash = "5de76affc5ef9010485f55f5f5f9ab309f99f6ad6e889ff15d17e265a6838232"
+metafile = true
+
+[[files]]
+file = "mods/sodium-extra.pw.toml"
+hash = "2fb0f903452cbf2986239fc8b689972ee5ad21b12da58bafce72c9872affb656"
+metafile = true
+
+[[files]]
+file = "mods/sodium.pw.toml"
+hash = "2eb2a70afbe8ac22f82e125c4dcc07dcdfaa65a09eeac0c9cad9b0de844407df"
 metafile = true
 
 [[files]]
@@ -87,6 +182,16 @@ metafile = true
 [[files]]
 file = "mods/the-tube.pw.toml"
 hash = "6de503eb242f7d25a0eb7c69d97e687c20f27a2337658e6c198c48316910bd56"
+metafile = true
+
+[[files]]
+file = "mods/tree-harvester.pw.toml"
+hash = "121b2df8680298a710d64ec5262f32f07c8199547a6bb5052b4ef4d5ab908366"
+metafile = true
+
+[[files]]
+file = "mods/wi-zoom.pw.toml"
+hash = "1edf3052d7834d835910bae4488f457ba3e249ebf2cc04dc343aa7570b1d49e4"
 metafile = true
 
 [[files]]
