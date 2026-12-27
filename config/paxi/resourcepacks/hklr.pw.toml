@@ -1,0 +1,8 @@
+name = "HKLR"
+filename = "HKLR.zip"
+side = "both"
+
+[download]
+url = "https://github.com/JustinTse257/JustinTse257MTR/releases/download/resourcepacks/HKLR.zip"
+hash-format = "sha256"
+hash = "c9e08c4a929e0cac47547c4feb0230d06bb7c9ca3ea32e93958739b5b2277345"

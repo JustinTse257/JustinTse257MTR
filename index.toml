@@ -11,6 +11,11 @@ hash = "2752c7de2e68096f8381fdffbfdaef9b572ba5d3d2cbb268990473b86b815b12"
 metafile = true
 
 [[files]]
+file = "config/paxi/resourcepacks/hklr.pw.toml"
+hash = "073abfbf5eb8fb44d6c782ff0434cad0f3129b6d7f9799e920500579aa7f174f"
+metafile = true
+
+[[files]]
 file = "config/paxi/resourcepacks/hong-kong-mtr-branded-k-train.pw.toml"
 hash = "b4a9a7c231b3437d0dc28e8be4835f3508099f071174c9afc5eb85cd679cd99c"
 metafile = true
