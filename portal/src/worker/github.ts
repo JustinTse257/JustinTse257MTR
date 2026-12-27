@@ -265,6 +265,23 @@ function applyDescriptions(
   };
 }
 
+type GqlTreeEntry = {
+  name: string;
+  type: string;
+  object?: { text?: string | null } | null;
+};
+
+type GqlPackResponse = {
+  data?: {
+    repository?: {
+      mods?: { entries?: GqlTreeEntry[] } | null;
+      rpAuto?: { entries?: GqlTreeEntry[] } | null;
+      rpOpt?: { entries?: GqlTreeEntry[] } | null;
+    } | null;
+  };
+  errors?: Array<{ message: string }>;
+};
+
 export async function getPackInventory(env: Env, forceRefresh = false): Promise<PackInventory> {
   const customDescriptions = await getCustomDescriptions(env.PORTAL_KV);
 
@@ -281,29 +298,62 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
   }
 
   const branch = env.GITHUB_BRANCH || "main";
-  const treeRes = await fetch(`${repoBase(env)}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
-    headers: ghHeaders(env)
-  });
-  if (!treeRes.ok) {
-    throw new Error(`GitHub tree API failed (${treeRes.status})`);
-  }
-  const treeData = (await treeRes.json()) as {
-    tree: Array<{ path: string; type: string }>;
-  };
+  const query = `
+    query PackInventory($owner: String!, $repo: String!, $modsExpr: String!, $rpAutoExpr: String!, $rpOptExpr: String!) {
+      repository(owner: $owner, name: $repo) {
+        mods: object(expression: $modsExpr) {
+          ... on Tree { entries { name type object { ... on Blob { text } } } }
+        }
+        rpAuto: object(expression: $rpAutoExpr) {
+          ... on Tree { entries { name type object { ... on Blob { text } } } }
+        }
+        rpOpt: object(expression: $rpOptExpr) {
+          ... on Tree { entries { name type object { ... on Blob { text } } } }
+        }
+      }
+    }
+  `;
 
-  const blobs = (treeData.tree || []).filter((e) => e.type === "blob").map((e) => e.path);
-  const modPaths = blobs.filter((p) => p.startsWith("mods/") && p.endsWith(".pw.toml")).sort();
-  const rpAutoPaths = blobs
-    .filter((p) => p.startsWith("config/paxi/resourcepacks/") && !p.endsWith("/.gitkeep") && !p.endsWith(".gitkeep"))
-    .sort();
-  const rpOptPaths = blobs
-    .filter((p) => p.startsWith("resourcepacks/") && !p.endsWith("/.gitkeep") && !p.endsWith(".gitkeep"))
-    .sort();
+  const gqlRes = await fetch(`${GH_API}/graphql`, {
+    method: "POST",
+    headers: ghHeaders(env, { "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      query,
+      variables: {
+        owner: env.GITHUB_OWNER,
+        repo: env.GITHUB_REPO,
+        modsExpr: `${branch}:mods`,
+        rpAutoExpr: `${branch}:config/paxi/resourcepacks`,
+        rpOptExpr: `${branch}:resourcepacks`
+      }
+    })
+  });
+  if (!gqlRes.ok) {
+    throw new Error(`GitHub GraphQL API failed (${gqlRes.status})`);
+  }
+  const gqlData = (await gqlRes.json()) as GqlPackResponse;
+  if (gqlData.errors?.length) {
+    throw new Error(`GitHub GraphQL error: ${gqlData.errors[0].message}`);
+  }
+  const repo = gqlData.data?.repository;
+
+  const modEntries = (repo?.mods?.entries || [])
+    .filter((e) => e.type === "blob" && e.name.endsWith(".pw.toml"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const rpAutoEntries = (repo?.rpAuto?.entries || [])
+    .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const rpOptEntries = (repo?.rpOpt?.entries || [])
+    .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const mods: PackModItem[] = await Promise.all(
-    modPaths.map(async (p) => {
-      const slug = p.replace(/^mods\//, "").replace(/\.pw\.toml$/, "");
-      const raw = await fetchRawFile(env, p);
+    modEntries.map(async (entry) => {
+      const p = `mods/${entry.name}`;
+      const slug = entry.name.replace(/\.pw\.toml$/, "");
+      const raw = entry.object?.text ?? (await fetchRawFile(env, p));
       const parsed = parsePwToml(raw);
       const filename = parsed.filename || `${slug}.jar`;
       const sourceUrl = parsed.modrinthProjectId
@@ -332,10 +382,15 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     })
   );
 
-  const buildRpItem = async (p: string, mode: "auto" | "optional"): Promise<PackResourcePackItem> => {
-    const baseName = p.split("/").pop() || p;
-    if (p.endsWith(".pw.toml")) {
-      const raw = await fetchRawFile(env, p);
+  const buildRpItem = async (
+    entry: GqlTreeEntry,
+    dir: string,
+    mode: "auto" | "optional"
+  ): Promise<PackResourcePackItem> => {
+    const p = `${dir}/${entry.name}`;
+    const baseName = entry.name;
+    if (baseName.endsWith(".pw.toml")) {
+      const raw = entry.object?.text ?? (await fetchRawFile(env, p));
       const parsed = parsePwToml(raw);
       const slug = baseName.replace(/\.pw\.toml$/, "");
       const sourceUrl = parsed.modrinthProjectId
@@ -373,8 +428,8 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
   };
 
   const resourcePacks = [
-    ...(await Promise.all(rpAutoPaths.map((p) => buildRpItem(p, "auto")))),
-    ...(await Promise.all(rpOptPaths.map((p) => buildRpItem(p, "optional"))))
+    ...(await Promise.all(rpAutoEntries.map((e) => buildRpItem(e, "config/paxi/resourcepacks", "auto")))),
+    ...(await Promise.all(rpOptEntries.map((e) => buildRpItem(e, "resourcepacks", "optional"))))
   ];
 
   // Batch fetch Modrinth descriptions only for items lacking built-in descriptions
@@ -395,7 +450,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     mrDescMap
   );
 
-  await putKvWithTtl(env.PORTAL_KV, PACK_CACHE_KEY, JSON.stringify(baseInventory), 60);
+  await putKvWithTtl(env.PORTAL_KV, PACK_CACHE_KEY, JSON.stringify(baseInventory), 600);
   return applyDescriptions(baseInventory, customDescriptions, mrDescMap);
 }
 
