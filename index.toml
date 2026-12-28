@@ -295,6 +295,16 @@ hash = "d03dd6562019b108e376b63a3d614ee4fb66dd20977c1d58b223920cf531317a"
 metafile = true
 
 [[files]]
+file = "mods/xaeros-minimap.pw.toml"
+hash = "77f6817f350f2560dd508166ee192d89fc4e69951b9d883ee4fada5b8176cbbb"
+metafile = true
+
+[[files]]
+file = "mods/xaeros-world-map.pw.toml"
+hash = "ec25c9b699f73fdc0cc69d46375cd1d82cd5b0168c676a06fb22599114caa0a2"
+metafile = true
+
+[[files]]
 file = "mods/yungs-api.pw.toml"
 hash = "1bb6dc57d6d5a77e9b07ff1234589ee79aba102597c50c6339605e1047d0486a"
 metafile = true
