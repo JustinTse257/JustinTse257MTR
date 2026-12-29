@@ -1,0 +1,37 @@
+# JustinTse257MTR Portal Guardrails
+
+## 1. Domain & Links
+- Primary URL: `https://justintse257mtr-server-web.jt257.is-a.dev/`
+- Backup URL: `https://justintse257mtr-server-web.pages.dev/`
+- Never reference retired `.workers.dev` or legacy `justintse257.github.io/JustinTse257MTR` URLs.
+- Public Discord announcements always show both Primary and Backup URLs without Mainland/Overseas labels.
+
+## 2. Terminology & Ordering (100% Parity Across All Files)
+- Environment label: `安裝環境` / `Environment` (never `端點`).
+- Server-only label: `伺服器端` / `Server` (never `僅伺服器端`).
+- Resource sites heading: `資源網站` / `Resource Sites` (never `安全搵資源網站`).
+- Environment order everywhere: `客戶端及伺服器端` → `客戶端` → `伺服器端`.
+- OS order everywhere: `Windows` → `macOS` → `Linux`.
+- Visibility wording: status pill `已啟用遮蓋` / `正常公開`, toggle `啟用權限遮蓋`, prompt label `提示文字`, reset button `重設預設文字`.
+- Grep the entire repo before renaming any shared key or UI term.
+
+## 3. Neutral Tone & Zero Player-Facing Jargon
+- Never expose internal technical terms (`KV`, `GitHub`, `GraphQL`, `Cloudflare`, `Webhook`) in player-facing UI copy.
+- Keep all installer and portal copy launcher-neutral; never assume one launcher is the only option, and keep offline-account support (`支援離線` / `未買正版／離線帳號玩家`) intact.
+- Never overwrite the user's clipboard without explicit opt-in.
+
+## 4. Strict Bilingual i18n (`zh-HK` & `en`)
+- Every user-facing string (UI, modals, placeholders, alt text, FAQ, announcements, installers) must be localized in both Hong Kong Traditional Chinese (`zh-HK`) and concise English (`en`).
+- Zero hardcoded Chinese strings in `.ts`/`.tsx` components and zero CJK characters leaked in EN mode.
+
+## 5. Layout & Responsive Discipline
+- Maintain `html { scrollbar-gutter: stable; }` to prevent horizontal shift between tabs.
+- Topbar above `720px` uses 3-column CSS Grid (`1fr auto 1fr`) so center controls never jump.
+- Avoid vertical stretching on uneven 2-column grids (`align-items: start`).
+- Verify zero horizontal overflow, zero label truncation, and zero redundant double borders at `390px` mobile width.
+
+## 6. Safety & Testing Rules
+- Never weaken existing unit, Playwright E2E, or CI tests to make builds pass.
+- Installer scripts must pass `shellcheck` (`install-mac.sh`, `install-linux.sh`) and `PSScriptAnalyzer` (`install-win.ps1`).
+- `unsup.jar` downloads must stay locked to `https://cdn.modrinth.com/` with `sha512` verification.
+- Safe Uninstall must strictly follow `.unsup-state.json` allowlist with path-traversal protection and typed `UNINSTALL` confirmation.
