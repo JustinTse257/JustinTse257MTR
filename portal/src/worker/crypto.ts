@@ -2,7 +2,8 @@ import type { SessionPayload } from "./types";
 
 const PBKDF2_ITERATIONS = 100_000;
 const SESSION_COOKIE_NAME = "jtmtr_session";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const SESSION_TTL_SHORT_SECONDS = 60 * 60 * 24; // 24 hours (browser session cookie)
+export const SESSION_TTL_REMEMBER_SECONDS = 60 * 60 * 24 * 400; // 400 days (persistent cookie with sliding renewal)
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -13,6 +14,14 @@ function bytesToBase64Url(bytes: Uint8Array): string {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
 }
 
 function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
@@ -34,6 +43,10 @@ export function timingSafeEqual(a: string, b: string): boolean {
     diff |= (ba[i] ?? 0) ^ (bb[i] ?? 0);
   }
   return diff === 0;
+}
+
+export function generateRandomHex(byteLength = 32): string {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(byteLength)));
 }
 
 export async function hashPassword(password: string, existingSaltB64?: string, iterations = PBKDF2_ITERATIONS): Promise<{
@@ -88,15 +101,38 @@ async function signHmac(data: string, secret: string): Promise<string> {
   return bytesToBase64Url(new Uint8Array(sig));
 }
 
+export async function signHmacHex(data: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  return bytesToHex(new Uint8Array(sig));
+}
+
+export async function verifyHmacHex(data: string, signatureHeader: string, secret: string): Promise<boolean> {
+  const clean = signatureHeader.trim().toLowerCase().replace(/^sha256=/, "");
+  if (!/^[a-f0-9]{64}$/.test(clean)) return false;
+  const expected = await signHmacHex(data, secret);
+  return timingSafeEqual(clean, expected);
+}
+
 export async function createSessionToken(
-  payload: Omit<SessionPayload, "iat" | "exp">,
-  secret: string
+  payload: Omit<SessionPayload, "iat" | "exp" | "rm">,
+  secret: string,
+  options?: { rememberMe?: boolean }
 ): Promise<string> {
+  const rememberMe = Boolean(options?.rememberMe);
+  const ttl = rememberMe ? SESSION_TTL_REMEMBER_SECONDS : SESSION_TTL_SHORT_SECONDS;
   const now = Math.floor(Date.now() / 1000);
   const full: SessionPayload = {
     ...payload,
+    rm: rememberMe,
     iat: now,
-    exp: now + SESSION_TTL_SECONDS
+    exp: now + ttl
   };
   const body = bytesToBase64Url(encoder.encode(JSON.stringify(full)));
   const sig = await signHmac(body, secret);
@@ -134,15 +170,21 @@ export function getSessionCookie(request: Request): string | null {
   return null;
 }
 
-export function buildSessionSetCookie(token: string, request: Request): string {
+export function buildSessionSetCookie(
+  token: string,
+  request: Request,
+  options?: { rememberMe?: boolean }
+): string {
   const isHttps = new URL(request.url).protocol === "https:";
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     "HttpOnly",
     "SameSite=Lax",
-    "Path=/",
-    `Max-Age=${SESSION_TTL_SECONDS}`
+    "Path=/"
   ];
+  if (options?.rememberMe) {
+    attrs.push(`Max-Age=${SESSION_TTL_REMEMBER_SECONDS}`);
+  }
   if (isHttps) {
     attrs.push("Secure");
   }

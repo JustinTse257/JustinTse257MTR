@@ -7,9 +7,29 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.7.1";
+export const CURRENT_PORTAL_VERSION = "v1.8.0";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.8.0",
+    date: "2026-12",
+    titleZh: "28 款啟動器指南、三系統安裝與安全移除升級、公告列、意見回饋板與全站體驗打磨",
+    titleEn: "28-Launcher Guide, Tri-OS Installer & Safe Uninstall, Announcement Bar, Feedback Board & UX Polish",
+    itemsZh: [
+      "新增單行輪播公告列、首頁可摺疊規則與常見問題、以及實時伺服器線上狀態與地圖連結整合。",
+      "全面升級啟動器支援指南至 28 款 Java 版啟動器（含實測狀態標示、搜尋篩選與一鍵跳轉回報問題），並於建議板新增第 4 分頁「意見回饋／問題回報／管理員申請」。",
+      "三系統（Windows / macOS / Linux）一鍵安裝腳本全面升級：支援鏡像站自動切換、離線帳號完整支援，以及依安裝清單白名單執行的安全解除安裝流程。",
+      "新增主網址與備用網址之間的一鍵無縫切換（保留登入狀態），並強化跨裝置待發佈清單同步與管理員審批體驗。",
+      "頂欄升級為 3 欄網格對齊並加入捲軸防抖動設定；主管理員「預覽視角」升級為自訂雙語展開式選擇器（附指定成員角色膠囊與局部滾動），全面統一繁中與英文術語。"
+    ],
+    itemsEn: [
+      "Added single-line rotating announcement bar, collapsible homepage FAQ, live server status bar, and map link support.",
+      "Expanded Launcher Guides to 28 Java Edition launchers with verified status badges, search filtering, and one-click issue reporting, plus a new Feedback / Bug / Admin Request tab on the Suggestions Board.",
+      "Upgraded Windows, macOS, and Linux one-line installers with automatic mirror fallback, full offline-account support, and allowlist-based Safe Uninstall.",
+      "Added one-click seamless domain switching between Primary and Backup URLs while preserving login sessions, alongside cross-device publish queue sync.",
+      "Upgraded desktop topbar to a stable 3-column grid with scrollbar-gutter stability, replaced the Owner View As control with a custom bilingual inline picker (with member role pills and local scroll), and unified bilingual terminology across the portal."
+    ]
+  },
   {
     version: "v1.7.1",
     date: "2026-12",

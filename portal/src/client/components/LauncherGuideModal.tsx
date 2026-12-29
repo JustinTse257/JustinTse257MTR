@@ -1,16 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { filterLaunchers, type LauncherGuideEntry } from "../../shared/launchers";
-import type { Lang, PortalConfig } from "../../shared/types";
 import {
-  AlertIcon,
-  BookOpenIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  InfoTipIcon,
-  RocketIcon,
-  SearchIcon
-} from "./Icons";
+  filterLaunchers,
+  LAUNCHER_GUIDES,
+  type LauncherAccountFilter,
+  type LauncherGuideEntry
+} from "../../shared/launchers";
+import type { Lang, LauncherVerifiedStatus, PortalConfig } from "../../shared/types";
+import type { SuggestionPrefillRequest } from "../App";
+import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
+
+const JAVAAGENT_ARG = "-javaagent:unsup.jar";
 
 interface LauncherGuideModalProps {
   open: boolean;
@@ -19,7 +19,90 @@ interface LauncherGuideModalProps {
   hideSuggestionsLink?: boolean;
   onClose: () => void;
   onCopy: (text: string, label?: string) => void;
-  onGoSuggestions: () => void;
+  onGoSuggestions: (prefill?: SuggestionPrefillRequest) => void;
+}
+
+const VERIFIED_LABELS: Record<LauncherVerifiedStatus, { zh: string; en: string; cls: string }> = {
+  verified: { zh: "已實測", en: "Verified", cls: "badge-launcher-verified" },
+  untested: { zh: "待實測", en: "Untested", cls: "badge-launcher-untested" },
+  issue: { zh: "異常待修", en: "Degraded", cls: "badge-launcher-issue" }
+};
+
+function LauncherAccordionRow({
+  item,
+  lang,
+  status,
+  hideSuggestionsLink,
+  onReport
+}: {
+  item: LauncherGuideEntry;
+  lang: Lang;
+  status: LauncherVerifiedStatus;
+  hideSuggestionsLink: boolean;
+  onReport: (launcherName: string) => void;
+}) {
+  const steps = lang === "zh" ? item.stepsZh : item.stepsEn;
+  const warning = lang === "zh" ? item.warningZh : item.warningEn;
+  const displayName = lang === "zh" ? item.nameZh : item.name;
+  const statusMeta = VERIFIED_LABELS[status] || VERIFIED_LABELS.untested;
+
+  return (
+    <details className="launcher-acc-item">
+      <summary className="launcher-acc-summary">
+        <span className="launcher-acc-title-wrap">
+          <strong className="launcher-acc-name">{displayName}</strong>
+          <span
+            className={`badge ${
+              item.accountType === "microsoft" ? "badge-ms-account" : "badge-offline-account"
+            }`}
+          >
+            {item.accountType === "microsoft"
+              ? lang === "zh"
+                ? "正版 Microsoft"
+                : "Microsoft"
+              : lang === "zh"
+                ? "支援離線"
+                : "Offline OK"}
+          </span>
+          <span className={`badge ${statusMeta.cls}`}>
+            {lang === "zh" ? statusMeta.zh : statusMeta.en}
+          </span>
+        </span>
+        {item.officialUrl && (
+          <a
+            href={item.officialUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="text-link link-nowrap launcher-acc-official"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span>{item.officialUrlLabel || (lang === "zh" ? "官網" : "Site")}</span>
+            <ExternalLinkIcon size={12} />
+          </a>
+        )}
+      </summary>
+
+      <div className="launcher-acc-body">
+        {warning && <div className="launcher-warn-box">{warning}</div>}
+        <ol className="launcher-steps-list">
+          {steps.map((step, idx) => (
+            <li key={idx}>{step}</li>
+          ))}
+        </ol>
+        {!hideSuggestionsLink && (
+          <div className="launcher-acc-footer">
+            <button
+              type="button"
+              className="btn-link-inline launcher-report-link"
+              onClick={() => onReport(item.name)}
+            >
+              {lang === "zh" ? "回報問題／實測結果 →" : "Report Issue / Test Result →"}
+            </button>
+          </div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 export function LauncherGuideModal({
@@ -32,166 +115,134 @@ export function LauncherGuideModal({
   onGoSuggestions
 }: LauncherGuideModalProps) {
   const [query, setQuery] = useState("");
+  const [accountFilter, setAccountFilter] = useState<LauncherAccountFilter>("all");
+  const [recommendOpen, setRecommendOpen] = useState(false);
+  const [showAllGroupB, setShowAllGroupB] = useState(false);
 
-  const filtered = useMemo(() => filterLaunchers(query), [query]);
-  const autoList = useMemo(() => filtered.filter((l) => l.category === "auto"), [filtered]);
-  const multiList = useMemo(() => filtered.filter((l) => l.category === "multi-instance"), [filtered]);
+  const statusMap = config.launcherVerifiedStatus || {};
+  const hasSearch = query.trim().length > 0;
 
-  const renderLauncherCard = (item: LauncherGuideEntry) => {
-    const isMsOnly = item.accountType === "microsoft";
-    const steps = lang === "zh" ? item.stepsZh : item.stepsEn;
-    const warning = lang === "zh" ? item.warningZh : item.warningEn;
+  const counts = useMemo(() => {
+    const base = filterLaunchers(query, "all");
+    return {
+      all: base.length,
+      microsoft: base.filter((l) => l.accountType === "microsoft").length,
+      offline: base.filter((l) => l.accountType === "offline-or-microsoft").length
+    };
+  }, [query]);
 
-    return (
-      <article key={item.id} className="launcher-guide-card">
-        <div className="launcher-guide-card-head">
-          <div className="launcher-guide-name-wrap">
-            <h4 className="launcher-guide-name">{lang === "zh" ? item.nameZh : item.name}</h4>
-            <span className={`badge ${isMsOnly ? "badge-ms-account" : "badge-offline-account"}`}>
-              {isMsOnly
-                ? lang === "zh"
-                  ? "需正版 Microsoft 帳號"
-                  : "Microsoft Account Required"
-                : lang === "zh"
-                  ? "支援離線／正版帳號"
-                  : "Offline / Microsoft Account"}
-            </span>
-          </div>
-          {item.officialUrl && (
-            <a
-              href={item.officialUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-link link-nowrap launcher-official-link"
-            >
-              <span>{item.officialUrlLabel || (lang === "zh" ? "官方網站" : "Official Site")}</span>
-              <ExternalLinkIcon size={12} />
-            </a>
-          )}
-        </div>
+  const filtered = useMemo(() => filterLaunchers(query, accountFilter), [query, accountFilter]);
+  const groupA = useMemo(() => filtered.filter((l) => l.category === "auto"), [filtered]);
+  const groupBAll = useMemo(() => filtered.filter((l) => l.category === "multi-instance"), [filtered]);
+  const groupBPopular = useMemo(() => groupBAll.filter((l) => l.popular), [groupBAll]);
+  const groupBExtra = useMemo(() => groupBAll.filter((l) => !l.popular), [groupBAll]);
 
-        {warning && (
-          <div className="launcher-warn-box">
-            <AlertIcon size={14} className="launcher-warn-icon" />
-            <span>{warning}</span>
-          </div>
-        )}
+  const effectiveShowExtra = hasSearch || showAllGroupB || accountFilter !== "all";
+  const groupBVisible = effectiveShowExtra ? groupBAll : groupBPopular;
 
-        <ol className="launcher-steps-list">
-          {steps.map((step, idx) => (
-            <li key={idx}>{step}</li>
-          ))}
-        </ol>
-      </article>
-    );
+  const handleReportLauncher = (launcherName?: string) => {
+    onClose();
+    onGoSuggestions({
+      tab: "feedback",
+      subType: "installer_bug",
+      targetName: launcherName
+        ? lang === "zh"
+          ? `[啟動器回報] ${launcherName}`
+          : `[Launcher Report] ${launcherName}`
+        : lang === "zh"
+          ? "[新增啟動器建議] "
+          : "[Launcher Request] "
+    });
   };
 
   return (
     <ModalDialog
       open={open}
-      size="wide"
-      title={lang === "zh" ? "各啟動器安裝指南 (Launcher Guides)" : "Minecraft Launcher Setup Guides"}
       onClose={onClose}
+      title={lang === "zh" ? "各啟動器安裝指南" : "Launcher Installation Guides"}
       closeLabel={lang === "zh" ? "關閉" : "Close"}
+      size="wide"
     >
       <div className="stack-md launcher-modal-body">
-        {/* Top Beginner Onboarding Card: "Haven't installed any launcher yet?" */}
-        <section className="launcher-onboarding-card">
-          <div className="launcher-section-head">
-            <RocketIcon size={16} />
-            <h3>{lang === "zh" ? "尚未安裝任何啟動器？新手 3 步入門" : "No Launcher Installed Yet? 3-Step Quick Start"}</h3>
-          </div>
-
-          <ol className="launcher-onboarding-steps">
-            <li>
+        {/* Default-collapsed Recommendation Box (no duplicate anti-conflict box) */}
+        <details
+          className="launcher-recommend-details"
+          open={recommendOpen}
+          onToggle={(e) => setRecommendOpen((e.currentTarget as HTMLDetailsElement).open)}
+        >
+          <summary className="launcher-recommend-summary">
+            <span className="launcher-recommend-title">
               {lang === "zh"
-                ? "先下載下方適合你帳號類型的啟動器並完成登入。"
-                : "Download a launcher matching your account type below and sign in."}
-            </li>
-            <li>
-              {lang === "zh" ? (
-                <>
-                  建立 <code>MC {config.mcVersion} + Fabric ≥ {config.fabricLoaderMin}</code> 後，
-                  <strong>完全關閉啟動器</strong>。
-                </>
-              ) : (
-                <>
-                  Create an <code>MC {config.mcVersion} + Fabric ≥ {config.fabricLoaderMin}</code> profile/instance,
-                  then <strong>close the launcher completely</strong>.
-                </>
-              )}
-            </li>
-            <li>
-              {lang === "zh"
-                ? "再返回網站上方執行一行安裝指令，即可自動同步全部模組與資源包。"
-                : "Run the one-line install command on the Home page to auto-sync all mods and resource packs."}
-            </li>
-          </ol>
-
-          <div className="launcher-account-split">
-            <div className="launcher-account-box">
-              <div className="launcher-account-title">
-                <span className="badge badge-ms-account">
-                  {lang === "zh" ? "正版 Microsoft 帳號玩家" : "Licensed Microsoft Account"}
-                </span>
-              </div>
-              <p className="muted-sm">
-                {lang === "zh"
-                  ? "推薦 Prism Launcher（免費開源輕量、安裝器自動偵測實例）或官方 Minecraft Launcher："
-                  : "Recommended: Prism Launcher (free, open-source, auto-detected by our installer) or Official Minecraft Launcher:"}
-              </p>
-              <div className="row-gap wrap-row">
-                <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
-                  <span>Prism Launcher</span>
-                  <ExternalLinkIcon size={12} />
-                </a>
-                <a href="https://www.minecraft.net/" target="_blank" rel="noreferrer" className="chip-link">
-                  <span>{lang === "zh" ? "官方 Minecraft Launcher" : "Official Minecraft Launcher"}</span>
-                  <ExternalLinkIcon size={12} />
-                </a>
-                <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
-                  <span>{lang === "zh" ? "Fabric Installer（官方啟動器必備）" : "Fabric Installer (for Official Launcher)"}</span>
-                  <ExternalLinkIcon size={12} />
-                </a>
-              </div>
-            </div>
-
-            <div className="launcher-account-box">
-              <div className="launcher-account-title">
-                <span className="badge badge-offline-account">
-                  {lang === "zh" ? "未買正版／離線帳號玩家" : "Offline / Non-Licensed Account"}
-                </span>
-              </div>
-              <p className="muted-sm">
-                {lang === "zh"
-                  ? "推薦 HMCL、PCL2 或 SKlauncher（唯一官方網址：https://skmedix.pl/，切勿從山寨網下載以防木馬）："
-                  : "Recommended: HMCL, PCL2, or SKlauncher (ONLY official URL: https://skmedix.pl/ — avoid fake sites to prevent malware):"}
-              </p>
-              <div className="row-gap wrap-row">
-                <a href="https://hmcl.huangyuhui.net/" target="_blank" rel="noreferrer" className="chip-link">
-                  <span>HMCL</span>
-                  <ExternalLinkIcon size={12} />
-                </a>
-                <span className="chip-link chip-static">PCL2</span>
-                <a href="https://skmedix.pl/" target="_blank" rel="noreferrer" className="chip-link">
-                  <span>SKlauncher (skmedix.pl)</span>
-                  <ExternalLinkIcon size={12} />
-                </a>
-              </div>
-            </div>
-          </div>
-          <div className="launcher-isolation-note">
-            <InfoTipIcon size={15} className="tip-icon" />
-            <span>
-              {lang === "zh"
-                ? "防衝突小貼士：整合包已內建或標記為「可選」的優化模組（如 Sodium 等），請直接於開遊戲時的 unsup 彈窗勾選，勿手動重複放入同名 .jar 至 mods/ 以免重複模組衝突。"
-                : 'Conflict Tip: Optimization mods bundled or marked as "Optional" in the modpack (such as Sodium) can be toggled directly in the unsup launch popup — do not manually drop duplicate .jar files into mods/ to avoid duplicate mod conflicts.'}
+                ? "✨ 尚未安裝啟動器？按帳號推薦下載"
+                : "✨ Need a Launcher? Recommended by Account Type"}
             </span>
-          </div>
-        </section>
+            <span className="launcher-expand-pill">
+              {recommendOpen
+                ? lang === "zh"
+                  ? "收合 ▴"
+                  : "Collapse ▴"
+                : lang === "zh"
+                  ? "展開 ▾"
+                  : "Expand ▾"}
+            </span>
+          </summary>
 
-        {/* Instant Local Search Bar + Quick Copy JVM Arg */}
-        <div className="launcher-search-row">
+          <div className="launcher-recommend-body">
+            <p className="muted-sm" style={{ margin: 0 }}>
+              {lang === "zh"
+                ? `下載並安裝以下任一款啟動器，建立 MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin}，完全關閉啟動器後再執行首頁一行安裝指令即可。`
+                : `Install any launcher below, create MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin}, fully close the launcher, then run the one-line command on Home.`}
+            </p>
+            <div className="launcher-account-split">
+              <div className="launcher-account-box">
+                <span className="badge badge-ms-account">
+                  {lang === "zh" ? "正版 Microsoft 帳號玩家" : "Microsoft Account Players"}
+                </span>
+                <div className="launcher-account-links">
+                  <a href="https://prismlauncher.org/" target="_blank" rel="noreferrer" className="chip-link">
+                    <span>Prism Launcher</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                  <a href="https://www.minecraft.net/" target="_blank" rel="noreferrer" className="chip-link">
+                    <span>{lang === "zh" ? "官方 Minecraft Launcher" : "Official Launcher"}</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                  <a href="https://fabricmc.net/use/installer/" target="_blank" rel="noreferrer" className="chip-link">
+                    <span>Fabric Installer</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                </div>
+              </div>
+
+              <div className="launcher-account-box">
+                <span className="badge badge-offline-account">
+                  {lang === "zh" ? "未買正版／離線帳號玩家" : "Offline / Non-Premium Players"}
+                </span>
+                <div className="launcher-account-links">
+                  <a href="https://skmedix.pl/" target="_blank" rel="noreferrer" className="chip-link chip-link-featured">
+                    <span>SKlauncher</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                  <a href="https://freesmlauncher.org/" target="_blank" rel="noreferrer" className="chip-link chip-link-featured">
+                    <span>Freesm Launcher</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                  <a href="https://hmcl.huangyuhui.net/" target="_blank" rel="noreferrer" className="chip-link">
+                    <span>HMCL</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                  <a href="https://github.com/Hex-Dragon/PCL2" target="_blank" rel="noreferrer" className="chip-link">
+                    <span>PCL2</span>
+                    <ExternalLinkIcon size={12} />
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        {/* Instant Search Across All 28 Launchers + 3 Account Filter Pills with Live Counts */}
+        <div className="launcher-filter-bar">
           <div className="launcher-search-box">
             <SearchIcon size={15} className="launcher-search-icon" />
             <input
@@ -201,141 +252,208 @@ export function LauncherGuideModal({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 lang === "zh"
-                  ? "即時搜尋啟動器名稱（例如 Prism、HMCL、PCL2、SKlauncher、Modrinth...）"
-                  : "Filter launchers instantly (e.g. Prism, HMCL, PCL2, SKlauncher, Modrinth...)"
+                  ? "搜尋全部 28 款啟動器（如 Prism、Freesm、SKlauncher、HMCL、PCL2）..."
+                  : "Search all 28 launchers (Prism, Freesm, SKlauncher, HMCL, PCL2)..."
               }
               aria-label={lang === "zh" ? "搜尋啟動器" : "Search launchers"}
             />
+            {query && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                onClick={() => setQuery("")}
+                aria-label={lang === "zh" ? "清除搜尋" : "Clear search"}
+              >
+                <CloseIcon size={13} />
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary btn-nowrap"
-            onClick={() => onCopy("-javaagent:unsup.jar", "JVM Argument")}
-            title={lang === "zh" ? "複製常用 JVM 參數" : "Copy JVM argument"}
-          >
-            <CopyIcon size={13} />
-            <span className="mono">-javaagent:unsup.jar</span>
-          </button>
+
+          <div className="launcher-account-pills" role="group" aria-label={lang === "zh" ? "帳號類型篩選" : "Filter by account type"}>
+            <button
+              type="button"
+              className={`filter-pill ${accountFilter === "all" ? "active" : ""}`}
+              onClick={() => setAccountFilter("all")}
+            >
+              {lang === "zh" ? `全部 (${counts.all})` : `All (${counts.all})`}
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${accountFilter === "microsoft" ? "active" : ""}`}
+              onClick={() => setAccountFilter("microsoft")}
+            >
+              {lang === "zh" ? `正版 Microsoft (${counts.microsoft})` : `Microsoft (${counts.microsoft})`}
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${accountFilter === "offline" ? "active" : ""}`}
+              onClick={() => setAccountFilter("offline")}
+            >
+              {lang === "zh" ? `支援離線 (${counts.offline})` : `Offline Supported (${counts.offline})`}
+            </button>
+          </div>
         </div>
 
         {filtered.length === 0 ? (
           <div className="empty-state">
             <p>
               {lang === "zh"
-                ? `找不到符合「${query}」的啟動器。請參考下方「通用 3 步法」或到建議區回報！`
-                : `No launchers matched "${query}". See the universal 3-step guide below or request it on the Board!`}
+                ? "找不到符合的啟動器，請嘗試其他關鍵字或參考下方「通用 3 步法」。"
+                : "No matching launchers found. Try another keyword or follow the Universal 3-Step Guide below."}
             </p>
           </div>
         ) : (
-          <div className="stack-md">
-            {/* Group A: Auto-Integrated Launchers */}
-            {autoList.length > 0 && (
-              <section className="stack-sm">
+          <>
+            {/* Group A: 9 Auto-Integrated Launchers */}
+            {groupA.length > 0 && (
+              <section className="stack-xs">
                 <div className="launcher-group-header">
-                  <BookOpenIcon size={15} />
-                  <h3>
+                  <h4>
                     {lang === "zh"
-                      ? `A. 一鍵自動整合類（安裝器自動偵測／寫入設定）(${autoList.length})`
-                      : `A. One-Click Auto-Integrated (Auto-Detected by Installer) (${autoList.length})`}
-                  </h3>
-                </div>
-                <div className="launcher-isolation-note">
-                  <InfoTipIcon size={15} className="tip-icon" />
-                  <span>
+                      ? `A. 全自動偵測與設定（${groupA.length} 款）`
+                      : `A. Full Auto-Detection & Setup (${groupA.length})`}
+                  </h4>
+                  <span className="muted-xs">
                     {lang === "zh"
-                      ? "版本隔離說明：官方啟動器與 Prism Launcher 會自動使用獨立資料夾，無需手動開啟版本隔離；若使用 SKlauncher 或 TLauncher 且已自行開啟「版本隔離／獨立實例資料夾」，執行安裝器時請選擇該 1.19.4 Fabric 版本的獨立資料夾並確認 JVM 參數包含 -javaagent:unsup.jar。"
-                      : "Version Isolation Note: Official Launcher and Prism Launcher automatically use isolated folders with no extra setup. If you use SKlauncher or TLauncher with version isolation / separate instance folders enabled, select that 1.19.4 Fabric instance folder in the installer and confirm JVM arguments include -javaagent:unsup.jar."}
+                      ? "安裝程式自動偵測並寫入 unsup.jar 與 JVM 參數"
+                      : "Installer auto-detects and writes unsup.jar & JVM arguments"}
                   </span>
                 </div>
-                <div className="launcher-grid">{autoList.map(renderLauncherCard)}</div>
+                <div className="launcher-acc-list">
+                  {groupA.map((item) => (
+                    <LauncherAccordionRow
+                      key={item.id}
+                      item={item}
+                      lang={lang}
+                      status={statusMap[item.id] || "untested"}
+                      hideSuggestionsLink={hideSuggestionsLink}
+                      onReport={(name) => handleReportLauncher(name)}
+                    />
+                  ))}
+                </div>
               </section>
             )}
 
-            {/* Group B: Multi-Instance Isolated Launchers */}
-            {multiList.length > 0 && (
-              <section className="stack-sm">
-                <div className="launcher-group-header">
-                  <BookOpenIcon size={15} />
-                  <h3>
-                    {lang === "zh"
-                      ? `B. 多實例隔離類（手動選實例資料夾 + 加 JVM 參數）(${multiList.length})`
-                      : `B. Multi-Instance Isolated Launchers (${multiList.length})`}
-                  </h3>
+            {/* Group B: Multi-Instance / Manual JVM Arg (Top 7 + Expandable +12) */}
+            {groupBAll.length > 0 && (
+              <section className="stack-xs">
+                <div className="launcher-group-header launcher-group-header-action">
+                  <div className="min-w-0">
+                    <h4>
+                      {lang === "zh"
+                        ? `B. 多實例隔離／手動加入參數（${groupBAll.length} 款）`
+                        : `B. Multi-Instance / Manual JVM Flag (${groupBAll.length})`}
+                    </h4>
+                    <span className="muted-xs">
+                      {lang === "zh"
+                        ? "建好 1.19.4 + Fabric 實例 → 安裝器選 [m] 指向實例資料夾 → 加入 JVM 參數"
+                        : "Create 1.19.4 + Fabric instance → pick [m] in installer → add JVM flag"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    onClick={() => onCopy(JAVAAGENT_ARG, JAVAAGENT_ARG)}
+                  >
+                    <CopyIcon size={13} />
+                    <span>{lang === "zh" ? `複製 ${JAVAAGENT_ARG}` : `Copy ${JAVAAGENT_ARG}`}</span>
+                  </button>
                 </div>
-                <div className="launcher-isolation-note">
-                  <InfoTipIcon size={15} className="tip-icon" />
-                  <span>
-                    {lang === "zh"
-                      ? `共通步驟：先在啟動器建立 MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} 實例 → 執行安裝器輸入 [m] 手動選擇該實例資料夾 → 於實例 JVM 參數加入 -javaagent:unsup.jar。`
-                      : `Common Steps: Create an MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} instance → run installer & choose [m] to select that instance folder → add -javaagent:unsup.jar to the instance JVM arguments.`}
-                  </span>
+
+                <div className="launcher-acc-list">
+                  {groupBVisible.map((item) => (
+                    <LauncherAccordionRow
+                      key={item.id}
+                      item={item}
+                      lang={lang}
+                      status={statusMap[item.id] || "untested"}
+                      hideSuggestionsLink={hideSuggestionsLink}
+                      onReport={(name) => handleReportLauncher(name)}
+                    />
+                  ))}
                 </div>
-                <div className="launcher-grid">{multiList.map(renderLauncherCard)}</div>
+
+                {!hasSearch && accountFilter === "all" && groupBExtra.length > 0 && (
+                  <div className="launcher-more-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost btn-nowrap"
+                      onClick={() => setShowAllGroupB((prev) => !prev)}
+                    >
+                      {showAllGroupB
+                        ? lang === "zh"
+                          ? `收合其餘 ${groupBExtra.length} 款啟動器 ▴`
+                          : `Hide ${groupBExtra.length} More Launchers ▴`
+                        : lang === "zh"
+                          ? `顯示其餘 ${groupBExtra.length} 款啟動器 (+${groupBExtra.length}) ▾`
+                          : `Show ${groupBExtra.length} More Launchers (+${groupBExtra.length}) ▾`}
+                    </button>
+                  </div>
+                )}
               </section>
             )}
-          </div>
+          </>
         )}
 
-        {/* Group C: Any Other Java Edition Launcher (Universal 3-Step Method) */}
+        {/* Group C: Universal 3-Step Guide */}
         <section className="launcher-universal-card">
-          <h3>
+          <h4>
             {lang === "zh"
               ? "C. 其他任何 Java 版啟動器（通用 3 步法）"
-              : "C. Any Other Java Edition Launcher (Universal 3-Step Method)"}
-          </h3>
-          <p className="muted-sm">
+              : "C. Any Other Java Edition Launcher (Universal 3-Step Guide)"}
+          </h4>
+          <p className="muted-sm" style={{ margin: 0 }}>
             {lang === "zh"
-              ? `只要啟動器支援 Minecraft ${config.mcVersion} + Fabric Loader ≥ ${config.fabricLoaderMin} 並允許自訂 JVM 參數，皆可透過以下通用步驟使用：`
-              : `Any launcher supporting Minecraft ${config.mcVersion} + Fabric Loader ≥ ${config.fabricLoaderMin} and custom JVM arguments works with these 3 steps:`}
+              ? "只要該啟動器支援 Minecraft 1.19.4 + Fabric Loader ≥ 0.18.4 及自訂 JVM 參數，均可依照以下通用流程使用："
+              : "Any Java launcher supporting MC 1.19.4 + Fabric ≥ 0.18.4 and custom JVM arguments works with these 3 steps:"}
           </p>
           <ol className="launcher-steps-list">
             <li>
               {lang === "zh"
-                ? `建立並準備好 MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} 實例後，完全關閉啟動器。`
-                : `Create an MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} instance and close the launcher completely.`}
+                ? `於啟動器建立 MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} 實例（建議獨立資料夾）並完全關閉啟動器。`
+                : `Create an MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin} instance (isolated folder recommended) and close the launcher.`}
             </li>
             <li>
               {lang === "zh"
-                ? "執行網站上方的一行安裝指令，輸入 [m] 手動選擇該實例的遊戲資料夾（包含 mods 資料夾的目錄）。"
-                : "Run the one-line installer above and select [m] to point to that instance's game directory."}
+                ? "執行首頁的一行安裝指令，選 [m] 手動輸入或選擇該實例的遊戲資料夾。"
+                : "Run the one-line installer on Home and choose [m] to select that instance's game folder."}
             </li>
             <li>
               {lang === "zh"
-                ? "在啟動器該實例的 JVM 參數中加入 -javaagent:unsup.jar，之後啟動遊戲即會自動同步。"
+                ? "在啟動器該實例的 JVM 參數加入 -javaagent:unsup.jar，之後啟動遊戲即自動同步。"
                 : "Add -javaagent:unsup.jar to the instance's JVM arguments, then launch to auto-sync."}
             </li>
           </ol>
-          {!hideSuggestionsLink && (
-            <div className="row-gap wrap-row">
+
+          <div className="launcher-universal-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary btn-nowrap"
+              onClick={() => onCopy(JAVAAGENT_ARG, JAVAAGENT_ARG)}
+            >
+              <CopyIcon size={13} />
+              <span>{lang === "zh" ? `複製 ${JAVAAGENT_ARG}` : `Copy ${JAVAAGENT_ARG}`}</span>
+            </button>
+            {!hideSuggestionsLink && (
               <button
                 type="button"
-                className="btn btn-sm btn-secondary btn-nowrap"
-                onClick={() => {
-                  onClose();
-                  onGoSuggestions();
-                }}
+                className="btn btn-sm btn-ghost btn-nowrap"
+                onClick={() => handleReportLauncher()}
               >
-                <span>
-                  {lang === "zh"
-                    ? "沒有你的啟動器？前往建議區回報補充"
-                    : "Missing your launcher? Request it on the Board"}
-                </span>
+                {lang === "zh"
+                  ? "沒有你的啟動器？前往建議區回報補充 →"
+                  : "Launcher not listed? Request it on the Board →"}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </section>
 
         {/* Unsupported Clients Notice */}
         <div className="alert alert-danger launcher-unsupported-box">
-          <div className="alert-title-row">
-            <AlertIcon size={15} />
-            <strong>{lang === "zh" ? "不支援的客戶端" : "Unsupported Clients"}</strong>
-          </div>
-          <p>
-            {lang === "zh"
-              ? "本伺服器為 Java 版 Fabric 模組伺服器，不支援 Minecraft 基岩版（Bedrock／手機／平板／主機），亦不支援不允許載入 Fabric 模組或自訂 JVM 參數的封閉式 PvP 客戶端。"
-              : "This is a Java Edition Fabric modded server. Minecraft Bedrock Edition (Mobile / Console / Windows Bedrock) and closed PvP clients that disallow Fabric mods or custom JVM arguments are not supported."}
-          </p>
+          <strong>{lang === "zh" ? "不支援的客戶端：" : "Unsupported Clients:"}</strong>{" "}
+          {lang === "zh"
+            ? "基岩版（手機／平板／Switch／主機）及封閉式 PvP 客戶端（如 Lunar Client、Badlion Client 等不支援自訂 Fabric 模組與 JVM 參數之客戶端）無法進入本服。"
+            : "Bedrock Edition (Mobile / Console / Windows Bedrock) and closed PvP clients (such as Lunar Client or Badlion Client that block custom Fabric mods or JVM agents) are not supported."}
         </div>
       </div>
     </ModalDialog>

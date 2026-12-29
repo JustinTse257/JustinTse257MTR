@@ -594,7 +594,7 @@ describe("v1.5.0 Draft 3-Tier Visibility, Poll Expiry & Auto Cleanup", () => {
   });
 
   it("verifies v1.5.0 UI elements, queue renaming, implicit grid-auto-rows, View As banner, and changelog", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.0");
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.5.0")).toBe(true);
     expect(i18nSource).toContain("整合包待發佈清單（Mod／資源包）");
     expect(panelSource).toContain("一次儲存全部已修改版塊");
@@ -604,8 +604,9 @@ describe("v1.5.0 Draft 3-Tier Visibility, Poll Expiry & Auto Cleanup", () => {
     expect(panelSource).toContain("上移");
     expect(panelSource).toContain("下移");
     expect(panelSource).toContain("置頂");
-    expect(appSource).toContain("預覽視角 (View As)");
-    expect(appSource).toContain("退出預覽");
+    expect(appSource).toContain("<ViewAsSelect");
+    expect(i18nSource).toContain('viewAsTitle: "預覽視角"');
+    expect(i18nSource).toContain('viewAsExitBtn: "退出預覽"');
     expect(publicHomeSource).toContain("locked_group");
     expect(publicHomeSource).toContain("entry.messageZh");
     expect(draftsPanelSource).toContain("公開徵集意見");

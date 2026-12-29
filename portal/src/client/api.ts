@@ -1,16 +1,24 @@
 import type {
+  AdminRequestTarget,
+  AdminUserRecord,
   AternosTodoItem,
   BatchOperation,
   CustomFileLookupResult,
   CustomFilesScanResponse,
   DismissedCustomScanRecord,
+  FeedbackAttachmentMeta,
+  FeedbackSubType,
+  LauncherVerifiedMap,
+  LauncherVerifiedStatus,
   ModrinthSearchPageResponse,
   ModrinthVersionOption,
   ModUpdateCheckItem,
   PackInventory,
   PortalConfig,
   PublicUser,
+  ServerStatusResponse,
   SessionResponse,
+  SiteContentConfig,
   SuggestionItem,
   SuggestionStatus,
   SuggestionType
@@ -63,22 +71,49 @@ export const api = {
       visibility: import("../shared/types").VisibilityMap;
       previewActive?: { mode: string; label: string };
     }>("/api/bootstrap"),
+  getServerStatus: () => req<ServerStatusResponse>("/api/server-status"),
   getMe: () => req<SessionResponse>("/api/auth/me"),
-  register: (payload: { displayName: string; password: string; inviteCode?: string }) =>
+  register: (payload: {
+    displayName: string;
+    password: string;
+    inviteCode?: string;
+    minecraftId?: string;
+    email?: string;
+    adminNote?: string;
+    rememberMe?: boolean;
+  }) =>
     req<{ ok: boolean; user: PublicUser; notifyAdminTextZh: string; notifyAdminTextEn: string }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  login: (payload: { displayName: string; password: string; mode?: "member" | "admin" }) =>
+  login: (payload: {
+    displayName?: string;
+    identifier?: string;
+    password: string;
+    mode?: "member" | "admin";
+    rememberMe?: boolean;
+  }) =>
     req<{ ok: boolean; user: PublicUser }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+  createAuthRelay: (targetOrigin: string) =>
+    req<{ ok: boolean; code: string; expiresIn: number; targetOrigin: string }>("/api/auth/relay/create", {
+      method: "POST",
+      body: JSON.stringify({ targetOrigin })
+    }),
+  redeemAuthRelay: (code: string) =>
+    req<{ ok: boolean; user: PublicUser }>("/api/auth/relay/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code })
     }),
   updateProfile: (payload: {
     displayName?: string;
     avatarColor?: string;
     avatarDataUrl?: string | null;
     devMode?: boolean;
+    minecraftId?: string | null;
+    email?: string | null;
   }) =>
     req<{ ok: boolean; user: PublicUser }>("/api/auth/profile", {
       method: "PATCH",
@@ -132,7 +167,9 @@ export const api = {
   },
 
   listSuggestions: (refresh = false) =>
-    req<{ items: SuggestionItem[] }>(`/api/suggestions${refresh ? "?refresh=1" : ""}`),
+    req<{ items: SuggestionItem[]; settings?: import("../shared/types").SuggestionBoardSettings }>(
+      `/api/suggestions${refresh ? "?refresh=1" : ""}`
+    ),
 
   submitSuggestion: (payload: {
     type: SuggestionType;
@@ -147,10 +184,36 @@ export const api = {
     attachmentAssetId?: number;
     attachmentAssetName?: string;
     attachmentReleaseTag?: string;
+    subType?: FeedbackSubType;
+    adminTarget?: AdminRequestTarget;
+    privateToAdmins?: boolean;
+    attachmentIds?: string[];
   }) =>
-    req<{ ok: boolean; deduplicated: boolean; issueNumber: number; issueUrl: string }>("/api/suggestions", {
+    req<{ ok: boolean; deduplicated: boolean; id?: string; issueNumber?: number; issueUrl?: string; item?: SuggestionItem }>(
+      "/api/suggestions",
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    ),
+
+  uploadFeedbackAttachment: (file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return req<{
+      ok: boolean;
+      attachment: FeedbackAttachmentMeta;
+      remainingToday: number;
+      limitPerDay: number;
+    }>("/api/suggestions/attachments", {
       method: "POST",
-      body: JSON.stringify(payload)
+      body: form
+    });
+  },
+
+  deleteFeedbackAttachment: (id: string) =>
+    req<{ ok: boolean; deletedId: string }>(`/api/suggestions/attachments/${encodeURIComponent(id)}`, {
+      method: "DELETE"
     }),
 
   uploadSuggestionAttachment: (file: File, kind: "mod" | "resourcepack") =>
@@ -173,9 +236,9 @@ export const api = {
       body: file
     }),
 
-  getChangelog: (page = 1, perPage = 20, mode: "summary" | "git" = "summary") =>
+  getChangelog: (page = 1, perPage = 20, mode: "summary" | "git" = "summary", includeHidden = false) =>
     req<import("../shared/types").ChangelogPageResponse>(
-      `/api/changelog?page=${page}&per_page=${perPage}${mode === "git" ? "&mode=git" : ""}`
+      `/api/changelog?page=${page}&per_page=${perPage}${mode === "git" ? "&mode=git" : ""}${includeHidden ? "&include_hidden=1" : ""}`
     ),
 
   // Admin / Owner
@@ -190,17 +253,45 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload)
     }),
+  adminUpdateLauncherStatus: (payload: { statuses?: Record<string, LauncherVerifiedStatus>; id?: string; status?: LauncherVerifiedStatus }) =>
+    req<{ ok: boolean; changedCount: number; launcherVerifiedStatus: LauncherVerifiedMap }>("/api/admin/launcher-status", {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+  adminSaveSiteContent: (payload: Partial<SiteContentConfig>) =>
+    req<{ ok: boolean; siteContent: SiteContentConfig }>("/api/admin/site-content", {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+  adminDeleteChangelog: (id: string) =>
+    req<{ ok: boolean; deletedId: string }>(`/api/admin/changelog/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    }),
+  adminGetPendingQueue: () =>
+    req<{ ok: boolean; operations: BatchOperation[]; updatedAt: string | null }>("/api/admin/pending-queue"),
+  adminSavePendingQueue: (operations: BatchOperation[]) =>
+    req<{ ok: boolean; count: number; operations: BatchOperation[]; updatedAt: string | null }>("/api/admin/pending-queue", {
+      method: "PUT",
+      body: JSON.stringify({ operations })
+    }),
+  adminClearPendingQueue: () =>
+    req<{ ok: boolean; count: number; operations: BatchOperation[] }>("/api/admin/pending-queue", {
+      method: "DELETE"
+    }),
   adminListAuditLogs: (offset = 0, limit = 20) =>
     req<import("../shared/types").AuditLogPageResponse>(`/api/admin/audit-logs?offset=${offset}&limit=${limit}`),
-  adminListUsers: () => req<{ users: PublicUser[]; pendingCount: number }>("/api/admin/users"),
+  adminListUsers: () => req<{ users: AdminUserRecord[]; pendingCount: number }>("/api/admin/users"),
   adminCreateUser: (payload: {
     displayName: string;
     password: string;
     initialRole?: "pending" | "approved" | "admin";
     mustChangePassword?: boolean;
     avatarColor?: string;
+    minecraftId?: string;
+    email?: string;
+    adminNote?: string;
   }) =>
-    req<{ ok: boolean; user: PublicUser }>("/api/admin/users", {
+    req<{ ok: boolean; user: AdminUserRecord }>("/api/admin/users", {
       method: "POST",
       body: JSON.stringify(payload)
     }),
@@ -214,9 +305,12 @@ export const api = {
       status?: "pending" | "approved" | "disabled";
       newPassword?: string;
       mustChangePassword?: boolean;
+      minecraftId?: string | null;
+      email?: string | null;
+      adminNote?: string | null;
     }
   ) =>
-    req<{ ok: boolean; user: PublicUser }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    req<{ ok: boolean; user: AdminUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(payload)
     }),
@@ -257,10 +351,13 @@ export const api = {
     existingZh?: string;
     existingEn?: string;
     save?: boolean;
+    regenerate?: boolean;
   }) =>
     req<{
       ok: boolean;
       usedAi: boolean;
+      modelUsed?: string;
+      source?: "ai";
       zh: string;
       en: string;
       requiredDependencies?: string[];
@@ -270,6 +367,28 @@ export const api = {
     }>("/api/admin/generate-description", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+
+  adminBackfillMissingDescriptions: (payload?: { limit?: number; includeBuiltin?: boolean }) =>
+    req<{
+      ok: boolean;
+      processed: number;
+      skipped: number;
+      failed: number;
+      remaining: number;
+      items: Array<{
+        path: string;
+        name: string;
+        kind: "mod" | "resourcepack";
+        status: "generated" | "skipped" | "failed";
+        zh?: string;
+        en?: string;
+        modelUsed?: string;
+        reason?: string;
+      }>;
+    }>("/api/admin/descriptions/backfill-missing", {
+      method: "POST",
+      body: JSON.stringify(payload || {})
     }),
 
   adminCheckUpdates: () => req<{ checkedAt: string; updates: ModUpdateCheckItem[] }>("/api/admin/check-updates"),
@@ -338,17 +457,29 @@ export const api = {
       body: file
     }),
 
-  adminBatchSync: (operations: BatchOperation[]) =>
-    req<{ ok: boolean; triggered: boolean; workflowUrl: string; aternosTodos: AternosTodoItem[] }>(
-      "/api/admin/batch-sync",
-      {
-        method: "POST",
-        body: JSON.stringify({ operations })
-      }
-    ),
+  adminBatchSync: (
+    operations: BatchOperation[],
+    options?: { silentPublic?: boolean; clearQueue?: boolean }
+  ) =>
+    req<{
+      ok: boolean;
+      triggered: boolean;
+      workflowUrl: string;
+      aternosTodos: AternosTodoItem[];
+      publishId?: string;
+      deferredChangelog?: boolean;
+      hiddenUntilUnlocked?: boolean;
+    }>("/api/admin/batch-sync", {
+      method: "POST",
+      body: JSON.stringify({
+        operations,
+        ...(options?.silentPublic ? { silentPublic: true } : {}),
+        ...(options?.clearQueue !== undefined ? { clearQueue: options.clearQueue } : {})
+      })
+    }),
 
   adminResolveSuggestion: (
-    issueNumber: number,
+    issueIdOrNumber: number | string,
     payload: { decision: Exclude<SuggestionStatus, "pending">; reason?: string }
   ) =>
     req<{
@@ -357,7 +488,7 @@ export const api = {
       whatsappMessage: string;
       trashed?: boolean;
       trashedRecord?: import("../shared/types").TrashedSuggestionRecord;
-    }>(`/api/admin/suggestions/${issueNumber}/resolve`, {
+    }>(`/api/admin/suggestions/${encodeURIComponent(String(issueIdOrNumber))}/resolve`, {
       method: "POST",
       body: JSON.stringify(payload)
     }),
@@ -392,6 +523,88 @@ export const api = {
   adminListVisibility: () =>
     req<{ sections: import("../shared/types").AdminVisibilityItem[]; isOwner: boolean }>("/api/admin/visibility"),
 
+  adminSaveVisibilityBundle: (payload: {
+    silent?: boolean;
+    sections?: Array<{
+      section: import("../shared/types").VisibilitySectionKey;
+      enabled?: boolean;
+      displayMode?: import("../shared/types").VisibilityDisplayMode;
+      hideMessage?: boolean;
+      showAuthButtons?: boolean;
+      messageZh?: string;
+      messageEn?: string;
+      roleMessages?: Partial<
+        Record<
+          import("../shared/types").VisibilityRole,
+          { messageZh?: string | null; messageEn?: string | null } | null
+        >
+      > | null;
+      allowedRoles?: import("../shared/types").VisibilityRole[];
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+    }>;
+    packDisplay?: {
+      settings?: {
+        sortMode?: import("../shared/types").PackSortMode;
+        customOrderMods?: string[];
+        customOrderRps?: string[];
+        mergeAdjacentLocked?: boolean;
+        mergedLockedTemplateZh?: string;
+        mergedLockedTemplateEn?: string;
+        mergeInstallTerminalLocks?: boolean;
+        mergedInstallTerminalMessageZh?: string;
+        mergedInstallTerminalMessageEn?: string;
+        mergeInstallTerminalRoles?: import("../shared/types").VisibilityRole[];
+        mergedInstallTerminalHideMessage?: boolean;
+        mergedInstallTerminalShowAuthButtons?: boolean;
+        mergedInstallTerminalRoleMessages?: Partial<
+          Record<
+            import("../shared/types").VisibilityRole,
+            { messageZh?: string | null; messageEn?: string | null } | null
+          >
+        > | null;
+        pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner | null;
+        pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner | null;
+        categories?: import("../shared/types").PackCategory[];
+        itemCategories?: Record<string, string>;
+      };
+      items?: Array<{
+        path: string;
+        categoryId?: string | null;
+        enabled?: boolean;
+        displayMode?: import("../shared/types").VisibilityDisplayMode;
+        hideMessage?: boolean;
+        messageZh?: string;
+        messageEn?: string;
+        roleMessages?: Partial<
+          Record<
+            import("../shared/types").VisibilityRole,
+            { messageZh?: string | null; messageEn?: string | null } | null
+          >
+        > | null;
+        allowedRoles?: import("../shared/types").VisibilityRole[];
+        allowUserIds?: string[];
+        denyUserIds?: string[];
+        highlight?: import("../shared/types").ItemHighlightBadge | null;
+      }>;
+    };
+    suggestionBoard?: Partial<import("../shared/types").SuggestionBoardSettings>;
+  }) =>
+    req<{
+      ok: boolean;
+      changed: boolean;
+      skippedAudit: boolean;
+      silent: boolean;
+      totalChanges: number;
+      updatedSections: import("../shared/types").VisibilitySectionKey[];
+      unlockedChangelogs: number;
+      sections: import("../shared/types").AdminVisibilityItem[];
+      suggestionBoard: import("../shared/types").SuggestionBoardSettings;
+    }>("/api/admin/visibility-bundle", {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+
   adminUpdateVisibility: (
     section: import("../shared/types").VisibilitySectionKey,
     patch: {
@@ -410,6 +623,7 @@ export const api = {
       allowUserIds?: string[];
       denyUserIds?: string[];
       showAuthButtons?: boolean;
+      silent?: boolean;
     }
   ) =>
     req<{ ok: boolean; sections: import("../shared/types").AdminVisibilityItem[] }>(
@@ -456,7 +670,8 @@ export const api = {
       allowedRoles?: import("../shared/types").VisibilityRole[];
       allowUserIds?: string[];
       denyUserIds?: string[];
-    }>
+    }>,
+    silent = false
   ) =>
     req<{
       ok: boolean;
@@ -464,7 +679,7 @@ export const api = {
       sections: import("../shared/types").AdminVisibilityItem[];
     }>("/api/admin/visibility/batch", {
       method: "PUT",
-      body: JSON.stringify({ sections })
+      body: JSON.stringify({ sections, ...(silent ? { silent: true } : {}) })
     }),
 
   adminGetPackDisplay: () =>

@@ -1,6 +1,8 @@
 README.md
 install-mac.sh
+install-linux.sh
 install-win.ps1
 .github/**
+.agents/**
 **/.gitkeep
 portal/**

@@ -13,15 +13,8 @@ const MODRINTH_API = "https://api.modrinth.com/v2";
 const USER_AGENT = "JustinTse257MTR-Portal/1.0 (https://github.com/JustinTse257/JustinTse257MTR)";
 const FABRIC_API_PROJECT_ID = "P7dR8mSH";
 
-export const MTR3_LOCKED_SLUGS = new Set([
-  "minecraft-transit-railway",
-  "jcm",
-  "the-tube",
-  "station-decoration",
-  "mtr-ante",
-  "mtr-nte",
-  "fangsu-mtr-addon"
-]);
+import { MTR3_LOCKED_SLUGS, detectMtr3Locked } from "../shared/mtr3";
+export { MTR3_LOCKED_SLUGS, detectMtr3Locked };
 
 export function detectMtr4Risk(input: {
   slug?: string;

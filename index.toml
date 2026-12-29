@@ -91,10 +91,6 @@ hash = "205069dcc624492463dda9d086ea0edee70554d71bdf83a7dd7d09872cedd419"
 metafile = true
 
 [[files]]
-file = "install-linux.sh"
-hash = "fa90e8e22dbad1a20f81a329b1eecbeb3db8a93ac2faec7b734a34145565dd58"
-
-[[files]]
 file = "mods/architectury-api.pw.toml"
 hash = "34c16397b25b263eb55435eaf1ae758d6747da76fb7319734df0f92725c165cc"
 metafile = true

@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AdminRequestTarget,
+  FeedbackAttachmentMeta,
+  FeedbackSubType,
   Lang,
   ModrinthSearchHit,
   ModrinthVersionOption,
@@ -10,6 +13,7 @@ import type {
   SuggestionType
 } from "../../shared/types";
 import { api } from "../api";
+import type { SuggestionPrefillRequest } from "../App";
 import { getDict, MTR3_LOCKED_WARNING, SAFE_RESOURCE_SITES } from "../i18n";
 import {
   inspectModJar,
@@ -27,10 +31,12 @@ import {
   CloseIcon,
   CopyIcon,
   ExternalLinkIcon,
+  LockIcon,
   PackageIcon,
   RefreshIcon,
   SearchIcon,
   ShieldIcon,
+  TrashIcon,
   UploadIcon
 } from "./Icons";
 import { TargetVersionField } from "./TargetVersionField";
@@ -47,6 +53,8 @@ interface SuggestionsViewProps {
   loading: boolean;
   isOffline?: boolean;
   isPreviewing?: boolean;
+  prefill?: SuggestionPrefillRequest | null;
+  onConsumePrefill?: () => void;
   onRefreshSuggestions: () => void;
   onRefreshPolls?: () => void;
   onOpenAuth: (tab: "login" | "register") => void;
@@ -54,19 +62,48 @@ interface SuggestionsViewProps {
   onCopy: (text: string) => void;
 }
 
+const FEEDBACK_SUBTYPES: ReadonlyArray<{ id: FeedbackSubType; zh: string; en: string }> = [
+  { id: "server_bug", zh: "伺服器問題", en: "Server Bug" },
+  { id: "web_bug", zh: "網站問題", en: "Website Bug" },
+  { id: "installer_bug", zh: "安裝腳本/更新器 Bug", en: "Installer & Updater Bug" },
+  { id: "feature", zh: "功能建議", en: "Feature Request" },
+  { id: "admin_request", zh: "申請成為管理員（伺服器／網站）", en: "Apply for Admin (Server / Web)" },
+  { id: "other", zh: "其他", en: "Other" }
+];
+
+const ADMIN_TARGET_OPTIONS: ReadonlyArray<{ id: AdminRequestTarget; zh: string; en: string }> = [
+  { id: "server_op", zh: "伺服器管理員", en: "Server Admin" },
+  { id: "web_admin", zh: "網站管理員", en: "Web Admin" },
+  { id: "both", zh: "兩者皆申請", en: "Both" }
+];
+
 const MTR3_WARN_SLUGS = new Set([
   "minecraft-transit-railway",
   "jcm",
   "the-tube",
   "station-decoration",
   "mtr-ante",
-  "mtr-nte"
+  "mtr-nte",
+  "fangsu-mtr-addon",
+  "reality-city-construction"
 ]);
 
 function formatFileSizeMb(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${bytes} B`;
+}
+
+function stripLoginPrefixForPending(msg: string, lang: Lang): string {
+  if (lang === "zh") {
+    return msg
+      .replace(/^請先登入並/, "")
+      .replace(/^登入並/, "帳號")
+      .replace(/需登入已獲批核/, "需待帳號獲批核");
+  }
+  return msg
+    .replace(/^Sign in and\s+/i, "Once ")
+    .replace(/^Sign in with an approved member account to\s+/i, "Wait for admin approval to ");
 }
 
 export function SuggestionsView({
@@ -80,6 +117,8 @@ export function SuggestionsView({
   loading,
   isOffline = false,
   isPreviewing = false,
+  prefill,
+  onConsumePrefill,
   onRefreshSuggestions,
   onRefreshPolls,
   onOpenAuth,
@@ -110,6 +149,13 @@ export function SuggestionsView({
   const [suggestedRpMode, setSuggestedRpMode] = useState<"admin" | "auto" | "optional">("admin");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Tab 4 (Feedback / Bug Report / Admin Application) state
+  const [feedbackSubType, setFeedbackSubType] = useState<FeedbackSubType>("server_bug");
+  const [adminTarget, setAdminTarget] = useState<AdminRequestTarget>("both");
+  const [privateToAdmins, setPrivateToAdmins] = useState(false);
+  const [fbAttachments, setFbAttachments] = useState<FeedbackAttachmentMeta[]>([]);
+  const [uploadingFbAtt, setUploadingFbAtt] = useState(false);
 
   // Local .jar / .zip File.slice() inspection + 95 MB streaming staging upload
   const [inspectResult, setInspectResult] = useState<ModJarInspectSuccess | ResourcePackZipInspectSuccess | null>(
@@ -146,6 +192,20 @@ export function SuggestionsView({
     };
   }, []);
 
+  // Apply external prefill (e.g. from LauncherGuideModal -> Tab 4 installer_bug + launcher name)
+  useEffect(() => {
+    if (!prefill) return;
+    if (prefill.tab) setReqType(prefill.tab);
+    if (prefill.subType) {
+      setFeedbackSubType(prefill.subType);
+      setPrivateToAdmins(prefill.subType === "admin_request");
+    }
+    if (prefill.targetName !== undefined) {
+      setTargetName(prefill.targetName);
+    }
+    onConsumePrefill?.();
+  }, [prefill, onConsumePrefill]);
+
   const allowSubmitRoles = suggestionBoard?.allowSubmitRoles || ["approved"];
   const canSubmit = Boolean(
     user &&
@@ -159,6 +219,7 @@ export function SuggestionsView({
     lang === "zh"
       ? suggestionBoard?.blockedMessageZh || t.suggestNeedLogin
       : suggestionBoard?.blockedMessageEn || t.suggestNeedLogin;
+  const pendingBlockedMessage = stripLoginPrefixForPending(blockedMessage, lang);
   const blockedShowAuth = suggestionBoard ? suggestionBoard.blockedShowAuthButtons : true;
 
   const selectedMod = useMemo(() => {
@@ -486,6 +547,37 @@ export function SuggestionsView({
     }
   };
 
+  const handleUploadFeedbackFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || uploadingFbAtt || isOffline) return;
+    const remainingSlots = Math.max(0, 3 - fbAttachments.length);
+    if (remainingSlots <= 0) {
+      onToast(lang === "zh" ? "每次回報最多可附加 3 個檔案" : "Up to 3 attachments per report", "err");
+      return;
+    }
+    const picked = Array.from(files).slice(0, remainingSlots);
+    setUploadingFbAtt(true);
+    try {
+      for (const file of picked) {
+        const res = await api.uploadFeedbackAttachment(file);
+        setFbAttachments((prev) => [...prev, res.attachment]);
+      }
+      onToast(lang === "zh" ? "附件已上傳" : "Attachment uploaded", "ok");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Upload failed", "err");
+    } finally {
+      setUploadingFbAtt(false);
+    }
+  };
+
+  const handleRemoveFeedbackAttachment = async (attId: string) => {
+    setFbAttachments((prev) => prev.filter((a) => a.id !== attId));
+    try {
+      await api.deleteFeedbackAttachment(attId);
+    } catch {
+      // ignore if already removed
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
@@ -503,14 +595,23 @@ export function SuggestionsView({
 
     if (reqType === "mod-update") {
       if (!selectedMod) {
-        onToast(lang === "zh" ? "請先選擇要催更嘅現有模組" : "Please select an existing mod", "err");
+        onToast(lang === "zh" ? "請先選擇要更新嘅現有模組" : "Please select an existing mod", "err");
         return;
       }
       finalName = selectedMod.name;
       finalModFile = selectedMod.path;
       finalCurVer = selectedMod.versionLabel;
     } else if (!finalName) {
-      onToast(lang === "zh" ? "請輸入項目名稱或從 Modrinth 搜尋揀選" : "Please enter item name or pick from Modrinth", "err");
+      onToast(
+        reqType === "feedback"
+          ? lang === "zh"
+            ? "請輸入標題／問題摘要"
+            : "Please enter a title or summary"
+          : lang === "zh"
+            ? "請輸入項目名稱或從 Modrinth 搜尋揀選"
+            : "Please enter item name or pick from Modrinth",
+        "err"
+      );
       return;
     }
 
@@ -523,18 +624,38 @@ export function SuggestionsView({
         modFile: finalModFile,
         currentVersion: finalCurVer,
         suggestedSide: reqType === "mod" ? suggestedSide : undefined,
-        suggestedOptional: reqType === "mod" && suggestedSide === "client" ? suggestedOptional : undefined,
+        suggestedOptional:
+          reqType === "mod" && (suggestedSide === "client" || suggestedSide === "both") ? suggestedOptional : undefined,
         suggestedRpMode: reqType === "resourcepack" ? suggestedRpMode : undefined,
         notes: notes.trim() || undefined,
-        attachmentAssetId: uploadedAttachment?.assetId,
-        attachmentAssetName: uploadedAttachment?.assetName,
-        attachmentReleaseTag: uploadedAttachment?.releaseTag
+        attachmentAssetId: reqType === "feedback" ? undefined : uploadedAttachment?.assetId,
+        attachmentAssetName: reqType === "feedback" ? undefined : uploadedAttachment?.assetName,
+        attachmentReleaseTag: reqType === "feedback" ? undefined : uploadedAttachment?.releaseTag,
+        ...(reqType === "feedback"
+          ? {
+              subType: feedbackSubType,
+              adminTarget: feedbackSubType === "admin_request" ? adminTarget : undefined,
+              privateToAdmins,
+              attachmentIds: fbAttachments.map((a) => a.id)
+            }
+          : {})
       });
       if (res.deduplicated) {
         onToast(
           lang === "zh"
-            ? `此模組已有催更單，已為你於 #${res.issueNumber} 加上 +1！`
+            ? `此模組已有更新申請，已為你於 #${res.issueNumber} 加上 +1！`
             : `Existing update request found — added your +1 to #${res.issueNumber}!`,
+          "ok"
+        );
+      } else if (reqType === "feedback") {
+        onToast(
+          privateToAdmins
+            ? lang === "zh"
+              ? "已送出私密回報（僅管理員可見）！"
+              : "Private report submitted (admins only)!"
+            : lang === "zh"
+              ? "已成功提交回報！"
+              : "Report submitted!",
           "ok"
         );
       } else {
@@ -544,6 +665,8 @@ export function SuggestionsView({
         );
       }
       resetAllFormState();
+      setFbAttachments([]);
+      setPrivateToAdmins(feedbackSubType === "admin_request");
       clearMrResults();
       onRefreshSuggestions();
     } catch (err) {
@@ -591,7 +714,14 @@ export function SuggestionsView({
   const typeLabel = (tp: SuggestionType) => {
     if (tp === "mod") return t.typeNewMod;
     if (tp === "resourcepack") return t.typeNewRp;
+    if (tp === "feedback") return t.typeFeedback;
     return t.typeModUpdate;
+  };
+
+  const feedbackSubTypeLabel = (sub?: FeedbackSubType) => {
+    const found = FEEDBACK_SUBTYPES.find((x) => x.id === sub);
+    if (!found) return lang === "zh" ? "其他" : "Other";
+    return lang === "zh" ? found.zh : found.en;
   };
 
   if (visibility && !visibility.visible) {
@@ -643,7 +773,7 @@ export function SuggestionsView({
 
   return (
     <div className="stack-lg">
-      {/* Submission Form + Safe Resource Sites */}
+      {/* Submission Form + Resource Sites (align-items: start avoids stretching compact cards) */}
       <div className="suggest-layout">
         <section className="card">
           <h2 className="section-title">{t.suggestSectionTitle}</h2>
@@ -681,13 +811,13 @@ export function SuggestionsView({
             </div>
           ) : !canSubmit ? (
             isPendingMember ? (
-              <div className="alert alert-warn">
-                <div className="alert-title-row">
-                  <ClockIcon size={16} />
+              <div className="pending-compact-card" role="status">
+                <div className="pending-compact-head">
+                  <ClockIcon size={18} />
                   <strong>{t.pendingBannerTitle}</strong>
                 </div>
-                <p>{blockedMessage}</p>
-                <div className="copy-box-inline">
+                <p className="pending-compact-desc">{pendingBlockedMessage}</p>
+                <div className="pending-compact-copy">
                   <code className="copy-preview">{notifyAdminMsg}</code>
                   <button
                     type="button"
@@ -720,9 +850,9 @@ export function SuggestionsView({
                 </span>
               </div>
 
-              {/* 3 Request Types */}
-              <div className="seg-control seg-3" role="tablist" aria-label="Suggestion Type">
-                {(["mod", "resourcepack", "mod-update"] as SuggestionType[]).map((tp) => (
+              {/* 4 Request Tabs */}
+              <div className="seg-control seg-4" role="tablist" aria-label="Suggestion Type">
+                {(["mod", "resourcepack", "mod-update", "feedback"] as SuggestionType[]).map((tp) => (
                   <button
                     key={tp}
                     type="button"
@@ -741,9 +871,9 @@ export function SuggestionsView({
                 ))}
               </div>
 
-              {/* Built-in Modrinth Search */}
-              {reqType !== "mod-update" && (
-                <div className="search-box">
+              {/* Built-in Modrinth Search (clean single-layer container, no redundant double border) */}
+              {(reqType === "mod" || reqType === "resourcepack") && (
+                <div className="search-box-flat">
                   <form className="search-row" onSubmit={handleMrSearch}>
                     <div className="search-input-wrap">
                       <input
@@ -865,8 +995,8 @@ export function SuggestionsView({
                 </div>
               )}
 
-              {/* Local File Upload (Entries ③ New Mod .jar & ④ New Resource Pack .zip) — no restrictive accept attribute */}
-              {reqType !== "mod-update" && (
+              {/* Local File Upload (New Mod .jar & New Resource Pack .zip) */}
+              {(reqType === "mod" || reqType === "resourcepack") && (
                 <div className="stack-sm">
                   <label className="dropzone">
                     <input
@@ -883,15 +1013,15 @@ export function SuggestionsView({
                       <span>
                         {uploadingFile
                           ? lang === "zh"
-                            ? "正在串流上傳至暫存區..."
-                            : "Streaming file to staging..."
+                            ? "正在上傳檔案..."
+                            : "Uploading file..."
                           : reqType === "mod"
                             ? lang === "zh"
-                              ? "或直接選擇本地 .jar 模組檔（自動讀取 fabric.mod.json，上限 95 MB／每日 5 次）"
-                              : "Or attach a local .jar mod (auto-reads fabric.mod.json, max 95 MB / 5 per day)"
+                              ? "或選擇本地 .jar 模組檔（自動讀取資訊，上限 95 MB／每日 5 次）"
+                              : "Or attach a local .jar mod (auto-inspects metadata, max 95 MB / 5 per day)"
                             : lang === "zh"
-                              ? "或直接選擇本地 .zip 資源包（自動讀取 pack.mcmeta 與縮圖，上限 95 MB／每日 5 次）"
-                              : "Or attach a local .zip resource pack (auto-reads pack.mcmeta & icon, max 95 MB / 5 per day)"}
+                              ? "或選擇本地 .zip 資源包（自動讀取資訊與縮圖，上限 95 MB／每日 5 次）"
+                              : "Or attach a local .zip resource pack (auto-inspects metadata & icon, max 95 MB / 5 per day)"}
                       </span>
                     </span>
                   </label>
@@ -957,8 +1087,8 @@ export function SuggestionsView({
                       </strong>
                       <p style={{ margin: "0.3rem 0 0" }}>
                         {lang === "zh"
-                          ? "已為你自動預填名稱與簡介！此檔案超過網站免費直傳上限（95 MB），請於下方「來源連結」貼上外部雲端分享連結（支援自動拉取：直連網址、GitHub Release、Google Drive 公開連結、Dropbox、Pixeldrain；百度網盤等需登入網盤需手動處理）。"
-                          : "Name & description have been auto-filled! Because this file exceeds the 95 MB free direct upload limit, please paste an external cloud share link below (auto-fetch supports: Direct URL, GitHub Release, public Google Drive, Dropbox, Pixeldrain; login-walled drives like Baidu Netdisk require manual handling)."}
+                          ? "已自動預填名稱與簡介！此檔案超過 95 MB 直傳上限，請於下方「來源連結」貼上外部雲端分享連結（支援直連、Google Drive 公開連結、Dropbox、Pixeldrain）。"
+                          : "Name & description have been auto-filled! Because this file exceeds the 95 MB upload cap, paste an external cloud share link below (direct URL, public Google Drive, Dropbox, Pixeldrain)."}
                       </p>
                     </div>
                   )}
@@ -967,180 +1097,312 @@ export function SuggestionsView({
 
               {/* Submission Form */}
               <form className="stack-sm" onSubmit={handleSubmit}>
-                {reqType === "mod-update" ? (
-                  <div className="field">
-                    <label htmlFor="existing-mod-select">{t.selectExistingMod}</label>
-                    <select
-                      id="existing-mod-select"
-                      className="input"
-                      value={selectedModPath}
-                      onChange={(e) => handleSelectExistingMod(e.target.value)}
-                      required
-                    >
-                      <option value="">
-                        {lang === "zh" ? "-- 請選擇伺服器現有模組 --" : "-- Select an existing server mod --"}
-                      </option>
-                      {(pack?.mods || []).map((m) => (
-                        <option key={m.path} value={m.path}>
-                          {m.name} ({t.currentLockedVer}: {m.versionLabel})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  <div className="field">
-                    <label htmlFor="suggest-target-name">{t.targetNameLabel}</label>
-                    <input
-                      id="suggest-target-name"
-                      type="text"
-                      className="input"
-                      value={targetName}
-                      onChange={(e) => handleManualTargetNameChange(e.target.value)}
-                      maxLength={140}
-                      required
-                    />
-                  </div>
-                )}
+                {reqType === "feedback" ? (
+                  <>
+                    <div className="field">
+                      <label htmlFor="feedback-subtype-select">
+                        {lang === "zh" ? "回報／建議類型" : "Category"}
+                      </label>
+                      <select
+                        id="feedback-subtype-select"
+                        className="input"
+                        value={feedbackSubType}
+                        onChange={(e) => {
+                          const next = e.target.value as FeedbackSubType;
+                          setFeedbackSubType(next);
+                          if (next === "admin_request") {
+                            setPrivateToAdmins(true);
+                          }
+                        }}
+                      >
+                        {FEEDBACK_SUBTYPES.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {lang === "zh" ? st.zh : st.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {showMtr3LockWarning && (
-                  <div className="alert alert-danger alert-inline" role="alert">
-                    <AlertIcon size={16} className="alert-icon" />
-                    <span>{MTR3_LOCKED_WARNING[lang]}</span>
-                  </div>
-                )}
-
-                {/* Standalone Target Version Field */}
-                <TargetVersionField
-                  id="suggest-target-version"
-                  lang={lang}
-                  hasSelection={hasSelectedProject}
-                  nonModrinth={nonModrinthProject}
-                  loading={versionsLoading}
-                  error={versionsError}
-                  versions={versionOptions}
-                  selectedVersionId={selectedVersionId}
-                  currentVersionId={reqType === "mod-update" ? selectedMod?.modrinthVersionId : undefined}
-                  onSelectVersion={(v) => {
-                    setSelectedVersionId(v.id);
-                    setTargetUrl(v.url || v.pageUrl);
-                  }}
-                />
-
-                <div className="field">
-                  <label htmlFor="suggest-target-url">{t.targetUrlLabel}</label>
-                  <input
-                    id="suggest-target-url"
-                    type="url"
-                    className="input"
-                    value={targetUrl}
-                    onChange={(e) => handleManualTargetUrlChange(e.target.value)}
-                    placeholder="https://modrinth.com/..."
-                  />
-                </div>
-
-                {reqType === "mod" && (
-                  <div className="field">
-                    <label htmlFor="suggest-side-select">
-                      {lang === "zh" ? "模組安裝環境（端點）" : "Mod Side / Environment"}
-                    </label>
-                    <select
-                      id="suggest-side-select"
-                      className="input"
-                      value={suggestedSide}
-                      onChange={(e) => {
-                        const next = e.target.value as "both" | "client" | "server" | "unknown";
-                        setSuggestedSide(next);
-                        setSuggestedOptional(next === "client");
-                      }}
-                    >
-                      <option value="unknown">
-                        {lang === "zh" ? "待管理員確認（不確定）" : "Pending admin verification (Unsure)"}
-                      </option>
-                      <option value="both">{t.sideBoth}</option>
-                      <option value="client">{t.sideClient}</option>
-                      <option value="server">{t.sideServer}</option>
-                    </select>
-                    {suggestedSide === "both" ? (
-                      <div className="alert alert-warn">
-                        <strong>
-                          {lang === "zh"
-                            ? "客戶端及伺服器端必裝（需同步伺服器，已鎖定不可設為可選模組）"
-                            : "Client & Server required (must sync with server; cannot be optional)"}
-                        </strong>
-                      </div>
-                    ) : suggestedSide === "server" ? (
-                      <div className="alert alert-info">
-                        <strong>
-                          {lang === "zh"
-                            ? "僅安裝於伺服器端（免玩家下載；packwiz-installer 同步時會自動跳過，不可設為可選）"
-                            : "Server-only mod (skipped by packwiz-installer so players do not download it; cannot be optional)"}
-                        </strong>
-                      </div>
-                    ) : suggestedSide === "client" ? (
-                      <div className="stack-sm">
-                        <span className="badge badge-client">
-                          {lang === "zh" ? "客戶端模組" : "Client Mod"}
-                        </span>
-                        <label htmlFor="suggest-install-mode" className="muted-sm">
-                          {t.installModeLabel}
+                    {feedbackSubType === "admin_request" && (
+                      <div className="field">
+                        <label htmlFor="feedback-admin-target">
+                          {lang === "zh" ? "申請管理範圍" : "Target Role"}
                         </label>
                         <select
-                          id="suggest-install-mode"
+                          id="feedback-admin-target"
                           className="input"
-                          value={suggestedOptional ? "optional" : "required"}
-                          onChange={(e) => setSuggestedOptional(e.target.value === "optional")}
+                          value={adminTarget}
+                          onChange={(e) => setAdminTarget(e.target.value as AdminRequestTarget)}
                         >
-                          <option value="optional">{t.installModeOptional}</option>
-                          <option value="required">{t.installModeRequired}</option>
+                          {ADMIN_TARGET_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {lang === "zh" ? opt.zh : opt.en}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="field">
+                      <label htmlFor="suggest-target-name">
+                        {lang === "zh" ? "標題／簡短摘要" : "Title / Summary"}
+                      </label>
+                      <input
+                        id="suggest-target-name"
+                        type="text"
+                        className="input"
+                        value={targetName}
+                        onChange={(e) => setTargetName(e.target.value)}
+                        maxLength={140}
+                        placeholder={
+                          lang === "zh"
+                            ? "例如：啟動器安裝失敗、某功能建議或申請理由..."
+                            : "e.g. Launcher setup issue, feature idea, or application summary..."
+                        }
+                        required
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="suggest-notes">
+                        {lang === "zh" ? "詳細說明（步驟、重現方式或申請簡介）" : "Details (steps, context, or background)"}
+                      </label>
+                      <textarea
+                        id="suggest-notes"
+                        className="input textarea"
+                        rows={4}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        maxLength={1500}
+                      />
+                    </div>
+
+                    {/* Multi-file attachments (up to 3 files) */}
+                    <div className="field">
+                      <label>{lang === "zh" ? "上傳附件（選填，最多 3 個檔案）" : "Upload Attachments (optional, up to 3 files)"}</label>
+                      <label className="dropzone">
+                        <input
+                          type="file"
+                          multiple
+                          className="sr-only"
+                          disabled={uploadingFbAtt || isOffline || fbAttachments.length >= 3}
+                          onChange={(e) => {
+                            void handleUploadFeedbackFiles(e.target.files);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                        <span className="dropzone-inner">
+                          <UploadIcon size={15} />
+                          <span>
+                            {uploadingFbAtt
+                              ? lang === "zh"
+                                ? "正在上傳附件..."
+                                : "Uploading attachments..."
+                              : lang === "zh"
+                                ? "點擊或拖拉上傳截圖（.webp ≤5MB）、日誌或影片（.log/.txt/.pdf/.zip/.mp4/.webm/.mov ≤15MB）"
+                                : "Attach screenshots (.webp ≤5MB), logs, or clips (.log/.txt/.pdf/.zip/.mp4/.webm/.mov ≤15MB)"}
+                          </span>
+                        </span>
+                      </label>
+                      {fbAttachments.length > 0 && (
+                        <ul className="fb-att-list">
+                          {fbAttachments.map((att) => (
+                            <li key={att.id} className="fb-att-item">
+                              <span className="fb-att-name">
+                                {att.fileName} ({formatFileSizeMb(att.sizeBytes)})
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-ghost btn-danger-text"
+                                onClick={() => void handleRemoveFeedbackAttachment(att.id)}
+                                aria-label={lang === "zh" ? "移除附件" : "Remove attachment"}
+                              >
+                                <TrashIcon size={12} />
+                                <span>{lang === "zh" ? "移除" : "Remove"}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <label className="checkbox-inline">
+                      <input
+                        type="checkbox"
+                        checked={privateToAdmins}
+                        onChange={(e) => setPrivateToAdmins(e.target.checked)}
+                      />
+                      <span>
+                        {lang === "zh"
+                          ? "僅管理員可見（不公開顯示）"
+                          : "Visible to admins only (private)"}
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    {reqType === "mod-update" ? (
+                      <div className="field">
+                        <label htmlFor="existing-mod-select">{t.selectExistingMod}</label>
+                        <select
+                          id="existing-mod-select"
+                          className="input"
+                          value={selectedModPath}
+                          onChange={(e) => handleSelectExistingMod(e.target.value)}
+                          required
+                        >
+                          <option value="">
+                            {lang === "zh" ? "-- 請選擇伺服器現有模組 --" : "-- Select an existing server mod --"}
+                          </option>
+                          {(pack?.mods || []).map((m) => (
+                            <option key={m.path} value={m.path}>
+                              {m.name} ({t.currentLockedVer}: {m.versionLabel})
+                            </option>
+                          ))}
                         </select>
                       </div>
                     ) : (
-                      <span className="muted-sm">
-                        {lang === "zh"
-                          ? "從上方 Modrinth 搜尋選取或上傳 .jar 將自動判定客戶端／客戶端及伺服器端／僅伺服器端（僅伺服器端免玩家下載，不設必裝／可選；客戶端及伺服器端可由管理員決定是否可選），亦可手動選擇。"
-                          : "Picking from Modrinth search or uploading a .jar auto-detects client / both / server (server-only needs no player download and has no required/optional choice; for client & server the admin decides whether it can be optional), or choose manually."}
-                      </span>
+                      <div className="field">
+                        <label htmlFor="suggest-target-name">{t.targetNameLabel}</label>
+                        <input
+                          id="suggest-target-name"
+                          type="text"
+                          className="input"
+                          value={targetName}
+                          onChange={(e) => handleManualTargetNameChange(e.target.value)}
+                          maxLength={140}
+                          required
+                        />
+                      </div>
                     )}
-                  </div>
+
+                    {showMtr3LockWarning && (
+                      <div className="alert alert-danger alert-inline" role="alert">
+                        <AlertIcon size={16} className="alert-icon" />
+                        <span>{MTR3_LOCKED_WARNING[lang]}</span>
+                      </div>
+                    )}
+
+                    {/* Standalone Target Version Field */}
+                    <TargetVersionField
+                      id="suggest-target-version"
+                      lang={lang}
+                      hasSelection={hasSelectedProject}
+                      nonModrinth={nonModrinthProject}
+                      loading={versionsLoading}
+                      error={versionsError}
+                      versions={versionOptions}
+                      selectedVersionId={selectedVersionId}
+                      currentVersionId={reqType === "mod-update" ? selectedMod?.modrinthVersionId : undefined}
+                      onSelectVersion={(v) => {
+                        setSelectedVersionId(v.id);
+                        setTargetUrl(v.url || v.pageUrl);
+                      }}
+                    />
+
+                    <div className="field">
+                      <label htmlFor="suggest-target-url">{t.targetUrlLabel}</label>
+                      <input
+                        id="suggest-target-url"
+                        type="url"
+                        className="input"
+                        value={targetUrl}
+                        onChange={(e) => handleManualTargetUrlChange(e.target.value)}
+                        placeholder="https://modrinth.com/..."
+                      />
+                    </div>
+
+                    {reqType === "mod" && (
+                      <div className="field">
+                        <label htmlFor="suggest-side-select">
+                          {lang === "zh" ? "安裝環境" : "Environment"}
+                        </label>
+                        <select
+                          id="suggest-side-select"
+                          className="input"
+                          value={suggestedSide}
+                          onChange={(e) => {
+                            const next = e.target.value as "both" | "client" | "server" | "unknown";
+                            setSuggestedSide(next);
+                            setSuggestedOptional(next === "client");
+                          }}
+                        >
+                          <option value="unknown">
+                            {lang === "zh" ? "待管理員確認（不確定）" : "Pending admin verification (Unsure)"}
+                          </option>
+                          <option value="both">{t.sideBoth}</option>
+                          <option value="client">{t.sideClient}</option>
+                          <option value="server">{t.sideServer}</option>
+                        </select>
+                        {suggestedSide === "server" ? (
+                          <div className="alert alert-info">
+                            <strong>
+                              {lang === "zh"
+                                ? "伺服器端模組（免玩家下載；同步時自動跳過，不設必裝／可選）"
+                                : "Server mod (skipped automatically on sync; not required/optional for players)"}
+                            </strong>
+                          </div>
+                        ) : suggestedSide === "client" || suggestedSide === "both" ? (
+                          <div className="stack-sm">
+                            <span className={`badge ${suggestedSide === "client" ? "badge-client" : "badge-both"}`}>
+                              {suggestedSide === "client" ? t.sideClient : t.sideBoth}
+                            </span>
+                            <label htmlFor="suggest-install-mode" className="muted-sm">
+                              {t.installModeLabel}
+                            </label>
+                            <select
+                              id="suggest-install-mode"
+                              className="input"
+                              value={suggestedOptional ? "optional" : "required"}
+                              onChange={(e) => setSuggestedOptional(e.target.value === "optional")}
+                            >
+                              <option value="required">{t.installModeRequired}</option>
+                              <option value="optional">{t.installModeOptional}</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <span className="muted-sm">
+                            {lang === "zh"
+                              ? "從上方 Modrinth 搜尋選取或上傳 .jar 將自動判定「客戶端及伺服器端／客戶端／伺服器端」，亦可手動選擇。"
+                              : "Selecting from Modrinth or uploading a .jar auto-detects Client & Server / Client / Server, or choose manually."}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {reqType === "resourcepack" && (
+                      <div className="field">
+                        <label htmlFor="suggest-rp-mode">
+                          {lang === "zh" ? "建議資源包套用方式" : "Suggested Resource Pack Mode"}
+                        </label>
+                        <select
+                          id="suggest-rp-mode"
+                          className="input"
+                          value={suggestedRpMode}
+                          onChange={(e) => setSuggestedRpMode(e.target.value as "admin" | "auto" | "optional")}
+                        >
+                          <option value="admin">{lang === "zh" ? "由管理員決定" : "Decided by Admin"}</option>
+                          <option value="auto">{t.rpAuto}</option>
+                          <option value="optional">{t.rpOptional}</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="field">
+                      <label htmlFor="suggest-notes">{t.notesLabel}</label>
+                      <textarea
+                        id="suggest-notes"
+                        className="input textarea"
+                        rows={3}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        maxLength={1000}
+                      />
+                    </div>
+                  </>
                 )}
 
-                {reqType === "resourcepack" && (
-                  <div className="field">
-                    <label htmlFor="suggest-rp-mode">
-                      {lang === "zh" ? "建議資源包套用方式" : "Suggested Resource Pack Mode"}
-                    </label>
-                    <select
-                      id="suggest-rp-mode"
-                      className="input"
-                      value={suggestedRpMode}
-                      onChange={(e) => setSuggestedRpMode(e.target.value as "admin" | "auto" | "optional")}
-                    >
-                      <option value="admin">
-                        {lang === "zh" ? "由管理員決定" : "Decided by Admin"}
-                      </option>
-                      <option value="auto">
-                        {lang === "zh" ? "進遊戲自動套用 (Paxi)" : "Auto-apply on launch (Paxi)"}
-                      </option>
-                      <option value="optional">
-                        {lang === "zh" ? "遊戲內手動啟用" : "Manual enable in-game"}
-                      </option>
-                    </select>
-                  </div>
-                )}
-
-                <div className="field">
-                  <label htmlFor="suggest-notes">{t.notesLabel}</label>
-                  <textarea
-                    id="suggest-notes"
-                    className="input textarea"
-                    rows={3}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    maxLength={1000}
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary" disabled={submitting || isOffline}>
+                <button type="submit" className="btn btn-primary" disabled={submitting || isOffline || uploadingFbAtt}>
                   {submitting ? t.submitting : t.submitSuggestionBtn}
                 </button>
               </form>
@@ -1410,14 +1672,26 @@ export function SuggestionsView({
         ) : (
           <div className="board-list">
             {visibleSuggestions.map((s) => (
-              <article key={s.issueNumber} className="board-item">
+              <article key={s.id || s.issueNumber} className="board-item">
                 <div className="board-item-head">
                   <div className="board-item-title-row">
                     {statusBadge(s.status)}
-                    <span className="badge badge-neutral">{typeLabel(s.type)}</span>
-                    <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
-                      #{s.issueNumber} {s.targetName}
-                    </a>
+                    <span className="badge badge-neutral">
+                      {s.type === "feedback" ? feedbackSubTypeLabel(s.subType) : typeLabel(s.type)}
+                    </span>
+                    {s.privateToAdmins && (
+                      <span className="badge badge-warn-subtle">
+                        <LockIcon size={11} aria-hidden="true" />
+                        <span>{lang === "zh" ? "僅管理員可見" : "Admins Only"}</span>
+                      </span>
+                    )}
+                    {s.source === "kv" || !s.issueUrl ? (
+                      <strong className="issue-link">{s.targetName}</strong>
+                    ) : (
+                      <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
+                        #{s.issueNumber} {s.targetName}
+                      </a>
+                    )}
                   </div>
                   <div className="board-item-right">
                     {s.upvotes > 0 && (
@@ -1456,6 +1730,24 @@ export function SuggestionsView({
                   </p>
                 )}
                 {s.notes && <p className="board-notes">{s.notes}</p>}
+                {s.kvAttachments && s.kvAttachments.length > 0 && (
+                  <div className="board-att-row">
+                    {s.kvAttachments.map((att) => (
+                      <a
+                        key={att.id}
+                        href={`/api/suggestions/attachments/${encodeURIComponent(att.id)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="chip-link"
+                      >
+                        <span>
+                          {att.fileName} ({formatFileSizeMb(att.sizeBytes)})
+                        </span>
+                        <ExternalLinkIcon size={11} />
+                      </a>
+                    ))}
+                  </div>
+                )}
                 {s.status === "declined" && s.declineReason && (
                   <div className="decline-box">
                     <strong>{t.declineReasonLabel}</strong> {s.declineReason}

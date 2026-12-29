@@ -27,6 +27,7 @@ import {
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 } from "../shared/visibilityDefaults";
+import { detectMtr3Locked } from "../shared/mtr3";
 import type { StoredUserRecord } from "./types";
 
 export {
@@ -496,6 +497,8 @@ export async function updateVisibilityRule(
       rule: VisibilityRuleRecord;
       rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
       ownerOnlyAudit: boolean;
+      changed: boolean;
+      newlyOpened: boolean;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -661,6 +664,34 @@ export async function updateVisibilityRule(
       ? Boolean(patch.showAuthButtons)
       : Boolean(existing.showAuthButtons);
 
+  const sameRoleMsgs = ALL_VISIBILITY_ROLES.every((r) =>
+    sameRoleMessageOverride(existing.roleMessages?.[r], nextRoleMessages?.[r])
+  );
+  const changed =
+    existing.enabled !== nextEnabled ||
+    existing.displayMode !== nextDisplayMode ||
+    Boolean(existing.hideMessage) !== nextHideMessage ||
+    Boolean(existing.showAuthButtons) !== nextShowAuthButtons ||
+    existing.messageZh !== nextMessageZh ||
+    existing.messageEn !== nextMessageEn ||
+    !sameRoleMsgs ||
+    !sameStringSet(existing.allowedRoles, nextAllowedRoles) ||
+    !sameStringSet(existing.allowUserIds, nextAllowUserIds) ||
+    !sameStringSet(existing.denyUserIds, nextDenyUserIds);
+
+  const newlyOpened = existing.enabled === true && nextEnabled === false;
+
+  if (!changed) {
+    return {
+      ok: true,
+      rule: existing,
+      rules,
+      ownerOnlyAudit: false,
+      changed: false,
+      newlyOpened: false
+    };
+  }
+
   const updatedRule: VisibilityRuleRecord = {
     section,
     enabled: nextEnabled,
@@ -705,7 +736,9 @@ export async function updateVisibilityRule(
     ok: true,
     rule: updatedRule,
     rules: nextRules,
-    ownerOnlyAudit
+    ownerOnlyAudit,
+    changed: true,
+    newlyOpened
   };
 }
 
@@ -1181,6 +1214,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
   type InternalEntry = {
     isLocked: boolean;
     isOptional: boolean;
+    isServerOnly: boolean;
     sortName: string;
     customIdx: number;
     pathKey: string;
@@ -1203,6 +1237,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
       bucket.push({
         isLocked: true,
         isOptional: false,
+        isServerOnly: false,
         sortName: "\uffff",
         customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
         pathKey: item.path,
@@ -1219,9 +1254,11 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     }
     const activeHighlight = resolveActiveItemHighlight(rule?.highlight);
     const enrichedItem: T = activeHighlight ? { ...item, highlight: activeHighlight } : item;
+    const isServerOnly = kind === "mod" && "side" in item && item.side === "server";
     bucket.push({
       isLocked: false,
-      isOptional: Boolean(item.optional),
+      isOptional: !isServerOnly && Boolean(item.optional),
+      isServerOnly,
       sortName: item.name.toLowerCase(),
       customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
       pathKey: item.path,
@@ -1236,6 +1273,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     bucket.push({
       isLocked: true,
       isOptional: false,
+      isServerOnly: false,
       sortName: "\uffff",
       customIdx: Number.MAX_SAFE_INTEGER,
       pathKey: `teaser:${t.id}`,
@@ -1249,8 +1287,9 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     });
   }
 
+  // 4-layer default sort: 0 Required -> 1 Optional -> 2 Server-only -> 3 Locked
   const cmpDefault = (a: InternalEntry, b: InternalEntry) => {
-    const rank = (e: InternalEntry) => (e.isLocked ? 2 : e.isOptional ? 1 : 0);
+    const rank = (e: InternalEntry) => (e.isLocked ? 3 : e.isServerOnly ? 2 : e.isOptional ? 1 : 0);
     const ra = rank(a);
     const rb = rank(b);
     if (ra !== rb) return ra - rb;
@@ -1282,7 +1321,21 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
   for (const b of bucket) {
     if (b.rawItem) {
       const catId = itemCategories[b.rawItem.path];
-      const enriched = catId && validCatIds.has(catId) ? ({ ...b.rawItem, categoryId: catId } as T) : b.rawItem;
+      let enriched = catId && validCatIds.has(catId) ? ({ ...b.rawItem, categoryId: catId } as T) : b.rawItem;
+      if (kind === "mod" && "mtr3Locked" in enriched) {
+        const modObj = enriched as unknown as PackModItem;
+        const dynamicMtr3 = detectMtr3Locked({
+          slug: modObj.slug,
+          name: modObj.name,
+          filename: modObj.filename,
+          versionLabel: modObj.versionLabel,
+          categoryId: modObj.categoryId,
+          mtr3Locked: modObj.mtr3Locked
+        });
+        if (dynamicMtr3 !== modObj.mtr3Locked) {
+          enriched = { ...modObj, mtr3Locked: dynamicMtr3 } as unknown as T;
+        }
+      }
       visibleItems.push(enriched);
       b.entry = { kind: "item", item: enriched };
       b.rawItem = enriched;
@@ -1532,7 +1585,7 @@ export async function updatePackItemVisibilityRule(
   actor: PublicUser,
   allUsers: StoredUserRecord[]
 ): Promise<
-  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean }
+  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean; changed: boolean }
   | { ok: false; status: number; error: string }
 > {
   const cleanPath = itemPath.trim();
@@ -1714,6 +1767,35 @@ export async function updatePackItemVisibilityRule(
     }
   }
 
+  const prevCat = settings.itemCategories?.[cleanPath] || "";
+  const nextCat = nextItemCategories[cleanPath] || "";
+  const sameRoleMsgs = ALL_VISIBILITY_ROLES.every((r) =>
+    sameRoleMessageOverride(existing.roleMessages?.[r], updatedRule.roleMessages?.[r])
+  );
+  const sameHighlight = JSON.stringify(existing.highlight || null) === JSON.stringify(updatedRule.highlight || null);
+  const changed =
+    existing.enabled !== updatedRule.enabled ||
+    existing.displayMode !== updatedRule.displayMode ||
+    Boolean(existing.hideMessage) !== Boolean(updatedRule.hideMessage) ||
+    existing.messageZh !== updatedRule.messageZh ||
+    existing.messageEn !== updatedRule.messageEn ||
+    !sameRoleMsgs ||
+    !sameStringSet(existing.allowedRoles, updatedRule.allowedRoles) ||
+    !sameStringSet(existing.allowUserIds, updatedRule.allowUserIds) ||
+    !sameStringSet(existing.denyUserIds, updatedRule.denyUserIds) ||
+    !sameHighlight ||
+    prevCat !== nextCat;
+
+  if (!changed) {
+    return {
+      ok: true,
+      settings,
+      rule: existing,
+      ownerOnlyAudit: false,
+      changed: false
+    };
+  }
+
   const nextSettings: PackDisplaySettings = {
     ...settings,
     itemCategories: nextItemCategories,
@@ -1742,7 +1824,8 @@ export async function updatePackItemVisibilityRule(
     ok: true,
     settings: nextSettings,
     rule: updatedRule,
-    ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists
+    ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists,
+    changed: true
   };
 }
 
@@ -1756,6 +1839,8 @@ export async function batchUpdateVisibilityRules(
       ok: true;
       rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
       updatedSections: VisibilitySectionKey[];
+      changedSections: VisibilitySectionKey[];
+      newlyOpenedSections: VisibilitySectionKey[];
       ownerOnlyAudit: boolean;
     }
   | { ok: false; status: number; error: string }
@@ -1826,6 +1911,8 @@ export async function batchUpdateVisibilityRules(
   let latestRules = rules;
   let anyOwnerOnly = false;
   const updatedSections: VisibilitySectionKey[] = [];
+  const changedSections: VisibilitySectionKey[] = [];
+  const newlyOpenedSections: VisibilitySectionKey[] = [];
 
   for (const p of patches) {
     const res = await updateVisibilityRule(kv, p.section, p, actor, allUsers);
@@ -1833,12 +1920,16 @@ export async function batchUpdateVisibilityRules(
     latestRules = res.rules;
     if (res.ownerOnlyAudit) anyOwnerOnly = true;
     updatedSections.push(p.section);
+    if (res.changed) changedSections.push(p.section);
+    if (res.newlyOpened) newlyOpenedSections.push(p.section);
   }
 
   return {
     ok: true,
     rules: latestRules,
     updatedSections,
+    changedSections,
+    newlyOpenedSections,
     ownerOnlyAudit: anyOwnerOnly
   };
 }
@@ -2032,4 +2123,38 @@ export function shouldAnonymizeSuggestionForUser(
   if (role === "owner" || role === "admin") return false;
   return settings.anonymizeRoles.includes(role);
 }
+
+export function arePackDisplayGlobalSettingsEqual(a: PackDisplaySettings, b: PackDisplaySettings): boolean {
+  const stripItems = (s: PackDisplaySettings) => ({
+    sortMode: s.sortMode,
+    customOrderMods: s.customOrderMods || [],
+    customOrderRps: s.customOrderRps || [],
+    mergeAdjacentLocked: Boolean(s.mergeAdjacentLocked),
+    mergedLockedTemplateZh: s.mergedLockedTemplateZh || "",
+    mergedLockedTemplateEn: s.mergedLockedTemplateEn || "",
+    mergeInstallTerminalLocks: Boolean(s.mergeInstallTerminalLocks),
+    mergedInstallTerminalMessageZh: s.mergedInstallTerminalMessageZh || "",
+    mergedInstallTerminalMessageEn: s.mergedInstallTerminalMessageEn || "",
+    mergeInstallTerminalRoles: [...(s.mergeInstallTerminalRoles || [])].sort(),
+    mergedInstallTerminalHideMessage: Boolean(s.mergedInstallTerminalHideMessage),
+    mergedInstallTerminalShowAuthButtons: Boolean(s.mergedInstallTerminalShowAuthButtons),
+    mergedInstallTerminalRoleMessages: s.mergedInstallTerminalRoleMessages || null,
+    pinnedNoticeMods: s.pinnedNoticeMods || null,
+    pinnedNoticeRps: s.pinnedNoticeRps || null,
+    categories: s.categories || [],
+    itemCategories: s.itemCategories || {}
+  });
+  return JSON.stringify(stripItems(a)) === JSON.stringify(stripItems(b));
+}
+
+export function areSuggestionBoardSettingsEqual(a: SuggestionBoardSettings, b: SuggestionBoardSettings): boolean {
+  return (
+    sameStringSet(a.allowSubmitRoles, b.allowSubmitRoles) &&
+    sameStringSet(a.anonymizeRoles, b.anonymizeRoles) &&
+    a.blockedMessageZh === b.blockedMessageZh &&
+    a.blockedMessageEn === b.blockedMessageEn &&
+    Boolean(a.blockedShowAuthButtons) === Boolean(b.blockedShowAuthButtons)
+  );
+}
+
 

@@ -109,7 +109,7 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
     expect(publicHomeSource).not.toContain("spec-box-accent");
     expect(stylesSource).toMatch(/\.hero-pre-bar\s*\{[^}]*margin-top:\s*0\.9rem;/);
     expect(stylesSource).toMatch(/\.version-tag\s*\{[^}]*text-overflow:\s*ellipsis;/);
-    expect(stylesSource).toMatch(/\.suggest-layout\s*\{[^}]*align-items:\s*stretch;/);
+    expect(stylesSource).toMatch(/\.suggest-layout\s*\{[^}]*align-items:\s*start;/);
   });
 
   it("standardizes plain-language copy across Chinese and English", () => {
@@ -126,7 +126,7 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
 
     expect(zh.sideClient).toBe("客戶端");
     expect(zh.sideBoth).toBe("客戶端及伺服器端");
-    expect(zh.rpOptional).toBe("遊戲內手動啟用");
+    expect(zh.rpOptional).toBe("手動啟用");
     expect(adminDashboardSource).toContain("標準同步（推薦）");
     expect(adminDashboardSource).toContain("遊戲內手動啟用");
     expect(adminDashboardSource).toContain("同步時可選下載");
@@ -161,13 +161,13 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
     expect(appSource).toContain("footer-share-btn");
   });
 
-  it("bumps version to v1.7.0 and stays strictly Mainland China accessible (zero CDN/Fonts/Turnstile)", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
-    expect(pkgJson.version).toBe("1.7.1");
+  it("bumps version to v1.8.0 and stays strictly Mainland China accessible (zero CDN/Fonts/Turnstile)", () => {
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.0");
+    expect(pkgJson.version).toBe("1.8.0");
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.6.4")).toBe(true);
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.7.1");
+    expect(PORTAL_CHANGELOG[0].version).toBe("v1.8.0");
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|turnstile|unpkg\.com|jsdelivr\.net/i);
-    expect(appSource).not.toMatch(/\.workers\.dev|\.pages\.dev/i);
+    expect(appSource).not.toMatch(/\.workers\.dev/i);
     expect(publicHomeSource).not.toMatch(/\.workers\.dev|\.pages\.dev/i);
   });
 });

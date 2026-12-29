@@ -170,14 +170,21 @@ jobs:
 
           parsed = json.loads(raw)
           actor_name = ""
+          publish_id = ""
           if isinstance(parsed, dict):
               actor_name = re.sub(r"[\r\n]+", " ", str(parsed.get("actor") or "")).strip()[:40]
+              raw_pid = str(parsed.get("publish_id") or "").strip()
+              if re.fullmatch(r"[A-Za-z0-9_-]{8,128}", raw_pid):
+                  publish_id = raw_pid
               ops = parsed.get("operations", [])
           else:
               ops = parsed
-          if actor_name and os.environ.get("GITHUB_ENV"):
+          if os.environ.get("GITHUB_ENV"):
               with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
-                  ef.write(f"BATCH_ACTOR={actor_name}\n")
+                  if actor_name:
+                      ef.write(f"BATCH_ACTOR={actor_name}\n")
+                  if publish_id:
+                      ef.write(f"PUBLISH_ID={publish_id}\n")
           if not isinstance(ops, list):
               raise ValueError("batch_payload must be a JSON array or {operations: [...]}")
 
@@ -373,4 +380,60 @@ jobs:
               COMMIT_MSG="chore: packwiz ${ACTION}"
             fi
           fi
-          git diff --cached --quiet || (git commit -m "$COMMIT_MSG" && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m "$COMMIT_MSG"
+            git push
+            echo "PUSHED=true" >> "$GITHUB_ENV"
+            echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          else
+            echo "PUSHED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: 回呼網站寫入更新紀錄與通知
+        if: "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'batch_sync' && env.PUSHED == 'true' && env.PUBLISH_ID != '' }}"
+        env:
+          PACKWIZ_CALLBACK_SECRET: ${{ secrets.PACKWIZ_CALLBACK_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PACKWIZ_CALLBACK_SECRET:-}" ]; then
+            echo "PACKWIZ_CALLBACK_SECRET 未設定，略過發佈回呼並正常結束（請於 GitHub 與 Cloudflare 補設此 Secret 以啟用 commit 後寫入更新紀錄）。"
+            exit 0
+          fi
+
+          python3 - << 'PY'
+          import hashlib, hmac, json, os, sys, urllib.error, urllib.request
+
+          secret = os.environ["PACKWIZ_CALLBACK_SECRET"].strip()
+          publish_id = os.environ.get("PUBLISH_ID", "").strip()
+          commit_sha = os.environ.get("COMMIT_SHA", "").strip()
+          body = json.dumps({"publishId": publish_id, "commitSha": commit_sha}, separators=(",", ":")).encode("utf-8")
+          sig = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+          endpoints = [
+              "https://justintse257mtr-server-web.jt257.is-a.dev/api/internal/packwiz-callback",
+              "https://justintse257mtr-server-web.pages.dev/api/internal/packwiz-callback",
+          ]
+
+          last_err = None
+          for url in endpoints:
+              req = urllib.request.Request(
+                  url,
+                  data=body,
+                  method="POST",
+                  headers={
+                      "Content-Type": "application/json",
+                      "X-Packwiz-Signature": f"sha256={sig}",
+                      "User-Agent": "JustinTse257MTR-Packwiz-Callback/1.8",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      print(f"Packwiz callback succeeded ({url}, HTTP {resp.status}): {resp.read().decode('utf-8', 'ignore')[:200]}")
+                      sys.exit(0)
+              except Exception as err:
+                  last_err = err
+                  print(f"Packwiz callback attempt failed ({url}): {err}", file=sys.stderr)
+
+          print(f"All packwiz callback attempts failed: {last_err}", file=sys.stderr)
+          sys.exit(1)
+          PY

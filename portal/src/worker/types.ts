@@ -15,7 +15,9 @@ export interface Env {
   INVITE_CODE?: string;
   DISCORD_WEBHOOK_URL?: string;
   ADMIN_DISCORD_WEBHOOK_URL?: string;
+  DISCORD_ADMIN_INBOX_WEBHOOK_URL?: string;
   PUBLIC_DISCORD_WEBHOOK_URL?: string;
+  PACKWIZ_CALLBACK_SECRET?: string;
 }
 
 export interface StoredUserRecord {
@@ -32,6 +34,10 @@ export interface StoredUserRecord {
   avatarColor: string;
   avatarDataUrl?: string;
   mustChangePassword?: boolean;
+  minecraftId?: string;
+  email?: string;
+  normalizedEmail?: string;
+  adminNote?: string;
 }
 
 export interface AdminProfileRecord {
@@ -54,6 +60,7 @@ export interface SessionPayload {
   displayName: string;
   role: UserRole;
   status: UserStatus;
+  rm?: boolean;
   iat: number;
   exp: number;
 }

@@ -418,7 +418,7 @@ describe("v1.4.1 Per-Role Notice Messages, Zero Cross-Role Leakage & One-Click R
     const zhSummary = buildVisibilitySummary(item, "zh", ["admin", "approved", "pending", "guest"]);
     expect(zhSummary).toContain("已遮蓋");
     expect(zhSummary).toContain("提示鎖定");
-    expect(zhSummary).toContain("放行 Admin");
+    expect(zhSummary).toContain("放行 管理員");
     expect(zhSummary).toContain("2 項成員例外");
     expect(zhSummary).toContain("1 組自訂提示詞");
 
@@ -428,7 +428,7 @@ describe("v1.4.1 Per-Role Notice Messages, Zero Cross-Role Leakage & One-Click R
       "zh",
       ["approved", "pending", "guest"]
     );
-    expect(adminViewSummary).not.toContain("放行 Admin");
+    expect(adminViewSummary).not.toContain("放行 管理員");
     expect(adminViewSummary).not.toContain("自訂提示詞");
 
     // Cascade site_maintenance
@@ -473,9 +473,9 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(panelSource).toContain("全部展開");
     expect(panelSource).toContain("全部收合");
     expect(panelSource).toContain("基本設定");
-    expect(panelSource).toContain("按身份組覆寫提示詞");
+    expect(panelSource).toContain("按身份組覆寫提示文字");
     expect(panelSource).toContain("RoleMessageTabs");
-    expect(panelSource).toContain("一鍵重設為預設提示詞（Reset）");
+    expect(panelSource).toContain("重設預設文字");
     expect(panelSource).toContain("成員例外");
     expect(panelSource).toContain("選擇成員…");
     expect(panelSource).toContain("vis-user-tag-allow");
@@ -501,7 +501,7 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
     expect(appSource).toContain("setPendingLogout");
 
     // Write buttons & handlers guarded offline (and during owner View As preview)
-    expect(panelSource).toContain("savingKey === item.section || writeDisabled");
+    expect(panelSource).toContain("writeDisabled || totalSectionsBundleDirty === 0 || bundleSaving");
     expect(panelSource).toContain("不會離線排隊");
     expect(draftsPanelSource).toContain("busyId === editTarget.id || isOffline");
     expect(draftsPanelSource).toContain("busyId === promoteOptTarget.id || isOffline");
@@ -523,7 +523,7 @@ describe("v1.4.1 Accordion UI, Merged Member Exceptions, Offline Lock, Privacy &
   it("retains v1.4.1 changelog history and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
     const v141 = PORTAL_CHANGELOG.find((r) => r.version === "v1.4.1");
     expect(v141).toBeDefined();
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.0");
     expect(v141!.itemsZh.length).toBeGreaterThanOrEqual(4);
     expect(v141!.itemsEn.length).toBeGreaterThanOrEqual(4);
 

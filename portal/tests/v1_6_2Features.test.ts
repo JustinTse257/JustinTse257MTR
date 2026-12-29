@@ -49,8 +49,8 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
   it("disables batch save, fieldsets, and every mutator when isPreviewing or isOffline is true", () => {
     expect(panelSource).toContain("const writeDisabled = isOffline || isPreviewing;");
 
-    // Top & bottom batch save button must be disabled under writeDisabled and show read-only label in preview
-    expect(panelSource).toContain("disabled={writeDisabled || dirtySections.length === 0 || batchSaving}");
+    // Sticky bundle save button must be disabled under writeDisabled and show read-only label in preview
+    expect(panelSource).toContain("disabled={writeDisabled || totalSectionsBundleDirty === 0 || bundleSaving}");
     expect(panelSource).toContain("預覽中（已停用）");
     expect(panelSource).toContain("Preview (Read-Only)");
 
@@ -98,7 +98,7 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   });
 
   it("bumps changelog to v1.6.2 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.0");
     const v162 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.2");
     expect(v162).toBeDefined();
     expect(v162!.itemsZh.length).toBeGreaterThanOrEqual(3);

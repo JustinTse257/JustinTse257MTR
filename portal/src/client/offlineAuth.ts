@@ -133,3 +133,45 @@ export function loadCachedDisplayUser(): PublicUser | null {
     return null;
   }
 }
+
+const PENDING_QUEUE_STORAGE_KEY = "jtmtr_admin_pending_queue_v1";
+const MC_ID_BANNER_DISMISSED_KEY = "jtmtr_mcid_banner_dismissed";
+
+export function readLocalPendingQueue(): import("../shared/types").BatchOperation[] {
+  try {
+    const raw = localStorage.getItem(PENDING_QUEUE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as import("../shared/types").BatchOperation[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeLocalPendingQueue(ops: import("../shared/types").BatchOperation[]): void {
+  try {
+    if (ops.length === 0) {
+      localStorage.removeItem(PENDING_QUEUE_STORAGE_KEY);
+    } else {
+      localStorage.setItem(PENDING_QUEUE_STORAGE_KEY, JSON.stringify(ops));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isMcIdBannerDismissed(): boolean {
+  try {
+    return sessionStorage.getItem(MC_ID_BANNER_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissMcIdBanner(): void {
+  try {
+    sessionStorage.setItem(MC_ID_BANNER_DISMISSED_KEY, "1");
+  } catch {
+    // ignore storage errors
+  }
+}

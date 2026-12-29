@@ -32,6 +32,7 @@
 
 ## 6. Safety & Testing Rules
 - Never weaken existing unit, Playwright E2E, or CI tests to make builds pass.
+- New test files must be named by feature (e.g. `mirrorProxy.test.ts`) or use underscore-separated version numbers (e.g. `v1_8_0Features.test.ts`); never use unseparated version digits like `v180Features.test.ts`.
 - Installer scripts must pass `shellcheck` (`install-mac.sh`, `install-linux.sh`) and `PSScriptAnalyzer` (`install-win.ps1`).
 - `unsup.jar` downloads must stay locked to `https://cdn.modrinth.com/` with `sha512` verification.
 - Safe Uninstall must strictly follow `.unsup-state.json` allowlist with path-traversal protection and typed `UNINSTALL` confirmation.
