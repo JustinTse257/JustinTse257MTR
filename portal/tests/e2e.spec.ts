@@ -668,16 +668,16 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await page.goto("/");
     await page.waitForSelector(".hero-card");
 
-    // 1) Topbar visual order: brand (left) < topbar-right (middle) < main-nav (right)
+    // 1) Topbar visual order: brand (left) < main-nav (center) < topbar-right (right)
     const topbarBoxes = await page.evaluate(() => {
       const brand = document.querySelector(".brand")?.getBoundingClientRect();
-      const right = document.querySelector(".topbar-right")?.getBoundingClientRect();
       const nav = document.querySelector(".main-nav")?.getBoundingClientRect();
-      return { brandX: brand?.x ?? -1, rightX: right?.x ?? -1, navX: nav?.x ?? -1 };
+      const right = document.querySelector(".topbar-right")?.getBoundingClientRect();
+      return { brandX: brand?.x ?? -1, navX: nav?.x ?? -1, rightX: right?.x ?? -1 };
     });
     expect(topbarBoxes.brandX).toBeGreaterThanOrEqual(0);
-    expect(topbarBoxes.rightX).toBeGreaterThan(topbarBoxes.brandX);
-    expect(topbarBoxes.navX).toBeGreaterThan(topbarBoxes.rightX);
+    expect(topbarBoxes.navX).toBeGreaterThan(topbarBoxes.brandX);
+    expect(topbarBoxes.rightX).toBeGreaterThan(topbarBoxes.navX);
 
     await assertNoHorizontalOverflow(page, "Desktop Home");
 

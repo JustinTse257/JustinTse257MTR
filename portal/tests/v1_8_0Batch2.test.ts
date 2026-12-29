@@ -316,13 +316,13 @@ describe("v1.8.0 Batch 2 — Terminology, Layout Invariants & Zero EN CJK Leakag
     expect(zh.modrinthSearchPlaceholder).not.toContain("端點");
   });
 
-  it("preserves exact topbar order: brand (left) | topbar-right (middle) | main-nav (right)", () => {
-    const brandIdx = appSource.indexOf('className="brand"');
-    const rightIdx = appSource.indexOf('className="topbar-right"');
-    const navIdx = appSource.indexOf("<nav className={`main-nav");
-    expect(brandIdx).toBeGreaterThan(-1);
-    expect(rightIdx).toBeGreaterThan(brandIdx);
-    expect(navIdx).toBeGreaterThan(rightIdx);
+  it("preserves exact desktop topbar 3-column order: brand (left) | main-nav (center) | topbar-right (right)", () => {
+    expect(appSource).toContain('className="brand"');
+    expect(appSource).toContain("<nav className={`main-nav");
+    expect(appSource).toContain('className="topbar-right"');
+    expect(stylesSource).toMatch(/\.brand\s*\{[\s\S]*grid-column:\s*1;[\s\S]*justify-self:\s*start;/);
+    expect(stylesSource).toMatch(/\.main-nav\s*\{[\s\S]*grid-column:\s*2;[\s\S]*justify-self:\s*center;/);
+    expect(stylesSource).toMatch(/\.topbar-right\s*\{[\s\S]*grid-column:\s*3;[\s\S]*justify-self:\s*end;/);
   });
 
   it("keeps [hidden] display:none !important, soft-tone palette, and fixes all previously reported EN leaks", () => {
