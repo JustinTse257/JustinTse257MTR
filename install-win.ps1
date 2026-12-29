@@ -1,6 +1,4 @@
 ﻿#Requires -Version 5.1
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive CLI installer requires colored console output.')]
-param()
 
 $ErrorActionPreference = "Stop"
 
@@ -1543,8 +1541,6 @@ Write-Utf8NoBom -Path $MetaFile -Content (($MetaObj | ConvertTo-Json -Depth 5) +
 # === Write Bilingual Desktop Manager (manager.ps1 with UTF-8 BOM for PS 5.1 safety) ===
 $ManagerTemplate = @'
 #Requires -Version 5.1
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive CLI manager requires colored console output.')]
-param()
 
 $ErrorActionPreference = "Stop"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)

@@ -52,8 +52,9 @@ jobs:
           bash -n "$RUNNER_TEMP/mac-manager.sh" "$RUNNER_TEMP/linux-manager.sh"
           shellcheck -S warning "$RUNNER_TEMP/mac-manager.sh" "$RUNNER_TEMP/linux-manager.sh"
 
-          # Enforce zero python invocations inside install-mac.sh (no Xcode CLT popup)
-          if grep -E '^[[:space:]]*[^#]*\bpython3?\b' install-mac.sh; then
+          # Enforce zero python invocations inside install-mac.sh (no Xcode CLT popup),
+          # excluding comments and awk process-filter allowlist regex lines
+          if grep -E '^[[:space:]]*[^#]*\bpython3?\b' install-mac.sh | grep -vE '^[[:space:]]*if \(base ~ /\^\([^)]*\|python\|python3\|[^)]*\)\$/\)'; then
             echo "❌ Found forbidden python invocation in install-mac.sh!"
             exit 1
           fi
@@ -66,7 +67,7 @@ jobs:
           if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
             Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -Confirm:$false
           }
-          $resMain = Invoke-ScriptAnalyzer -Path "./install-win.ps1" -Severity Error,Warning
+          $resMain = Invoke-ScriptAnalyzer -Path "./install-win.ps1" -Severity Error,Warning -ExcludeRule PSAvoidUsingWriteHost
           if ($resMain) {
             $resMain | Format-Table -AutoSize
             throw "PSScriptAnalyzer reported issues in install-win.ps1"
@@ -75,7 +76,7 @@ jobs:
           if ($raw -match "(?s)\`$ManagerTemplate = @'\r?\n(.*?)\r?\n'@") {
             $mgrPath = Join-Path $env:RUNNER_TEMP "win-manager.ps1"
             [System.IO.File]::WriteAllText($mgrPath, $Matches[1], (New-Object System.Text.UTF8Encoding($true)))
-            $resMgr = Invoke-ScriptAnalyzer -Path $mgrPath -Severity Error,Warning
+            $resMgr = Invoke-ScriptAnalyzer -Path $mgrPath -Severity Error,Warning -ExcludeRule PSAvoidUsingWriteHost
             if ($resMgr) {
               $resMgr | Format-Table -AutoSize
               throw "PSScriptAnalyzer reported issues in embedded manager.ps1"
@@ -83,7 +84,7 @@ jobs:
           } else {
             throw "Could not extract embedded manager.ps1 template"
           }
-          Write-Host "✅ PSScriptAnalyzer passed with 0 errors and 0 warnings"
+          Write-Host "✅ PSScriptAnalyzer passed with 0 errors and 0 warnings (PSAvoidUsingWriteHost excluded)"
 
       - name: Audit zero legacy github.io URLs in installers, worker & README
         shell: bash
@@ -140,19 +141,76 @@ jobs:
           printf 'lang:zh_hk\nfov:0.5\n' > "$MC_DIR/options.txt"
           printf 'FAKE_SERVERS_DAT_PAYLOAD' > "$MC_DIR/servers.dat"
 
-          # Run under clean PATH (/usr/bin:/bin:/usr/sbin:/sbin) via macOS native /bin/bash (Bash 3.2) and script PTY
-          # Interactive answers: Step 0 (Enter=zh), Page 1 (1=Official), Page 2 (0=New standalone), RAM (Enter=default), Pre-sync (n)
+          # Run under clean PATH (/usr/bin:/bin:/usr/sbin:/sbin) via macOS native /bin/bash (Bash 3.2) and a real PTY
+          # Interactive answers synchronized to each prompt:
+          #   Step 0 (Enter=zh), Page 1 (1=Official), Page 2 (0=New standalone JustinTse257MTR), RAM (Enter=default), Pre-sync (n)
           OUT_LOG="$RUNNER_TEMP/mac-pty.log"
-          (
-            printf '\n1\n0\n\nn\n' | \
-            env -i \
-              HOME="$FAKE_HOME" \
-              USER="${USER:-runner}" \
-              TMPDIR="$RUNNER_TEMP" \
-              PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-              JTMTR_TEST_SCREEN_GEOM="1920x1080" \
-              /usr/bin/script -q /dev/null /bin/bash ./install-mac.sh
-          ) | tee "$OUT_LOG"
+          OUT_LOG="$OUT_LOG" FAKE_HOME="$FAKE_HOME" TEST_USER="${USER:-runner}" TEST_TMPDIR="$RUNNER_TEMP" \
+            python3 - << 'PY'
+          import os, pty, select, subprocess, sys, time
+
+          out_log = os.environ["OUT_LOG"]
+          clean_env = {
+              "HOME": os.environ["FAKE_HOME"],
+              "USER": os.environ["TEST_USER"],
+              "TMPDIR": os.environ["TEST_TMPDIR"],
+              "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+              "JTMTR_TEST_SCREEN_GEOM": "1920x1080",
+          }
+
+          prompts = [
+              (b"> [1/2, Enter=1]: ", b"\n"),
+              (b"Enter \xe9\xa0\x90\xe8\xa8\xad 1\xef\xbc\x8cm \xe6\x89\x8b\xe5\x8b\x95", b"1\n"),
+              (b"Enter \xe9\xa0\x90\xe8\xa8\xad 0\xef\xbc\x8cb \xe8\xbf\x94\xe5\x9b\x9e", b"0\n"),
+              (b"\xe8\xab\x8b\xe8\xbc\xb8\xe5\x85\xa5\xe8\xa8\x98\xe6\x86\xb6\xe9\xab\x94\xe9\x81\xb8\xe9\xa0\x85", b"\n"),
+              (b"[y/N]: ", b"n\n"),
+          ]
+
+          master, slave = pty.openpty()
+          proc = subprocess.Popen(
+              ["/bin/bash", "./install-mac.sh"],
+              stdin=slave,
+              stdout=slave,
+              stderr=slave,
+              env=clean_env,
+              close_fds=True,
+          )
+          os.close(slave)
+
+          step_idx = 0
+          buf = b""
+          transcript = bytearray()
+          deadline = time.time() + 120
+          while time.time() < deadline:
+              r, _, _ = select.select([master], [], [], 0.3)
+              if r:
+                  try:
+                      chunk = os.read(master, 4096)
+                  except OSError:
+                      break
+                  if not chunk:
+                      break
+                  transcript.extend(chunk)
+                  buf += chunk
+                  sys.stdout.buffer.write(chunk)
+                  sys.stdout.buffer.flush()
+                  if step_idx < len(prompts):
+                      needle, reply = prompts[step_idx]
+                      if needle in buf and (b"]: " in buf or b"? [y/N]: " in buf or b"[y/N]: " in buf):
+                          os.write(master, reply)
+                          step_idx += 1
+                          buf = b""
+              elif proc.poll() is not None:
+                  break
+          rc = proc.wait()
+          os.close(master)
+
+          with open(out_log, "wb") as f:
+              f.write(transcript)
+
+          assert step_idx == len(prompts), f"Only matched {step_idx}/{len(prompts)} PTY prompts"
+          assert rc == 0, f"install-mac.sh PTY run failed with rc={rc}"
+          PY
 
           grep -q 'JustinTse257MTR Installer' "$OUT_LOG"
           grep -q '\[1\] 繁體中文' "$OUT_LOG"
@@ -280,6 +338,27 @@ jobs:
           behavior=auto
           flavor_dialog_geom=760x520
           EOF
+          python3 - "$INST_DIR/unsup.ini" << 'PY'
+          import glob, os, re, sys
+          entries = []
+          for root in ("mods", "resourcepacks", "config/paxi/resourcepacks"):
+              if not os.path.isdir(root):
+                  continue
+              for p in sorted(glob.glob(os.path.join(root, "**", "*.pw.toml"), recursive=True)):
+                  text = open(p, "r", encoding="utf-8").read()
+                  if not re.search(r'(?m)^\[option\]\s*$', text):
+                      continue
+                  if not re.search(r'(?m)^optional\s*=\s*true\s*$', text):
+                      continue
+                  def_m = re.search(r'(?m)^default\s*=\s*(true|false)\s*$', text)
+                  stem = os.path.basename(p)[:-8]
+                  suffix = "on" if (def_m and def_m.group(1) == "true") else "off"
+                  entries.append(f"{stem}={stem}_{suffix}")
+          if entries:
+              with open(sys.argv[1], "a", encoding="utf-8", newline="\n") as f:
+                  f.write("\n[flavors]\n" + "\n".join(entries) + "\n")
+          print(f"✅ Added {len(entries)} headless flavor choices to unsup.ini")
+          PY
 
           (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
           test -f "$INST_DIR/.unsup-state.json"
@@ -433,6 +512,27 @@ jobs:
           behavior=auto
           flavor_dialog_geom=760x520
           EOF
+          python3 - "$INST_DIR/unsup.ini" << 'PY'
+          import glob, os, re, sys
+          entries = []
+          for root in ("mods", "resourcepacks", "config/paxi/resourcepacks"):
+              if not os.path.isdir(root):
+                  continue
+              for p in sorted(glob.glob(os.path.join(root, "**", "*.pw.toml"), recursive=True)):
+                  text = open(p, "r", encoding="utf-8").read()
+                  if not re.search(r'(?m)^\[option\]\s*$', text):
+                      continue
+                  if not re.search(r'(?m)^optional\s*=\s*true\s*$', text):
+                      continue
+                  def_m = re.search(r'(?m)^default\s*=\s*(true|false)\s*$', text)
+                  stem = os.path.basename(p)[:-8]
+                  suffix = "on" if (def_m and def_m.group(1) == "true") else "off"
+                  entries.append(f"{stem}={stem}_{suffix}")
+          if entries:
+              with open(sys.argv[1], "a", encoding="utf-8", newline="\n") as f:
+                  f.write("\n[flavors]\n" + "\n".join(entries) + "\n")
+          print(f"✅ Added {len(entries)} headless flavor choices to unsup.ini")
+          PY
           (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
           test -f "$INST_DIR/.unsup-state.json"
           echo "✅ Real unsup sync verified on Linux"
@@ -648,8 +748,25 @@ jobs:
           $env:USERPROFILE = $FakeSyncProfile
           & "$PWD\install-win.ps1"
 
+          $FlavorEntries = @()
+          foreach ($RootName in @("mods", "resourcepacks", "config/paxi/resourcepacks")) {
+            $RootPath = Join-Path $PWD.Path $RootName
+            if (-not (Test-Path -LiteralPath $RootPath)) { continue }
+            $PwFiles = Get-ChildItem -LiteralPath $RootPath -Recurse -Filter "*.pw.toml" -File | Sort-Object FullName
+            foreach ($Pf in $PwFiles) {
+              $Text = [System.IO.File]::ReadAllText($Pf.FullName, [System.Text.Encoding]::UTF8)
+              if ($Text -notmatch "(?m)^\[option\]\r?$" -or $Text -notmatch "(?m)^optional\s*=\s*true\r?$") { continue }
+              $Stem = $Pf.Name.Substring(0, $Pf.Name.Length - ".pw.toml".Length)
+              $Suffix = if ($Text -match "(?m)^default\s*=\s*true\r?$") { "on" } else { "off" }
+              $FlavorEntries += "${Stem}=${Stem}_${Suffix}"
+            }
+          }
           $LocalIni = "version=1`nsource_format=packwiz`nsource=http://127.0.0.1:8765/pack.toml`npreset=minecraft`nbehavior=auto`nflavor_dialog_geom=760x520`n"
+          if ($FlavorEntries.Count -gt 0) {
+            $LocalIni += "`n[flavors]`n" + ($FlavorEntries -join "`n") + "`n"
+          }
           [System.IO.File]::WriteAllText((Join-Path $InstDir "unsup.ini"), $LocalIni, $Utf8NoBom)
+          Write-Host "✅ Added $($FlavorEntries.Count) headless flavor choices to unsup.ini"
 
           $httpProc = Start-Process -FilePath "python" -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1" -WorkingDirectory $PWD.Path -PassThru
           try {
