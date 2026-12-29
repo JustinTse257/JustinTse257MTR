@@ -146,6 +146,7 @@ import {
 import { handleMirrorRequest } from "./mirror";
 import { checkModUpdates, fetchModrinthVersions, lookupCustomFileOnModrinth, searchModrinth } from "./modrinth";
 import type { Env, SessionPayload } from "./types";
+import { CURRENT_PORTAL_VERSION } from "../shared/portalChangelog";
 import { formatPreviewMemberLabel } from "../shared/previewLabel";
 import {
   applyInstallTerminalMergePatch,
@@ -514,48 +515,48 @@ async function resolveEffectivePreviewUser(
     return { effectiveUser: realUser, previewActive: null };
   }
   if (raw === "guest") {
-    return { effectiveUser: null, previewActive: { mode: "guest", label: "訪客 (Guest)" } };
+    return { effectiveUser: null, previewActive: { mode: "guest", label: "訪客" } };
   }
   if (raw === "pending") {
     return {
       effectiveUser: {
         id: "preview-pending",
-        displayName: "Preview Pending",
+        displayName: "待批核會員",
         role: "member",
         status: "pending",
         avatarColor: "#b45309",
         initials: "PP",
         createdAt: ""
       },
-      previewActive: { mode: "pending", label: "待批核會員 (Pending)" }
+      previewActive: { mode: "pending", label: "待批核會員" }
     };
   }
   if (raw === "approved") {
     return {
       effectiveUser: {
         id: "preview-approved",
-        displayName: "Preview Member",
+        displayName: "已批核會員",
         role: "member",
         status: "approved",
         avatarColor: "#0f8a52",
         initials: "PM",
         createdAt: ""
       },
-      previewActive: { mode: "approved", label: "已批核會員 (Approved)" }
+      previewActive: { mode: "approved", label: "已批核會員" }
     };
   }
   if (raw === "admin") {
     return {
       effectiveUser: {
         id: "preview-admin",
-        displayName: "Preview Admin",
+        displayName: "管理員",
         role: "admin",
         status: "approved",
         avatarColor: "#1d4ed8",
         initials: "PA",
         createdAt: ""
       },
-      previewActive: { mode: "admin", label: "管理員 (Admin)" }
+      previewActive: { mode: "admin", label: "管理員" }
     };
   }
   if (raw.startsWith("user:")) {
@@ -1031,6 +1032,16 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       });
     }
 
+    // 0b. Lightweight Public Health Endpoint (zero secrets exposed)
+    if (path === "/api/health" && method === "GET") {
+      return json({
+        ok: true,
+        version: CURRENT_PORTAL_VERSION,
+        mcVersion: "1.19.4",
+        mtrVersion: "3.2.2-hotfix-1"
+      });
+    }
+
     // 1. Public Portal Config & Bootstrap (zero secrets exposed; enforces visibility masking & owner-only View As)
     if ((path === "/api/config" || path === "/api/bootstrap") && method === "GET") {
       const [session, rules, displaySettings, suggestionBoard, launcherVerifiedStatus, siteContent] = await Promise.all([
@@ -1072,7 +1083,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         installTerminalMerge: resolveInstallTerminalMergeForUser(displaySettings, effectiveUser),
         suggestionBoard,
         launcherVerifiedStatus,
-        siteContent
+        siteContent,
+        portalVersion: CURRENT_PORTAL_VERSION
       };
       if (path === "/api/bootstrap") {
         const slidingHeaders = await buildSlidingRefreshHeaders(request, env, session);
@@ -4653,9 +4665,9 @@ function escapeHtmlAttr(raw: string): string {
 }
 
 /**
- * Dynamically rewrites relative Open Graph / Twitter meta URLs (og:url, og:image, twitter:image)
- * using the actual incoming request origin so custom domains (e.g. *.is-a.dev), *.pages.dev,
- * and *.workers.dev all serve accurate preview metadata with zero hardcoded hostnames.
+ * Dynamically rewrites Open Graph / Twitter meta URLs (og:url, og:image, twitter:image) — whether
+ * relative or absolute — using the actual incoming request origin so both the primary domain
+ * (*.is-a.dev) and backup domain (*.pages.dev) always serve matching origin preview metadata.
  */
 export async function injectDynamicOriginMeta(response: Response, requestUrl: string): Promise<Response> {
   const ct = (response.headers.get("content-type") || "").toLowerCase();
@@ -4678,15 +4690,15 @@ export async function injectDynamicOriginMeta(response: Response, requestUrl: st
   const html = await response.text();
   const rewritten = html
     .replace(
-      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      /<meta\s+property="og:url"\s+content="(?:https?:\/\/[^"']*|\.?\/[^"]*)"\s*\/?>/i,
       `<meta property="og:url" content="${safePageUrl}" />`
     )
     .replace(
-      /<meta\s+property="og:image"\s+content="(\/[^"]*)"\s*\/?>/i,
+      /<meta\s+property="og:image"\s+content="(?:https?:\/\/[^/"']*)?(\/[^"]*)"\s*\/?>/i,
       `<meta property="og:image" content="${safeOrigin}$1" />`
     )
     .replace(
-      /<meta\s+name="twitter:image"\s+content="(\/[^"]*)"\s*\/?>/i,
+      /<meta\s+name="twitter:image"\s+content="(?:https?:\/\/[^/"']*)?(\/[^"]*)"\s*\/?>/i,
       `<meta name="twitter:image" content="${safeOrigin}$1" />`
     );
 

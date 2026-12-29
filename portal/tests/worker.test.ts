@@ -2263,21 +2263,21 @@ hash = "${customSha}"
     // 1. Static HTML must contain zero hardcoded workers.dev/pages.dev or Mainland-blocked third-party CDNs/Turnstile
     expect(indexHtml).not.toMatch(/workers\.dev|pages\.dev/i);
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|challenges\.cloudflare\.com|turnstile/i);
-    expect(indexHtml).toContain('property="og:url" content="/"');
-    expect(indexHtml).toContain('property="og:image" content="/og-cover.png"');
-    expect(indexHtml).toContain('name="twitter:image" content="/og-cover.png"');
+    expect(indexHtml).toContain('property="og:url" content="https://justintse257mtr-server-web.jt257.is-a.dev/"');
+    expect(indexHtml).toContain('property="og:image" content="https://justintse257mtr-server-web.jt257.is-a.dev/og-cover.png"');
+    expect(indexHtml).toContain('name="twitter:image" content="https://justintse257mtr-server-web.jt257.is-a.dev/og-cover.png"');
 
-    // 2. injectDynamicOriginMeta rewrites OG/Twitter meta tags to any incoming origin (e.g. *.is-a.dev)
+    // 2. injectDynamicOriginMeta rewrites absolute OG/Twitter meta tags to any incoming origin (e.g. *.pages.dev or custom domain)
     const rawHtmlRes = new Response(indexHtml, {
       status: 200,
       headers: { "Content-Type": "text/html; charset=utf-8", "Content-Length": String(indexHtml.length) }
     });
-    const rewrittenRes = await injectDynamicOriginMeta(rawHtmlRes, "https://justintse257mtr.is-a.dev/board");
+    const rewrittenRes = await injectDynamicOriginMeta(rawHtmlRes, "https://justintse257mtr-server-web.pages.dev/board");
     expect(rewrittenRes.headers.get("content-length")).toBeNull();
     const rewrittenHtml = await rewrittenRes.text();
-    expect(rewrittenHtml).toContain('<meta property="og:url" content="https://justintse257mtr.is-a.dev/board" />');
-    expect(rewrittenHtml).toContain('<meta property="og:image" content="https://justintse257mtr.is-a.dev/og-cover.png" />');
-    expect(rewrittenHtml).toContain('<meta name="twitter:image" content="https://justintse257mtr.is-a.dev/og-cover.png" />');
+    expect(rewrittenHtml).toContain('<meta property="og:url" content="https://justintse257mtr-server-web.pages.dev/board" />');
+    expect(rewrittenHtml).toContain('<meta property="og:image" content="https://justintse257mtr-server-web.pages.dev/og-cover.png" />');
+    expect(rewrittenHtml).toContain('<meta name="twitter:image" content="https://justintse257mtr-server-web.pages.dev/og-cover.png" />');
 
     // Non-HTML responses pass through untouched
     const jsonRes = new Response(JSON.stringify({ ok: true }), {

@@ -401,6 +401,7 @@ export interface PortalConfig {
   suggestionBoard?: SuggestionBoardSettings;
   launcherVerifiedStatus?: LauncherVerifiedMap;
   siteContent?: SiteContentConfig;
+  portalVersion?: string;
   commitSha?: string;
 }
 

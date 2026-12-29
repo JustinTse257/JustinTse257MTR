@@ -258,7 +258,47 @@ async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
 
   const mockAdminUsers = [
     { ...memberNoMcId, adminNote: "From transit group" },
-    { ...pendingUser, minecraftId: "PendingMC", adminNote: "Friend of RailMember" }
+    { ...pendingUser, minecraftId: "PendingMC", adminNote: "Friend of RailMember" },
+    {
+      id: "u-admin-1",
+      displayName: "LineAdmin",
+      role: "admin",
+      status: "approved",
+      avatarColor: "#1d4ed8",
+      initials: "LA",
+      minecraftId: "LineAdminMC",
+      createdAt: "2026-02-03T00:00:00.000Z"
+    },
+    {
+      id: "u-member-2",
+      displayName: "StationBuilder",
+      role: "member",
+      status: "approved",
+      avatarColor: "#0f766e",
+      initials: "SB",
+      minecraftId: "StationBuilder",
+      createdAt: "2026-02-04T00:00:00.000Z"
+    },
+    {
+      id: "u-member-3",
+      displayName: "SignalTester",
+      role: "member",
+      status: "approved",
+      avatarColor: "#6d28d9",
+      initials: "ST",
+      minecraftId: "SignalTester",
+      createdAt: "2026-02-05T00:00:00.000Z"
+    },
+    {
+      id: "u-member-4",
+      displayName: "DepotDriver",
+      role: "member",
+      status: "approved",
+      avatarColor: "#be185d",
+      initials: "DD",
+      minecraftId: "DepotDriver",
+      createdAt: "2026-02-06T00:00:00.000Z"
+    }
   ];
 
   const mockAdminSections = [
@@ -790,19 +830,45 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await expect(page.locator(".vis-sticky-action-bar")).toBeVisible();
     await expect(page.locator(".vis-sticky-action-bar")).toContainText("靜默儲存");
 
-    // Check View As specific member: select member, no blank dropdown, dual badges shown
-    await page.getByRole("button", { name: /開啟帳號選單|Open account menu/ }).click();
-    const memberSelect = page.locator(".account-dropdown select");
-    await memberSelect.selectOption("user:u-member-1");
+    // Check custom View As picker: no native <select>, bilingual preset labels, member pills & 5+ local scroll
+    await expect(page.locator(".footer-version-btn")).toHaveText("v1.8.0");
+    await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
+    await expect(page.locator(".account-dropdown select")).toHaveCount(0);
+    const viewAsTrigger = page.locator("#view-as-select");
+    await expect(viewAsTrigger).toContainText("關閉預覽視角");
+    await viewAsTrigger.click();
+    const viewAsPanel = page.locator(".view-as-panel");
+    await expect(viewAsPanel).toBeVisible();
+    await expect(viewAsPanel).toContainText("關閉預覽視角");
+    await expect(viewAsPanel).toContainText("管理員");
+    await expect(viewAsPanel).toContainText("已批核會員");
+    await expect(viewAsPanel).toContainText("待批核會員");
+    await expect(viewAsPanel).toContainText("訪客");
+    await expect(viewAsPanel).toContainText("指定成員");
+
+    // Verify 6 specific members trigger local scroll container
+    const scrollInfo = await page.locator(".view-as-member-scroll").evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    }));
+    expect(scrollInfo.scrollHeight).toBeGreaterThan(scrollInfo.clientHeight);
+
+    // Select specific member RailMember via custom option button
+    await viewAsPanel.getByRole("option", { name: /RailMember/ }).click();
     await page.waitForTimeout(300);
-    await page.getByRole("button", { name: /開啟帳號選單|Open account menu/ }).click();
+    await expect(page.locator(".preview-banner")).toContainText("RailMember");
+    await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
     await expect(page.locator(".account-dropdown")).toContainText("主管理員");
     await expect(page.locator(".badge-preview-target")).toBeVisible();
-    await expect(page.locator(".account-dropdown select")).toHaveValue("user:u-member-1");
+    await expect(page.locator("#view-as-select")).toContainText("RailMember");
 
-    // Mobile 390px: check lock shell grid renders 2 visible skeleton blocks & mobile queue bar shows
+    // Mobile 390px: open custom View As inside mobile account menu, check zero overflow, then exit back to Preview Off
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: /結束預覽|退出/ }).first().click();
+    await page.locator("#view-as-select").click();
+    await assertNoHorizontalOverflow(page, "Mobile Custom View As Picker");
+    await page.locator(".view-as-panel").getByRole("option", { name: "關閉預覽視角" }).click();
+    await page.waitForTimeout(250);
+    await expect(page.locator(".preview-banner")).toHaveCount(0);
     await page.locator(".main-nav button").first().click();
     await expect(page.locator(".vis-lock-shell-grid .vis-skel-block:visible")).toHaveCount(2);
 
@@ -815,7 +881,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await context.close();
   });
 
-  test("EN Mode Zero CJK Leakage Audit across Home, Launcher Guide, Suggestions & Admin", async ({ browser }) => {
+  test("EN Mode Zero CJK Leakage Audit across Home, View As Picker, Launcher Guide, Suggestions & Admin", async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const page = await context.newPage();
     const errors: string[] = [];
@@ -832,8 +898,23 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await page.locator(".lang-toggle").click();
     await expect(page.locator(".hero-title")).toContainText("One-Line");
 
-    // 1) Home + Filter Panel + FAQ
+    // 1) Home + Filter Panel + FAQ + Custom View As Picker (EN pure labels & zero CJK)
     expect(await collectCjkLeaksInEnglishMode(page), "EN Home CJK leaks").toEqual([]);
+    await page.getByRole("button", { name: /Open Account Menu/i }).click();
+    await page.locator("#view-as-select").click();
+    const enViewAsPanel = page.locator(".view-as-panel");
+    await expect(enViewAsPanel).toContainText("Preview Off");
+    await expect(enViewAsPanel).toContainText("Approved Member");
+    await expect(enViewAsPanel).toContainText("Pending Member");
+    await expect(enViewAsPanel).toContainText("Guest");
+    await expect(enViewAsPanel).toContainText("Specific Members");
+    expect(await collectCjkLeaksInEnglishMode(page), "EN View As Picker CJK leaks").toEqual([]);
+    // Close View As via Escape (keeps account menu open), then close account menu via Escape
+    await page.keyboard.press("Escape");
+    await expect(enViewAsPanel).toHaveCount(0);
+    await expect(page.locator(".account-dropdown")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".account-dropdown")).toHaveCount(0);
 
     // 2) Launcher Guide Modal (with recommendations expanded)
     await page.locator(".launcher-entry-card").getByRole("button").click();

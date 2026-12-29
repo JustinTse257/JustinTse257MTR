@@ -32,6 +32,7 @@ import { ModalDialog } from "./components/ModalDialog";
 import { ProfileSettingsModal } from "./components/ProfileSettingsModal";
 import { PublicHome } from "./components/PublicHome";
 import { SuggestionsView } from "./components/SuggestionsView";
+import { ViewAsSelect } from "./components/ViewAsSelect";
 import { VisibilityNoticeOverlay } from "./components/VisibilityNoticeOverlay";
 import { getDict, loadSavedLang, saveLang, SITE_NAMES } from "./i18n";
 import {
@@ -49,7 +50,7 @@ import {
   writeLocalPendingQueue
 } from "./offlineAuth";
 import { clearOfflineCaches } from "./sw";
-import { formatPreviewMemberLabel } from "../shared/previewLabel";
+import { getPreviewPresetLabel, resolvePreviewDisplayLabel } from "../shared/previewLabel";
 
 export interface SuggestionPrefillRequest {
   tab?: "mod" | "resourcepack" | "mod-update" | "feedback";
@@ -76,7 +77,8 @@ const DEFAULT_CONFIG: PortalConfig = {
   winInstallCmd: "",
   inviteRequired: false,
   repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
-  aternosModsUrl: "https://aternos.org/content/"
+  aternosModsUrl: "https://aternos.org/content/",
+  portalVersion: CURRENT_PORTAL_VERSION
 };
 
 function isStaffUser(user: PublicUser | null): boolean {
@@ -509,7 +511,7 @@ export function App() {
       if (value === "pending") {
         return {
           id: "preview-pending",
-          displayName: lang === "zh" ? "模擬待批核會員" : "Simulated Pending Member",
+          displayName: getPreviewPresetLabel("pending", lang),
           role: "member",
           status: "pending",
           avatarColor: "#b45309",
@@ -520,7 +522,7 @@ export function App() {
       if (value === "approved") {
         return {
           id: "preview-approved",
-          displayName: lang === "zh" ? "模擬會員" : "Simulated Member",
+          displayName: getPreviewPresetLabel("approved", lang),
           role: "member",
           status: "approved",
           avatarColor: "#0f8a52",
@@ -531,7 +533,7 @@ export function App() {
       if (value === "admin") {
         return {
           id: "preview-admin",
-          displayName: lang === "zh" ? "模擬管理員" : "Simulated Admin",
+          displayName: getPreviewPresetLabel("admin", lang),
           role: "admin",
           status: "approved",
           avatarColor: "#1d4ed8",
@@ -552,9 +554,16 @@ export function App() {
     async (value: string | null, label = "", draftVisOverride?: VisibilityMap | null) => {
       if (!user || user.role !== "owner") return;
       const optimisticUser = value ? buildOptimisticPreviewUser(value) : null;
+      const resolvedLabel = value
+        ? resolvePreviewDisplayLabel(value, lang, {
+            effectiveUser: optimisticUser,
+            members: previewMembers,
+            fallbackLabel: label || value
+          })
+        : "";
       setPreviewAsHeader(value);
       setPreviewAs(value);
-      setPreviewLabel(value ? label || value : "");
+      setPreviewLabel(resolvedLabel);
       setPreviewEffectiveUser(optimisticUser);
       if (draftVisOverride !== undefined) {
         setPreviewDraftVisibility(draftVisOverride);
@@ -572,12 +581,9 @@ export function App() {
         loadDraftPolls()
       ]);
       if (value) {
-        showToast(
-          lang === "zh" ? `已切換預覽視角：${label || value}` : `Previewing as: ${label || value}`,
-          "ok"
-        );
+        showToast(`${t.viewAsSwitchToastPrefix}${resolvedLabel}`, "ok");
       } else {
-        showToast(lang === "zh" ? "已退出預覽視角，恢復主管理員視角" : "Exited View As preview", "ok");
+        showToast(t.viewAsExitToast, "ok");
       }
     },
     [
@@ -589,7 +595,10 @@ export function App() {
       loadServerInfo,
       loadSuggestions,
       page,
+      previewMembers,
       showToast,
+      t.viewAsExitToast,
+      t.viewAsSwitchToastPrefix,
       user
     ]
   );
@@ -959,6 +968,13 @@ export function App() {
   const isPreviewing = Boolean(previewAs && user?.role === "owner");
   const effectiveUser: PublicUser | null = isPreviewing ? previewEffectiveUser : user;
   const effectiveIsStaff = isStaffUser(effectiveUser);
+  const previewDisplayLabel = isPreviewing
+    ? resolvePreviewDisplayLabel(previewAs, lang, {
+        effectiveUser: previewEffectiveUser,
+        members: previewMembers,
+        fallbackLabel: previewLabel || previewAs || ""
+      })
+    : "";
 
   // When Owner previews a non-staff role while on Console, immediately return to Home
   useEffect(() => {
@@ -1054,8 +1070,8 @@ export function App() {
                             {isPreviewing && (
                               <span className="badge badge-preview-target">
                                 {lang === "zh"
-                                  ? `預覽:${previewLabel || previewAs}`
-                                  : `Preview: ${previewLabel || previewAs}`}
+                                  ? `預覽：${previewDisplayLabel}`
+                                  : `Preview: ${previewDisplayLabel}`}
                               </span>
                             )}
                           </div>
@@ -1077,49 +1093,19 @@ export function App() {
                               onChange={(e) => handleToggleDevMode(e.target.checked)}
                             />
                           </label>
-                          <div className="account-dropdown-preview">
-                            <label htmlFor="view-as-select" className="muted-xs">
-                              {lang === "zh" ? "預覽視角 (View As)" : "View As Preview"}
-                            </label>
-                            <select
-                              id="view-as-select"
-                              className="input input-sm"
-                              value={previewAs || ""}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                const optText = e.target.selectedOptions?.[0]?.textContent || val;
-                                setAccountMenuOpen(false);
-                                void applyPreviewAs(val || null, val ? optText : "");
-                              }}
-                            >
-                              <option value="">
-                                {lang === "zh" ? "主管理員（真實視角）" : "Owner (Actual)"}
-                              </option>
-                              <option value="admin">{lang === "zh" ? "模擬管理員" : "Simulated Admin"}</option>
-                              <option value="approved">
-                                {lang === "zh" ? "模擬會員" : "Simulated Member"}
-                              </option>
-                              <option value="pending">
-                                {lang === "zh" ? "模擬待批核會員" : "Simulated Pending Member"}
-                              </option>
-                              <option value="guest">{lang === "zh" ? "訪客 (未登入)" : "Guest"}</option>
-                              {previewAs?.startsWith("user:") &&
-                                !previewMembers.some((m) => `user:${m.id}` === previewAs) && (
-                                  <option value={previewAs}>
-                                    {previewLabel || previewEffectiveUser?.displayName || previewAs}
-                                  </option>
-                                )}
-                              {previewMembers.length > 0 && (
-                                <optgroup label={lang === "zh" ? "指定成員" : "Specific Member"}>
-                                  {previewMembers.map((m) => (
-                                    <option key={m.id} value={`user:${m.id}`}>
-                                      {formatPreviewMemberLabel(m, lang === "zh" ? "zh" : "en")}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              )}
-                            </select>
-                          </div>
+                          <ViewAsSelect
+                            lang={lang}
+                            value={previewAs || ""}
+                            members={previewMembers}
+                            effectiveUser={previewEffectiveUser}
+                            fallbackLabel={previewLabel}
+                            labelText={t.viewAsTitle}
+                            specificMembersHeading={t.viewAsSpecificMembers}
+                            onSelect={(val, displayLabel) => {
+                              setAccountMenuOpen(false);
+                              void applyPreviewAs(val || null, val ? displayLabel : "");
+                            }}
+                          />
                         </>
                       )}
 
@@ -1234,29 +1220,21 @@ export function App() {
       />
 
       {isPreviewing && (
-        <div className="preview-banner" role="region" aria-label={lang === "zh" ? "預覽視角橫幅" : "Preview Banner"}>
+        <div className="preview-banner" role="region" aria-label={t.viewAsBannerAria}>
           <div className="preview-banner-inner">
             <span className="preview-banner-text">
               <strong>
-                {previewDraftVisibility
-                  ? lang === "zh"
-                    ? "預覽未儲存草稿："
-                    : "Previewing Unsaved Draft: "
-                  : lang === "zh"
-                    ? "預覽視角中："
-                    : "Previewing as: "}
+                {previewDraftVisibility ? t.viewAsDraftBannerPrefix : t.viewAsBannerPrefix}
               </strong>
-              <span>{previewLabel || previewAs}</span>
-              <span className="preview-banner-note">
-                {lang === "zh" ? "（唯讀模擬，已停用所有寫入按鈕）" : " (read-only simulation, writes paused)"}
-              </span>
+              <span>{previewDisplayLabel}</span>
+              <span className="preview-banner-note">{t.viewAsBannerNote}</span>
             </span>
             <button
               type="button"
               className="btn btn-xs btn-secondary btn-nowrap"
               onClick={() => void applyPreviewAs(null)}
             >
-              {lang === "zh" ? "退出預覽" : "Exit Preview"}
+              {t.viewAsExitBtn}
             </button>
           </div>
         </div>
