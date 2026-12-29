@@ -1549,13 +1549,14 @@ export function PublicHome({
                         <ChevronDownIcon size={15} className="compact-changelog-chevron" aria-hidden="true" />
                       </summary>
                       <div className="compact-changelog-body">
-                        <p className="compact-changelog-body-text">{summaryText}</p>
-                        {detailsList && detailsList.length > 0 && (
+                        {detailsList && detailsList.length > 0 ? (
                           <ul className="changelog-modal-bullets">
                             {detailsList.map((line, idx) => (
                               <li key={idx}>{line}</li>
                             ))}
                           </ul>
+                        ) : (
+                          <p className="compact-changelog-body-text">{summaryText}</p>
                         )}
                       </div>
                     </details>
@@ -1650,15 +1651,27 @@ export function PublicHome({
             <div className="stack-sm">
               {summaryItems.map((entry) => {
                 const summaryText = lang === "zh" ? entry.summaryZh : entry.summaryEn;
-                const detailsList = lang === "zh" ? entry.changesZh : entry.changesEn;
-                const previewText =
-                  detailsList && detailsList.length > 0
-                    ? detailsList.length > 2
-                      ? lang === "zh"
-                        ? `${detailsList.slice(0, 2).join("、")} 等共 ${detailsList.length} 項變動`
-                        : `${detailsList.slice(0, 2).join(", ")} (${detailsList.length} changes total)`
-                      : detailsList.join(lang === "zh" ? "、" : ", ")
-                    : "";
+                const detailsList = (lang === "zh" ? entry.changesZh : entry.changesEn) || [];
+                const normForCompare = (s: string) =>
+                  s.replace(/[\s，,、。．.!！；;：:]+/g, "").toLowerCase();
+                const normSummary = normForCompare(summaryText);
+                const rawPreview =
+                  detailsList.length > 2
+                    ? lang === "zh"
+                      ? `${detailsList.slice(0, 2).join("、")} 等共 ${detailsList.length} 項變動`
+                      : `${detailsList.slice(0, 2).join(", ")} (${detailsList.length} changes total)`
+                    : detailsList.length > 0
+                      ? detailsList.join(lang === "zh" ? "、" : ", ")
+                      : "";
+                const isShortDuplicate =
+                  detailsList.length <= 2 &&
+                  Boolean(rawPreview) &&
+                  (normForCompare(rawPreview) === normSummary ||
+                    detailsList.every((line) => {
+                      const nLine = normForCompare(line);
+                      return nLine && normSummary.includes(nLine);
+                    }));
+                const previewText = isShortDuplicate ? "" : rawPreview;
                 return (
                   <details key={entry.id} className="changelog-modal-details">
                     <summary className="changelog-modal-summary">
@@ -1693,7 +1706,7 @@ export function PublicHome({
                         <ChevronDownIcon size={16} className="changelog-modal-chevron" aria-hidden="true" />
                       </span>
                     </summary>
-                    {detailsList && detailsList.length > 0 && (
+                    {detailsList.length > 0 && (
                       <ul className="changelog-modal-bullets">
                         {detailsList.map((line, idx) => (
                           <li key={idx}>{line}</li>

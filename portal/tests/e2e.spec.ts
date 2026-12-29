@@ -6,6 +6,8 @@ interface MockOptions {
   persona?: MockPersona;
   announcementsEnabled?: boolean;
   modsLocked?: boolean;
+  extraMemberCount?: number;
+  onVisibilityBundle?: (body: unknown) => void;
 }
 
 const CJK_REGEX = /[\u4E00-\u9FFF]/;
@@ -301,6 +303,36 @@ async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
     }
   ];
 
+  const extraMemberCount = opts.extraMemberCount ?? 0;
+  for (let i = 1; i <= extraMemberCount; i++) {
+    mockAdminUsers.push({
+      id: `u-extra-${i}`,
+      displayName: `RailMember${i}`,
+      role: "member",
+      status: i % 3 === 0 ? "pending" : "approved",
+      avatarColor: "#0b3c5d",
+      initials: `R${i}`,
+      minecraftId: `RailMC${i}`,
+      createdAt: `2026-02-${String(Math.min(28, 6 + i)).padStart(2, "0")}T00:00:00.000Z`
+    });
+  }
+
+  let mockPackDisplayState = {
+    sortMode: "default",
+    customOrderMods: [] as string[],
+    customOrderRps: [] as string[],
+    mergeAdjacentLocked: true,
+    mergedLockedTemplateZh: "{count} 個籌備中項目",
+    mergedLockedTemplateEn: "{count} items in preparation",
+    mergeInstallTerminalLocks: false,
+    mergedInstallTerminalMessageZh: "暫時鎖定",
+    mergedInstallTerminalMessageEn: "Temporarily locked",
+    mergeInstallTerminalRoles: ["guest", "pending", "approved", "admin"],
+    mergedInstallTerminalHideMessage: false,
+    mergedInstallTerminalShowAuthButtons: false,
+    mergedInstallTerminalRoleMessages: {} as Record<string, { messageZh?: string; messageEn?: string }>
+  };
+
   const mockAdminSections = [
     {
       section: "site_maintenance",
@@ -542,20 +574,48 @@ async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
     if (pathname === "/api/admin/visibility") {
       return json({ sections: mockAdminSections, isOwner: persona === "owner" });
     }
+    if (pathname === "/api/admin/visibility-bundle" && (method === "PUT" || method === "PATCH")) {
+      const body = route.request().postDataJSON() as {
+        packDisplay?: { settings?: Partial<typeof mockPackDisplayState> };
+        suggestionBoard?: Partial<typeof mockConfig.suggestionBoard>;
+      };
+      opts.onVisibilityBundle?.(body);
+      if (body.packDisplay?.settings) {
+        mockPackDisplayState = { ...mockPackDisplayState, ...body.packDisplay.settings };
+      }
+      if (body.suggestionBoard) {
+        mockConfig.suggestionBoard = { ...mockConfig.suggestionBoard, ...body.suggestionBoard };
+      }
+      return json({
+        ok: true,
+        changed: true,
+        skippedAudit: false,
+        silent: false,
+        totalChanges: 1,
+        updatedSections: [],
+        unlockedChangelogs: 0,
+        sections: mockAdminSections,
+        suggestionBoard: mockConfig.suggestionBoard,
+        packDisplaySettings: {
+          ...mockPackDisplayState,
+          categories: mockPack.categories
+        }
+      });
+    }
+    if (pathname === "/api/admin/pack-display/settings" && method === "PATCH") {
+      const body = route.request().postDataJSON() as Partial<typeof mockPackDisplayState>;
+      mockPackDisplayState = { ...mockPackDisplayState, ...body };
+      return json({
+        ok: true,
+        settings: {
+          ...mockPackDisplayState,
+          categories: mockPack.categories
+        }
+      });
+    }
     if (pathname === "/api/admin/pack-display") {
       return json({
-        sortMode: "default",
-        customOrderMods: [],
-        customOrderRps: [],
-        mergeAdjacentLocked: true,
-        mergedLockedTemplateZh: "{count} 個籌備中項目",
-        mergedLockedTemplateEn: "{count} items in preparation",
-        mergeInstallTerminalLocks: false,
-        mergedInstallTerminalMessageZh: "暫時鎖定",
-        mergedInstallTerminalMessageEn: "Temporarily locked",
-        mergeInstallTerminalRoles: ["guest", "pending", "approved", "admin"],
-        mergedInstallTerminalHideMessage: false,
-        mergedInstallTerminalShowAuthButtons: false,
+        ...mockPackDisplayState,
         categories: mockPack.categories,
         items: mockPack.mods.map((m) => ({
           path: m.path,
@@ -949,5 +1009,131 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
     expect(errors, "EN audit console/page errors").toEqual([]);
     await context.close();
+  });
+
+  test("v1.8.1: 10-member scrollable account menu (iPad & Mobile), Group B +12 -> 28 launchers, merge lock standalone/batch save, MC ID alignment & mobile zero overflow", async ({
+    browser
+  }) => {
+    const errors: string[] = [];
+    const bundlePayloads: Array<{ packDisplay?: { settings?: { mergeInstallTerminalLocks?: boolean } } }> = [];
+
+    // 1) Desktop 1280x800: MC ID prompt inner aligns with .hero-card (<= 2px) & Group B (+12) expands to 28 launchers
+    const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const dPage = await desktopCtx.newPage();
+    dPage.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    dPage.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(dPage, { persona: "member_no_mcid", announcementsEnabled: true });
+    await dPage.goto("/");
+    await dPage.waitForSelector(".hero-card");
+    await dPage.waitForSelector(".mcid-prompt-inner");
+
+    const align = await dPage.evaluate(() => {
+      const mcid = document.querySelector(".mcid-prompt-inner")!.getBoundingClientRect();
+      const hero = document.querySelector(".hero-card")!.getBoundingClientRect();
+      return { leftDiff: Math.abs(mcid.left - hero.left), rightDiff: Math.abs(mcid.right - hero.right) };
+    });
+    expect(align.leftDiff, "MC ID inner left alignment vs hero-card").toBeLessThanOrEqual(2);
+    expect(align.rightDiff, "MC ID inner right alignment vs hero-card").toBeLessThanOrEqual(2);
+
+    // Open Launcher Guide Modal -> expand Group B (+12) -> verify all 28 launchers render
+    await dPage.locator(".launcher-entry-card").getByRole("button").click();
+    const guideModal = dPage.locator("dialog.portal-dialog[open]");
+    await expect(guideModal.locator(".launcher-acc-item")).toHaveCount(16); // 9 Auto + 7 Popular B
+    await guideModal.getByRole("button", { name: /顯示其餘 12 款啟動器/ }).click();
+    await expect(guideModal.locator(".launcher-acc-item")).toHaveCount(28);
+    await guideModal.locator(".dialog-header .btn-icon").click();
+
+    await desktopCtx.close();
+
+    // 2) iPad Landscape (1024x768) & Mobile (390x844) with 10 members: scrollable account dropdown & logout reachable
+    for (const vp of [
+      { label: "iPad Landscape 1024x768", width: 1024, height: 768 },
+      { label: "Mobile 390x844", width: 390, height: 844 }
+    ]) {
+      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, serviceWorkers: "block" });
+      const page = await ctx.newPage();
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`${vp.label}: ${msg.text()}`);
+      });
+      page.on("pageerror", (err) => errors.push(`${vp.label}: ${err.message}`));
+
+      await setupMockPortalApi(page, {
+        persona: "owner",
+        announcementsEnabled: true,
+        extraMemberCount: 4, // 6 base + 4 extra = 10 members
+        onVisibilityBundle: (b) => {
+          bundlePayloads.push(b as { packDisplay?: { settings?: { mergeInstallTerminalLocks?: boolean } } });
+        }
+      });
+      await page.goto("/");
+      await page.waitForSelector(".hero-card");
+
+      if (vp.width === 390) {
+        await assertNoHorizontalOverflow(page, "Mobile Home (3-step banner & recent updates)");
+      }
+
+      // Open account menu + expand custom View As picker with 10 members
+      await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
+      await page.locator("#view-as-select").click();
+      const dropdown = page.locator(".account-dropdown");
+      await expect(dropdown).toBeVisible();
+      await expect(page.locator(".view-as-member-option")).toHaveCount(10);
+
+      const ddMetrics = await dropdown.evaluate((el) => {
+        const cs = window.getComputedStyle(el);
+        return {
+          overflowY: cs.overflowY,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight
+        };
+      });
+      expect(["auto", "scroll"]).toContain(ddMetrics.overflowY);
+      await assertNoHorizontalOverflow(page, `${vp.label} 10-member account dropdown`);
+
+      const logoutBtn = dropdown.getByRole("menuitem", { name: /登出|Sign Out/ });
+      await logoutBtn.scrollIntoViewIfNeeded();
+      await expect(logoutBtn).toBeVisible();
+      const logoutBox = await logoutBtn.boundingBox();
+      expect(logoutBox).not.toBeNull();
+      expect(logoutBox!.y + logoutBox!.height).toBeLessThanOrEqual(vp.height + 1);
+
+      // Navigate to Admin Visibility panel & verify merge card standalone + batch save
+      if (vp.width === 390) {
+        await page.keyboard.press("Escape"); // close View As
+        await page.keyboard.press("Escape"); // close account dropdown
+        await page.locator(".main-nav button").nth(2).click();
+        await page.waitForSelector(".admin-layout");
+        await page.getByRole("tab", { name: /頁面可見度|Visibility/ }).click();
+        const mergeCard = page.locator(".vis-terminal-merge-card");
+        await expect(mergeCard).toBeVisible();
+        // Zero false-positive Unsaved badges on initial load
+        await expect(page.locator(".vis-dirty-badge")).toHaveCount(0);
+
+        const standaloneMergeSave = mergeCard.getByRole("button", { name: /儲存合併設定|Save Merge Settings/ });
+        await expect(standaloneMergeSave).toBeVisible();
+        await expect(standaloneMergeSave).toBeDisabled();
+
+        // Toggle merge lock -> Unsaved badge appears, both standalone & batch buttons enable
+        await mergeCard.locator('input[type="checkbox"]').first().check();
+        await expect(mergeCard.locator(".vis-dirty-badge")).toHaveText(/未儲存|Unsaved/);
+        await expect(standaloneMergeSave).toBeEnabled();
+        await assertNoHorizontalOverflow(page, "Mobile Admin Visibility Panel");
+
+        // Click top batch save button -> sends PUT /api/admin/visibility-bundle with mergeInstallTerminalLocks: true
+        const prevCount = bundlePayloads.length;
+        await page.locator(".section-toolbar").getByRole("button", { name: /儲存全部變更 \(1\)/ }).click();
+        await expect.poll(() => bundlePayloads.length).toBeGreaterThan(prevCount);
+        expect(bundlePayloads[bundlePayloads.length - 1]?.packDisplay?.settings?.mergeInstallTerminalLocks).toBe(true);
+        await expect(mergeCard.locator(".vis-dirty-badge")).toHaveCount(0);
+        await expect(standaloneMergeSave).toBeDisabled();
+      }
+
+      await ctx.close();
+    }
+
+    expect(errors, "v1.8.1 regression console/page errors").toEqual([]);
   });
 });

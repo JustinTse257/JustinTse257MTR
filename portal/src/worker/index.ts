@@ -3767,7 +3767,19 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           updatedSections,
           unlockedChangelogs,
           sections: buildAdminVisibilityView(latestRules, user, allUsers),
-          suggestionBoard: latestSugSettings
+          suggestionBoard: latestSugSettings,
+          packDisplaySettings: {
+            sortMode: latestPackSettings.sortMode,
+            customOrderMods: latestPackSettings.customOrderMods,
+            customOrderRps: latestPackSettings.customOrderRps,
+            mergeAdjacentLocked: latestPackSettings.mergeAdjacentLocked,
+            mergedLockedTemplateZh: latestPackSettings.mergedLockedTemplateZh,
+            mergedLockedTemplateEn: latestPackSettings.mergedLockedTemplateEn,
+            ...buildAdminInstallTerminalMergeView(latestPackSettings, isOwner(user)),
+            ...(latestPackSettings.pinnedNoticeMods ? { pinnedNoticeMods: latestPackSettings.pinnedNoticeMods } : {}),
+            ...(latestPackSettings.pinnedNoticeRps ? { pinnedNoticeRps: latestPackSettings.pinnedNoticeRps } : {}),
+            categories: latestPackSettings.categories
+          }
         });
       }
 
