@@ -527,15 +527,15 @@ export function AdminVisibilityPanel({
         enabled: Boolean(enabled),
         zh: (zh || "").trim(),
         en: (en || "").trim(),
-        roles: [...(extra?.roles ?? [])].sort(),
+        roles: [...(extra?.roles ?? [])].filter((r) => availableRoles.includes(r)).sort(),
         hide: Boolean(extra?.hide),
         auth: Boolean(extra?.auth),
-        msgs: ["guest", "pending", "approved", "admin"].map((r) => {
-          const m = extra?.msgs?.[r as VisibilityRole];
+        msgs: availableRoles.map((r) => {
+          const m = extra?.msgs?.[r];
           return [r, (m?.messageZh || "").trim(), (m?.messageEn || "").trim()];
         })
       }),
-    []
+    [availableRoles]
   );
 
   const serializeSugSnap = useCallback(
@@ -619,8 +619,10 @@ export function AdminVisibilityPanel({
         const nextOrderRps = pdRes.customOrderRps || [];
         const nextCategories = Array.isArray(pdRes.categories) ? pdRes.categories : DEFAULT_PACK_CATEGORIES;
 
-        setSortMode(pdRes.sortMode);
-        setMergeAdjacentLocked(pdRes.mergeAdjacentLocked);
+        const nextSortMode: PackSortMode = pdRes.sortMode || "default";
+        const nextMergeAdj = Boolean(pdRes.mergeAdjacentLocked);
+        setSortMode(nextSortMode);
+        setMergeAdjacentLocked(nextMergeAdj);
         setMergedTemplateZh(nextMergedZh);
         setMergedTemplateEn(nextMergedEn);
         setMergeInstallTerminalLocks(nextTermEnabled);
@@ -655,8 +657,8 @@ export function AdminVisibilityPanel({
         );
         setSavedDisplaySnap(
           serializeDisplaySnap({
-            sortMode: pdRes.sortMode,
-            mergeAdjacentLocked: pdRes.mergeAdjacentLocked,
+            sortMode: nextSortMode,
+            mergeAdjacentLocked: nextMergeAdj,
             mergedTemplateZh: nextMergedZh,
             mergedTemplateEn: nextMergedEn,
             pinnedNoticeMods: nextNoticeMods,
@@ -1416,15 +1418,6 @@ export function AdminVisibilityPanel({
           mergeAdjacentLocked,
           mergedLockedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
           mergedLockedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
-          mergeInstallTerminalLocks,
-          mergedInstallTerminalMessageZh:
-            mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-          mergedInstallTerminalMessageEn:
-            mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
-          mergeInstallTerminalRoles: mergeRoles,
-          mergedInstallTerminalHideMessage: mergeHideMessage,
-          mergedInstallTerminalShowAuthButtons: mergeShowAuth,
-          mergedInstallTerminalRoleMessages: buildMergeRoleMessagesPatch(),
           pinnedNoticeMods,
           pinnedNoticeRps,
           customOrderMods,
@@ -1433,9 +1426,30 @@ export function AdminVisibilityPanel({
         },
         items: itemPayloads
       });
+      const nextSortMode: PackSortMode = res.settings?.sortMode || sortMode;
+      const nextMergeAdj =
+        res.settings?.mergeAdjacentLocked !== undefined
+          ? Boolean(res.settings.mergeAdjacentLocked)
+          : mergeAdjacentLocked;
+      const nextTplZh =
+        res.settings?.mergedLockedTemplateZh || mergedTemplateZh.trim() || "{count} 個籌備中項目";
+      const nextTplEn =
+        res.settings?.mergedLockedTemplateEn || mergedTemplateEn.trim() || "{count} items in preparation";
       const nextCats = Array.isArray(res.settings?.categories) ? res.settings.categories : categories;
       const nextNoticeMods = res.settings?.pinnedNoticeMods || pinnedNoticeMods;
       const nextNoticeRps = res.settings?.pinnedNoticeRps || pinnedNoticeRps;
+      const nextOrderMods = Array.isArray(res.settings?.customOrderMods)
+        ? res.settings.customOrderMods
+        : customOrderMods;
+      const nextOrderRps = Array.isArray(res.settings?.customOrderRps)
+        ? res.settings.customOrderRps
+        : customOrderRps;
+      setSortMode(nextSortMode);
+      setMergeAdjacentLocked(nextMergeAdj);
+      setMergedTemplateZh(nextTplZh);
+      setMergedTemplateEn(nextTplEn);
+      setCustomOrderMods(nextOrderMods);
+      setCustomOrderRps(nextOrderRps);
       if (Array.isArray(res.settings?.categories)) {
         setCategories(res.settings.categories);
       }
@@ -1443,14 +1457,14 @@ export function AdminVisibilityPanel({
       if (res.settings?.pinnedNoticeRps) setPinnedNoticeRps(res.settings.pinnedNoticeRps);
       setSavedDisplaySnap(
         serializeDisplaySnap({
-          sortMode,
-          mergeAdjacentLocked,
-          mergedTemplateZh: mergedTemplateZh.trim() || "{count} 個籌備中項目",
-          mergedTemplateEn: mergedTemplateEn.trim() || "{count} items in preparation",
+          sortMode: nextSortMode,
+          mergeAdjacentLocked: nextMergeAdj,
+          mergedTemplateZh: nextTplZh,
+          mergedTemplateEn: nextTplEn,
           pinnedNoticeMods: nextNoticeMods,
           pinnedNoticeRps: nextNoticeRps,
-          customOrderMods,
-          customOrderRps,
+          customOrderMods: nextOrderMods,
+          customOrderRps: nextOrderRps,
           categories: nextCats
         })
       );
@@ -1478,7 +1492,7 @@ export function AdminVisibilityPanel({
   };
 
   const handleSaveTerminalMerge = async () => {
-    if (writeDisabled) return;
+    if (writeDisabled || savingTerminalMerge) return;
     setSavingTerminalMerge(true);
     try {
       const res = await api.adminUpdatePackDisplaySettings({
@@ -1501,24 +1515,43 @@ export function AdminVisibilityPanel({
         res.settings?.mergedInstallTerminalMessageEn ||
         mergedInstallTerminalEn.trim() ||
         DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+      const nextRoles: VisibilityRole[] = Array.isArray(res.settings?.mergeInstallTerminalRoles)
+        ? res.settings.mergeInstallTerminalRoles
+        : mergeRoles;
+      const nextHide =
+        res.settings?.mergedInstallTerminalHideMessage !== undefined
+          ? Boolean(res.settings.mergedInstallTerminalHideMessage)
+          : mergeHideMessage;
+      const nextAuth =
+        res.settings?.mergedInstallTerminalShowAuthButtons !== undefined
+          ? Boolean(res.settings.mergedInstallTerminalShowAuthButtons)
+          : mergeShowAuth;
+      const nextMsgs: VisibilityRoleMessages =
+        res.settings && res.settings.mergedInstallTerminalRoleMessages !== undefined
+          ? res.settings.mergedInstallTerminalRoleMessages || {}
+          : mergeRoleMessages;
       if (res.settings) {
         setMergeInstallTerminalLocks(nextEnabled);
         setMergedInstallTerminalZh(nextZh);
         setMergedInstallTerminalEn(nextEn);
+        setMergeRoles(nextRoles);
+        setMergeHideMessage(nextHide);
+        setMergeShowAuth(nextAuth);
+        setMergeRoleMessages(nextMsgs);
       }
       setSavedTerminalMergeSnap(
         serializeTerminalMergeSnap(nextEnabled, nextZh, nextEn, {
-          roles: mergeRoles,
-          hide: mergeHideMessage,
-          auth: mergeShowAuth,
-          msgs: mergeRoleMessages
+          roles: nextRoles,
+          hide: nextHide,
+          auth: nextAuth,
+          msgs: nextMsgs
         })
       );
       onVisibilityChanged();
       onToast(
         lang === "zh"
-          ? "已儲存雙系統終端機指令框合併鎖定設定"
-          : "Saved dual-OS install terminal merge settings",
+          ? "已儲存三系統終端機指令框合併鎖定設定"
+          : "Saved triple-OS install terminal merge settings",
         "ok"
       );
     } catch (err) {
@@ -1637,14 +1670,46 @@ export function AdminVisibilityPanel({
         setSavedSugSnap(serializeSugSnap(res.suggestionBoard));
       }
       if (isTerminalMergeDirty) {
-        const nextZh = mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
-        const nextEn = mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+        const pd = res.packDisplaySettings;
+        const nextEnabled = pd ? Boolean(pd.mergeInstallTerminalLocks) : mergeInstallTerminalLocks;
+        const nextZh =
+          pd?.mergedInstallTerminalMessageZh ||
+          mergedInstallTerminalZh.trim() ||
+          DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+        const nextEn =
+          pd?.mergedInstallTerminalMessageEn ||
+          mergedInstallTerminalEn.trim() ||
+          DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+        const nextRoles: VisibilityRole[] = Array.isArray(pd?.mergeInstallTerminalRoles)
+          ? pd.mergeInstallTerminalRoles
+          : mergeRoles;
+        const nextHide =
+          pd?.mergedInstallTerminalHideMessage !== undefined
+            ? Boolean(pd.mergedInstallTerminalHideMessage)
+            : mergeHideMessage;
+        const nextAuth =
+          pd?.mergedInstallTerminalShowAuthButtons !== undefined
+            ? Boolean(pd.mergedInstallTerminalShowAuthButtons)
+            : mergeShowAuth;
+        const nextMsgs: VisibilityRoleMessages =
+          pd && pd.mergedInstallTerminalRoleMessages !== undefined
+            ? pd.mergedInstallTerminalRoleMessages || {}
+            : mergeRoleMessages;
+        if (pd) {
+          setMergeInstallTerminalLocks(nextEnabled);
+          setMergedInstallTerminalZh(nextZh);
+          setMergedInstallTerminalEn(nextEn);
+          setMergeRoles(nextRoles);
+          setMergeHideMessage(nextHide);
+          setMergeShowAuth(nextAuth);
+          setMergeRoleMessages(nextMsgs);
+        }
         setSavedTerminalMergeSnap(
-          serializeTerminalMergeSnap(mergeInstallTerminalLocks, nextZh, nextEn, {
-            roles: mergeRoles,
-            hide: mergeHideMessage,
-            auth: mergeShowAuth,
-            msgs: mergeRoleMessages
+          serializeTerminalMergeSnap(nextEnabled, nextZh, nextEn, {
+            roles: nextRoles,
+            hide: nextHide,
+            auth: nextAuth,
+            msgs: nextMsgs
           })
         );
       }
@@ -1699,11 +1764,13 @@ export function AdminVisibilityPanel({
     onPreviewDraftVisibility(role, roleLabel, draftMap);
   };
 
+  const totalDisplayDirtyCount = dirtyPackItems.length + (isDisplaySettingsDirty ? 1 : 0);
+
   const saveAllItemsButton = (
     <button
       type="button"
       className="btn btn-sm btn-primary btn-nowrap"
-      disabled={savingDisplaySettings || writeDisabled}
+      disabled={savingDisplaySettings || writeDisabled || totalDisplayDirtyCount === 0}
       onClick={() => void handleSaveDisplaySettings()}
     >
       <CheckIcon size={13} />
@@ -1721,11 +1788,11 @@ export function AdminVisibilityPanel({
                 ? "預覽中（已停用）"
                 : "Preview (Read-Only)"
               : lang === "zh"
-                ? dirtyPackItems.length > 0
-                  ? `一次儲存全部設定與已修改項目 (${dirtyPackItems.length})`
+                ? totalDisplayDirtyCount > 0
+                  ? `一次儲存全部設定與已修改項目 (${totalDisplayDirtyCount})`
                   : "一次儲存全部設定與已修改項目"
-                : dirtyPackItems.length > 0
-                  ? `Save All Settings & Modified Items (${dirtyPackItems.length})`
+                : totalDisplayDirtyCount > 0
+                  ? `Save All Settings & Modified Items (${totalDisplayDirtyCount})`
                   : "Save All Settings & Modified Items"}
       </span>
     </button>
@@ -2188,6 +2255,23 @@ export function AdminVisibilityPanel({
                             ? "預設設定"
                             : "Default settings"}
                       </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary btn-nowrap"
+                        disabled={writeDisabled || savingKey === item.section || !isDirty}
+                        onClick={() => void handleSaveSection(item)}
+                      >
+                        <CheckIcon size={13} />
+                        <span>
+                          {savingKey === item.section
+                            ? lang === "zh"
+                              ? "儲存中..."
+                              : "Saving..."
+                            : lang === "zh"
+                              ? "儲存此版塊"
+                              : "Save Section"}
+                        </span>
+                      </button>
                     </div>
                   </div>
                 </details>
@@ -2326,7 +2410,7 @@ export function AdminVisibilityPanel({
             </fieldset>
           )}
 
-          <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+          <div className="vis-admin-footer">
             <button
               type="button"
               className="btn btn-xs btn-ghost btn-nowrap"
@@ -2339,6 +2423,23 @@ export function AdminVisibilityPanel({
             >
               <RefreshIcon size={12} />
               <span>{lang === "zh" ? "重設預設文字" : "Reset Default Text"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary btn-nowrap"
+              disabled={writeDisabled || savingTerminalMerge || !isTerminalMergeDirty}
+              onClick={() => void handleSaveTerminalMerge()}
+            >
+              <CheckIcon size={13} />
+              <span>
+                {savingTerminalMerge
+                  ? lang === "zh"
+                    ? "儲存中..."
+                    : "Saving..."
+                  : lang === "zh"
+                    ? "儲存合併設定"
+                    : "Save Merge Settings"}
+              </span>
             </button>
           </div>
         </div>
@@ -2469,7 +2570,7 @@ export function AdminVisibilityPanel({
             </label>
           </fieldset>
 
-          <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+          <div className="vis-admin-footer">
             <button
               type="button"
               className="btn btn-xs btn-ghost btn-nowrap"
@@ -2484,6 +2585,23 @@ export function AdminVisibilityPanel({
             >
               <RefreshIcon size={12} />
               <span>{lang === "zh" ? "重設預設文字" : "Reset Default Text"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary btn-nowrap"
+              disabled={writeDisabled || savingSugSettings || !isSugSettingsDirty}
+              onClick={() => void handleSaveSuggestionSettings()}
+            >
+              <CheckIcon size={13} />
+              <span>
+                {savingSugSettings
+                  ? lang === "zh"
+                    ? "儲存中..."
+                    : "Saving..."
+                  : lang === "zh"
+                    ? "儲存建議板規則"
+                    : "Save Board Rules"}
+              </span>
             </button>
           </div>
         </div>
@@ -3797,13 +3915,21 @@ export function AdminVisibilityPanel({
 
         <div className="vis-batch-footer">
           <span className="muted-sm">
-            {dirtyPackItems.length > 0
+            {totalDisplayDirtyCount > 0
               ? lang === "zh"
-                ? `尚有 ${dirtyPackItems.length} 個項目未儲存`
-                : `${dirtyPackItems.length} item(s) have unsaved changes`
+                ? dirtyPackItems.length > 0 && isDisplaySettingsDirty
+                  ? `尚有設定變更與 ${dirtyPackItems.length} 個項目未儲存`
+                  : isDisplaySettingsDirty
+                    ? "尚有排列／類別／置頂公告設定未儲存"
+                    : `尚有 ${dirtyPackItems.length} 個項目未儲存`
+                : dirtyPackItems.length > 0 && isDisplaySettingsDirty
+                  ? `Unsaved display settings & ${dirtyPackItems.length} item(s)`
+                  : isDisplaySettingsDirty
+                    ? "Unsaved sorting / categories / pinned notice changes"
+                    : `${dirtyPackItems.length} item(s) have unsaved changes`
               : lang === "zh"
-                ? "所有項目與設定已就緒，可隨時一次儲存"
-                : "Ready to save all settings and modified items"}
+                ? "所有項目與設定已同步"
+                : "All items and display settings saved"}
           </span>
           {saveAllItemsButton}
         </div>

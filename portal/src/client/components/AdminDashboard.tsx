@@ -5200,7 +5200,7 @@ export function AdminDashboard({
                 <button
                   type="submit"
                   className="btn btn-primary btn-nowrap"
-                  disabled={srvSaving || !isOnline}
+                  disabled={srvSaving || !isOnline || isPreviewing || !isServerInfoDirty}
                 >
                   <CheckIcon size={14} />
                   <span>

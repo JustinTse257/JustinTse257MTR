@@ -600,6 +600,24 @@ export const api = {
       unlockedChangelogs: number;
       sections: import("../shared/types").AdminVisibilityItem[];
       suggestionBoard: import("../shared/types").SuggestionBoardSettings;
+      packDisplaySettings?: {
+        sortMode: import("../shared/types").PackSortMode;
+        customOrderMods: string[];
+        customOrderRps: string[];
+        mergeAdjacentLocked: boolean;
+        mergedLockedTemplateZh: string;
+        mergedLockedTemplateEn: string;
+        mergeInstallTerminalLocks: boolean;
+        mergedInstallTerminalMessageZh: string;
+        mergedInstallTerminalMessageEn: string;
+        mergeInstallTerminalRoles: import("../shared/types").VisibilityRole[];
+        mergedInstallTerminalHideMessage: boolean;
+        mergedInstallTerminalShowAuthButtons: boolean;
+        mergedInstallTerminalRoleMessages?: import("../shared/types").VisibilityRoleMessages;
+        pinnedNoticeMods?: import("../shared/types").PinnedNoticeBanner;
+        pinnedNoticeRps?: import("../shared/types").PinnedNoticeBanner;
+        categories: import("../shared/types").PackCategory[];
+      };
     }>("/api/admin/visibility-bundle", {
       method: "PUT",
       body: JSON.stringify(payload)

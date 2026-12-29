@@ -1255,7 +1255,7 @@ export function App() {
         !user.minecraftId &&
         !mcIdBannerDismissed && (
           <div className="mcid-prompt-banner" role="status">
-            <div className="container mcid-prompt-inner">
+            <div className="mcid-prompt-inner">
               <span className="mcid-prompt-text">
                 {lang === "zh"
                   ? "尚未填寫 Minecraft 遊戲 ID？補填後可方便管理員核對白名單。"

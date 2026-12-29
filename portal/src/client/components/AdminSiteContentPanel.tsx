@@ -34,6 +34,61 @@ export function AdminSiteContentPanel({
   const writeLocked = isOffline || isPreviewing;
 
   // ─── 1. Scheme A Announcements, Reserved Map Link & Collapsible Rules/FAQ ──
+  const normalizeSiteContent = (src?: SiteContentConfig | null): SiteContentConfig => ({
+    announcementsEnabled: Boolean(src?.announcementsEnabled),
+    announcements: (src?.announcements || [])
+      .map((a) => ({
+        ...a,
+        textZh: (a.textZh || "").trim(),
+        textEn: (a.textEn || "").trim(),
+        url: (a.url || "").trim() || undefined
+      }))
+      .filter((a) => a.textZh || a.textEn),
+    mapLink: {
+      enabled: Boolean(src?.mapLink?.enabled),
+      url: (src?.mapLink?.url || "").trim(),
+      labelZh: (src?.mapLink?.labelZh || "").trim(),
+      labelEn: (src?.mapLink?.labelEn || "").trim()
+    },
+    faqEnabled: src?.faqEnabled === undefined ? true : Boolean(src.faqEnabled),
+    faqItems: (src?.faqItems || [])
+      .map((f) => ({
+        ...f,
+        questionZh: (f.questionZh || "").trim(),
+        questionEn: (f.questionEn || "").trim(),
+        answerZh: (f.answerZh || "").trim(),
+        answerEn: (f.answerEn || "").trim()
+      }))
+      .filter((f) => f.questionZh || f.questionEn)
+  });
+
+  const serializeSiteContent = (c: SiteContentConfig) =>
+    JSON.stringify({
+      announcementsEnabled: Boolean(c.announcementsEnabled),
+      announcements: (c.announcements || []).map((a) => ({
+        id: a.id,
+        tone: a.tone,
+        textZh: (a.textZh || "").trim(),
+        textEn: (a.textEn || "").trim(),
+        url: (a.url || "").trim()
+      })),
+      mapLink: {
+        enabled: Boolean(c.mapLink?.enabled),
+        url: (c.mapLink?.url || "").trim(),
+        labelZh: (c.mapLink?.labelZh || "").trim(),
+        labelEn: (c.mapLink?.labelEn || "").trim()
+      },
+      faqEnabled: c.faqEnabled === undefined ? true : Boolean(c.faqEnabled),
+      faqItems: (c.faqItems || []).map((f) => ({
+        id: f.id,
+        builtin: Boolean(f.builtin),
+        questionZh: (f.questionZh || "").trim(),
+        questionEn: (f.questionEn || "").trim(),
+        answerZh: (f.answerZh || "").trim(),
+        answerEn: (f.answerEn || "").trim()
+      }))
+    });
+
   const initialContent = config.siteContent || DEFAULT_SITE_CONTENT;
   const [announcementsEnabled, setAnnouncementsEnabled] = useState(Boolean(initialContent.announcementsEnabled));
   const [announcements, setAnnouncements] = useState<SiteAnnouncementItem[]>(initialContent.announcements || []);
@@ -46,6 +101,9 @@ export function AdminSiteContentPanel({
   );
   const [faqItems, setFaqItems] = useState<SiteFaqItem[]>(
     initialContent.faqItems || [{ ...DEFAULT_BUILTIN_RP_FAQ }]
+  );
+  const [savedContentSnap, setSavedContentSnap] = useState<string>(() =>
+    serializeSiteContent(initialContent)
   );
   const [savingContent, setSavingContent] = useState(false);
 
@@ -61,7 +119,20 @@ export function AdminSiteContentPanel({
     setMapLabelEn(src.mapLink?.labelEn || "");
     setFaqEnabled(src.faqEnabled === undefined ? true : Boolean(src.faqEnabled));
     setFaqItems(src.faqItems || []);
+    setSavedContentSnap(serializeSiteContent(src));
   }, [config.siteContent]);
+
+  const isSiteContentDirty = useMemo(() => {
+    return (
+      serializeSiteContent({
+        announcementsEnabled,
+        announcements,
+        mapLink: { enabled: mapEnabled, url: mapUrl, labelZh: mapLabelZh, labelEn: mapLabelEn },
+        faqEnabled,
+        faqItems
+      }) !== savedContentSnap
+    );
+  }, [announcements, announcementsEnabled, faqEnabled, faqItems, mapEnabled, mapLabelEn, mapLabelZh, mapUrl, savedContentSnap]);
 
   const handleAddAnnouncement = () => {
     setAnnouncements((prev) => [
@@ -116,37 +187,31 @@ export function AdminSiteContentPanel({
   };
 
   const handleSaveSiteContent = async () => {
-    if (writeLocked || savingContent) return;
+    if (writeLocked || savingContent || !isSiteContentDirty) return;
     setSavingContent(true);
     try {
-      const payload: SiteContentConfig = {
+      const payload = normalizeSiteContent({
         announcementsEnabled,
-        announcements: announcements
-          .map((a) => ({
-            ...a,
-            textZh: a.textZh.trim(),
-            textEn: a.textEn.trim(),
-            url: (a.url || "").trim() || undefined
-          }))
-          .filter((a) => a.textZh || a.textEn),
+        announcements,
         mapLink: {
           enabled: mapEnabled,
-          url: mapUrl.trim(),
-          labelZh: mapLabelZh.trim(),
-          labelEn: mapLabelEn.trim()
+          url: mapUrl,
+          labelZh: mapLabelZh,
+          labelEn: mapLabelEn
         },
         faqEnabled,
-        faqItems: faqItems
-          .map((f) => ({
-            ...f,
-            questionZh: f.questionZh.trim(),
-            questionEn: f.questionEn.trim(),
-            answerZh: f.answerZh.trim(),
-            answerEn: f.answerEn.trim()
-          }))
-          .filter((f) => f.questionZh || f.questionEn)
-      };
+        faqItems
+      });
       await api.adminSaveSiteContent(payload);
+      setAnnouncementsEnabled(payload.announcementsEnabled);
+      setAnnouncements(payload.announcements);
+      setMapEnabled(payload.mapLink.enabled);
+      setMapUrl(payload.mapLink.url);
+      setMapLabelZh(payload.mapLink.labelZh || "");
+      setMapLabelEn(payload.mapLink.labelEn || "");
+      setFaqEnabled(payload.faqEnabled);
+      setFaqItems(payload.faqItems);
+      setSavedContentSnap(serializeSiteContent(payload));
       onToast(
         lang === "zh" ? "已儲存網站公告、地圖與常見問題設定！" : "Saved announcements, map link & FAQ settings!",
         "ok"
@@ -217,12 +282,19 @@ export function AdminSiteContentPanel({
   return (
     <div className="stack-lg" style={{ marginTop: "1.25rem" }}>
       {/* Scheme A Top Announcement Bar + Reserved Map Link + Collapsible Rules/FAQ */}
-      <section className="card stack-md">
-        <div className="row-between wrap-row">
-          <div>
-            <h3 className="section-title-sm" style={{ margin: 0 }}>
-              {lang === "zh" ? "頂部公告列、地圖連結與規則／常見問題" : "Top Announcement Bar, Map Link & Rules / FAQ"}
-            </h3>
+      <section className={`card stack-md ${isSiteContentDirty ? "vis-admin-card-dirty" : ""}`}>
+        <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
+          <div className="min-w-0">
+            <div className="row-gap wrap-row">
+              <h3 className="section-title-sm" style={{ margin: 0 }}>
+                {lang === "zh" ? "頂部公告列、地圖連結與規則／常見問題" : "Top Announcement Bar, Map Link & Rules / FAQ"}
+              </h3>
+              {isSiteContentDirty && (
+                <span className="badge badge-warn-subtle vis-dirty-badge">
+                  {lang === "zh" ? "未儲存" : "Unsaved"}
+                </span>
+              )}
+            </div>
             <p className="muted-sm" style={{ margin: "0.2rem 0 0" }}>
               {lang === "zh"
                 ? "各區塊均設獨立開關；關閉或內容留空時前台不渲染任何佔位區塊。"
@@ -232,7 +304,7 @@ export function AdminSiteContentPanel({
           <button
             type="button"
             className="btn btn-sm btn-primary btn-nowrap"
-            disabled={writeLocked || savingContent}
+            disabled={writeLocked || savingContent || !isSiteContentDirty}
             onClick={() => void handleSaveSiteContent()}
           >
             <CheckIcon size={14} />
@@ -487,12 +559,19 @@ export function AdminSiteContentPanel({
       </section>
 
       {/* 3-State Launcher Verification Status Selector (all 28 launchers -> PUT /api/admin/launcher-status) */}
-      <section className="card stack-md">
-        <div className="row-between wrap-row">
-          <div>
-            <h3 className="section-title-sm" style={{ margin: 0 }}>
-              {lang === "zh" ? "啟動器實測狀態管理（28 款）" : "Launcher Verification Status (28 Launchers)"}
-            </h3>
+      <section className={`card stack-md ${dirtyLauncherIds.length > 0 ? "vis-admin-card-dirty" : ""}`}>
+        <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
+          <div className="min-w-0">
+            <div className="row-gap wrap-row">
+              <h3 className="section-title-sm" style={{ margin: 0 }}>
+                {lang === "zh" ? "啟動器實測狀態管理（28 款）" : "Launcher Verification Status (28 Launchers)"}
+              </h3>
+              {dirtyLauncherIds.length > 0 && (
+                <span className="badge badge-warn-subtle vis-dirty-badge">
+                  {lang === "zh" ? `未儲存 (${dirtyLauncherIds.length})` : `Unsaved (${dirtyLauncherIds.length})`}
+                </span>
+              )}
+            </div>
             <p className="muted-sm" style={{ margin: "0.2rem 0 0" }}>
               {lang === "zh"
                 ? "即時同步至首頁指南摘要列與各啟動器徽章（已實測 / 待實測 / 異常待修）。"
