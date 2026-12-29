@@ -1,4 +1,5 @@
 import { handleApiRequest, injectDynamicOriginMeta } from "../src/worker/index";
+import { handleMirrorRequest } from "../src/worker/mirror";
 import type { Env } from "../src/worker/types";
 
 const STATIC_ASSET_EXT_RE =
@@ -6,8 +7,8 @@ const STATIC_ASSET_EXT_RE =
 
 /**
  * Cloudflare Pages Functions catch-all entry point.
- * Routes /api/* to the shared Worker API router and injects the live request origin
- * into HTML Open Graph / Twitter meta tags for custom domains (e.g. *.is-a.dev).
+ * Routes /api/* to the shared Worker API router, /mirror/* to the locked GitHub mirror proxy,
+ * and injects live origin meta tags + security headers into HTML responses.
  */
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
@@ -15,6 +16,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
   if (url.pathname.startsWith("/api/")) {
     return handleApiRequest(request, env, context);
+  }
+
+  if (url.pathname.startsWith("/mirror/")) {
+    return handleMirrorRequest(request, env);
   }
 
   if (url.pathname.startsWith("/assets/") || STATIC_ASSET_EXT_RE.test(url.pathname)) {

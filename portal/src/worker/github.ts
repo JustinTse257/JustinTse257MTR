@@ -314,40 +314,75 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     }
   `;
 
-  const gqlRes = await fetch(`${GH_API}/graphql`, {
-    method: "POST",
-    headers: ghHeaders(env, { "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      query,
-      variables: {
-        owner: env.GITHUB_OWNER,
-        repo: env.GITHUB_REPO,
-        modsExpr: `${branch}:mods`,
-        rpAutoExpr: `${branch}:config/paxi/resourcepacks`,
-        rpOptExpr: `${branch}:resourcepacks`
+  let modEntries: GqlTreeEntry[] = [];
+  let rpAutoEntries: GqlTreeEntry[] = [];
+  let rpOptEntries: GqlTreeEntry[] = [];
+
+  let gqlSucceeded = false;
+  let gqlFailureReason = "";
+  try {
+    const gqlRes = await fetch(`${GH_API}/graphql`, {
+      method: "POST",
+      headers: ghHeaders(env, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        query,
+        variables: {
+          owner: env.GITHUB_OWNER,
+          repo: env.GITHUB_REPO,
+          modsExpr: `${branch}:mods`,
+          rpAutoExpr: `${branch}:config/paxi/resourcepacks`,
+          rpOptExpr: `${branch}:resourcepacks`
+        }
+      })
+    });
+    if (gqlRes.ok) {
+      const gqlData = (await gqlRes.json()) as GqlPackResponse;
+      if (!gqlData.errors?.length) {
+        const repo = gqlData.data?.repository;
+        modEntries = (repo?.mods?.entries || [])
+          .filter((e) => e.type === "blob" && e.name.endsWith(".pw.toml"))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        rpAutoEntries = (repo?.rpAuto?.entries || [])
+          .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
+          .sort((a, b) => a.name.localeCompare(b.name));
+        rpOptEntries = (repo?.rpOpt?.entries || [])
+          .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
+          .sort((a, b) => a.name.localeCompare(b.name));
+        gqlSucceeded = true;
+      } else {
+        gqlFailureReason = `GitHub GraphQL error: ${gqlData.errors[0].message}`;
       }
-    })
-  });
-  if (!gqlRes.ok) {
-    throw new Error(`GitHub GraphQL API failed (${gqlRes.status})`);
+    } else {
+      gqlFailureReason = `GitHub GraphQL API failed (${gqlRes.status})`;
+    }
+  } catch (err) {
+    gqlFailureReason = err instanceof Error ? err.message : String(err);
   }
-  const gqlData = (await gqlRes.json()) as GqlPackResponse;
-  if (gqlData.errors?.length) {
-    throw new Error(`GitHub GraphQL error: ${gqlData.errors[0].message}`);
+
+  if (!gqlSucceeded) {
+    const treeRes = await fetch(`${repoBase(env)}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
+      headers: ghHeaders(env)
+    });
+    if (!treeRes.ok) {
+      throw new Error(gqlFailureReason || `GitHub tree API failed (${treeRes.status})`);
+    }
+    const treeData = (await treeRes.json()) as {
+      tree: Array<{ path: string; type: string }>;
+    };
+    const blobs = (treeData.tree || []).filter((e) => e.type === "blob").map((e) => e.path);
+    modEntries = blobs
+      .filter((p) => p.startsWith("mods/") && p.endsWith(".pw.toml"))
+      .map((p) => ({ name: p.replace(/^mods\//, ""), type: "blob", object: null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    rpAutoEntries = blobs
+      .filter((p) => p.startsWith("config/paxi/resourcepacks/") && !p.endsWith("/.gitkeep") && !p.endsWith(".gitkeep"))
+      .map((p) => ({ name: p.replace(/^config\/paxi\/resourcepacks\//, ""), type: "blob", object: null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    rpOptEntries = blobs
+      .filter((p) => p.startsWith("resourcepacks/") && !p.endsWith("/.gitkeep") && !p.endsWith(".gitkeep"))
+      .map((p) => ({ name: p.replace(/^resourcepacks\//, ""), type: "blob", object: null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
-  const repo = gqlData.data?.repository;
-
-  const modEntries = (repo?.mods?.entries || [])
-    .filter((e) => e.type === "blob" && e.name.endsWith(".pw.toml"))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const rpAutoEntries = (repo?.rpAuto?.entries || [])
-    .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const rpOptEntries = (repo?.rpOpt?.entries || [])
-    .filter((e) => e.type === "blob" && e.name !== ".gitkeep")
-    .sort((a, b) => a.name.localeCompare(b.name));
 
   const mods: PackModItem[] = await Promise.all(
     modEntries.map(async (entry) => {
@@ -707,7 +742,8 @@ export async function submitSuggestionOrUpvote(
   const prefixMap: Record<SuggestionType, string> = {
     mod: "[建議模組 / Mod]",
     resourcepack: "[建議資源包 / RP]",
-    "mod-update": "[催更模組 / Update]"
+    "mod-update": "[催更模組 / Update]",
+    feedback: "[其他建議／回報 / Feedback]"
   };
   const title = `${prefixMap[params.type]} ${params.targetName}`.slice(0, 180);
   const meta: EmbeddedSuggestionMeta = {
@@ -1077,12 +1113,15 @@ export function buildAternosTodos(operations: BatchOperation[]): AternosTodoItem
 export async function triggerBatchSyncWorkflow(
   env: Env,
   operations: BatchOperation[],
-  actorName?: string
+  actorName?: string,
+  publishId?: string
 ): Promise<{ workflowUrl: string; aternosTodos: AternosTodoItem[] }> {
   const branch = env.GITHUB_BRANCH || "main";
-  const payload: { actor?: string; operations: BatchOperation[] } = actorName
-    ? { actor: actorName, operations }
-    : { operations };
+  const payload: { actor?: string; publish_id?: string; operations: BatchOperation[] } = {
+    ...(actorName ? { actor: actorName } : {}),
+    ...(publishId ? { publish_id: publishId } : {}),
+    operations
+  };
   const res = await fetch(`${repoBase(env)}/actions/workflows/packwiz.yml/dispatches`, {
     method: "POST",
     headers: ghHeaders(env, { "Content-Type": "application/json" }),

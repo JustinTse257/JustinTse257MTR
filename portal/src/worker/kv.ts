@@ -1,10 +1,12 @@
-import type { PublicUser, UserStatus } from "../shared/types";
-import { getInitials, hashPassword, pickAvatarColor, verifyPassword } from "./crypto";
+import type { AdminUserRecord, PublicUser, UserStatus } from "../shared/types";
+import { LAUNCHER_GUIDES } from "../shared/launchers";
+import { generateRandomHex, getInitials, hashPassword, pickAvatarColor, verifyPassword } from "./crypto";
 import type { AdminProfileRecord, ItemDescriptionOverride, StoredUserRecord } from "./types";
 
 const USERS_INDEX_KEY = "users:index";
 const USER_KEY_PREFIX = "user:id:";
 const NAME_KEY_PREFIX = "user:name:";
+const EMAIL_KEY_PREFIX = "user:email:";
 const ADMIN_PROFILE_KEY = "admin:profile";
 const DESCRIPTIONS_KEY = "pack:descriptions:v1";
 const RATELIMIT_PREFIX = "ratelimit:";
@@ -14,6 +16,10 @@ export const MAX_AVATAR_DATA_URL_BYTES = 32 * 1024; // 32 KB strict limit
 
 export function normalizeDisplayName(name: string): string {
   return name.trim().toLowerCase();
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 export function toPublicUser(rec: StoredUserRecord): PublicUser {
@@ -26,7 +32,16 @@ export function toPublicUser(rec: StoredUserRecord): PublicUser {
     avatarColor: rec.avatarColor,
     initials: getInitials(rec.displayName),
     avatarDataUrl: rec.avatarDataUrl,
-    ...(rec.mustChangePassword ? { mustChangePassword: true } : {})
+    ...(rec.mustChangePassword ? { mustChangePassword: true } : {}),
+    ...(rec.minecraftId ? { minecraftId: rec.minecraftId } : {}),
+    ...(rec.email ? { email: rec.email } : {})
+  };
+}
+
+export function toAdminUser(rec: StoredUserRecord): AdminUserRecord {
+  return {
+    ...toPublicUser(rec),
+    ...(rec.adminNote ? { adminNote: rec.adminNote } : {})
   };
 }
 
@@ -61,6 +76,60 @@ export function validateDisplayName(
     return { ok: false, error: "此名稱為系統保留字 / This display name is reserved." };
   }
   return { ok: true, value };
+}
+
+export function validateMinecraftId(
+  raw: string | null | undefined
+): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "無效的 Minecraft ID 格式 / Invalid Minecraft ID format." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Minecraft ID 須為 3–16 位英文字母、數字或底線 / Minecraft ID must be 3–16 letters, numbers, or underscores."
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function validateEmail(
+  raw: string | null | undefined
+): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "無效的 Email 格式 / Invalid email format." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  if (trimmed.length > 120 || /[\r\n\t\s<>]/.test(trimmed) || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    return { ok: false, error: "請輸入有效的 Email 地址 / Please enter a valid email address." };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function validateAdminNote(
+  raw: string | null | undefined
+): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "無效的備註格式 / Invalid note format." };
+  }
+  const cleaned = raw.replace(/[\r\n\t]+/g, " ").trim();
+  if (!cleaned) return { ok: true, value: undefined };
+  if (Array.from(cleaned).length > 200) {
+    return { ok: false, error: "備註不可超過 200 字元 / Admin note must be 200 characters or fewer." };
+  }
+  return { ok: true, value: cleaned };
 }
 
 export function validateAvatarColor(raw: string): { ok: true; value: string } | { ok: false; error: string } {
@@ -153,6 +222,24 @@ export async function getUserByDisplayName(kv: KVNamespace, displayName: string)
   return getUserById(kv, id);
 }
 
+export async function getUserByEmail(kv: KVNamespace, email: string): Promise<StoredUserRecord | null> {
+  const norm = normalizeEmail(email);
+  if (!norm) return null;
+  const id = await kv.get(`${EMAIL_KEY_PREFIX}${norm}`);
+  if (!id) return null;
+  return getUserById(kv, id);
+}
+
+export async function getUserByLoginIdentifier(kv: KVNamespace, identifier: string): Promise<StoredUserRecord | null> {
+  const trimmed = identifier.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("@")) {
+    const byEmail = await getUserByEmail(kv, trimmed);
+    if (byEmail) return byEmail;
+  }
+  return getUserByDisplayName(kv, trimmed);
+}
+
 export async function listAllUsers(kv: KVNamespace): Promise<StoredUserRecord[]> {
   const ids = await getUserIds(kv);
   const records = await Promise.all(ids.map((id) => getUserById(kv, id)));
@@ -170,6 +257,9 @@ export async function createMemberUser(
     status?: UserStatus;
     mustChangePassword?: boolean;
     avatarColor?: string;
+    minecraftId?: string;
+    email?: string;
+    adminNote?: string;
   }
 ): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
   const check = validateDisplayName(displayName, false);
@@ -187,11 +277,27 @@ export async function createMemberUser(
     avatarColor = colorCheck.value;
   }
 
+  const mcCheck = validateMinecraftId(options?.minecraftId);
+  if (!mcCheck.ok) return { ok: false, status: 400, error: mcCheck.error };
+
+  const emailCheck = validateEmail(options?.email);
+  if (!emailCheck.ok) return { ok: false, status: 400, error: emailCheck.error };
+
+  const noteCheck = validateAdminNote(options?.adminNote);
+  if (!noteCheck.ok) return { ok: false, status: 400, error: noteCheck.error };
+
   const norm = normalizeDisplayName(check.value);
-  const existingId = await kv.get(`${NAME_KEY_PREFIX}${norm}`);
-  const adminProfile = await getAdminProfile(kv);
+  const normEmail = emailCheck.value ? normalizeEmail(emailCheck.value) : undefined;
+  const [existingId, adminProfile, existingEmailId] = await Promise.all([
+    kv.get(`${NAME_KEY_PREFIX}${norm}`),
+    getAdminProfile(kv),
+    normEmail ? kv.get(`${EMAIL_KEY_PREFIX}${normEmail}`) : Promise.resolve(null)
+  ]);
   if (existingId || normalizeDisplayName(adminProfile.displayName) === norm) {
     return { ok: false, status: 409, error: "此顯示名稱已被註冊，請換另一個名稱 / Display name is already taken." };
+  }
+  if (existingEmailId) {
+    return { ok: false, status: 409, error: "此 Email 已被其他帳號綁定 / This email is already registered." };
   }
 
   const status: UserStatus = options?.status || "pending";
@@ -213,18 +319,25 @@ export async function createMemberUser(
     createdAt: now,
     updatedAt: now,
     avatarColor: avatarColor || pickAvatarColor(norm),
-    ...(options?.mustChangePassword ? { mustChangePassword: true } : {})
+    ...(options?.mustChangePassword ? { mustChangePassword: true } : {}),
+    ...(mcCheck.value ? { minecraftId: mcCheck.value } : {}),
+    ...(emailCheck.value ? { email: emailCheck.value, normalizedEmail: normEmail } : {}),
+    ...(noteCheck.value ? { adminNote: noteCheck.value } : {})
   };
 
   const ids = await getUserIds(kv);
   if (!ids.includes(id)) {
     ids.push(id);
   }
-  await Promise.all([
+  const ops: Promise<unknown>[] = [
     kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(record)),
     kv.put(`${NAME_KEY_PREFIX}${norm}`, id),
     kv.put(USERS_INDEX_KEY, JSON.stringify(ids))
-  ]);
+  ];
+  if (normEmail) {
+    ops.push(kv.put(`${EMAIL_KEY_PREFIX}${normEmail}`, id));
+  }
+  await Promise.all(ops);
   return { ok: true, user: record };
 }
 
@@ -235,8 +348,17 @@ export async function updateMemberProfile(
     displayName?: string;
     avatarColor?: string;
     avatarDataUrl?: string | null;
+    minecraftId?: string | null;
+    email?: string | null;
   }
-): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; status: number; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      user: StoredUserRecord;
+      minecraftIdChanged: { previous?: string; current: string } | null;
+    }
+  | { ok: false; status: number; error: string }
+> {
   const existing = await getUserById(kv, id);
   if (!existing) {
     return { ok: false, status: 404, error: "找不到該會員帳號 / Member not found." };
@@ -272,12 +394,39 @@ export async function updateMemberProfile(
     nextAvatar = avCheck.value;
   }
 
+  let nextMinecraftId = existing.minecraftId;
+  if (patch.minecraftId !== undefined) {
+    const mcCheck = validateMinecraftId(patch.minecraftId);
+    if (!mcCheck.ok) return { ok: false, status: 400, error: mcCheck.error };
+    nextMinecraftId = mcCheck.value;
+  }
+
+  let nextEmail = existing.email;
+  let nextNormEmail = existing.normalizedEmail;
+  if (patch.email !== undefined) {
+    const emailCheck = validateEmail(patch.email);
+    if (!emailCheck.ok) return { ok: false, status: 400, error: emailCheck.error };
+    nextEmail = emailCheck.value;
+    nextNormEmail = nextEmail ? normalizeEmail(nextEmail) : undefined;
+    if (nextNormEmail && nextNormEmail !== existing.normalizedEmail) {
+      const takenById = await kv.get(`${EMAIL_KEY_PREFIX}${nextNormEmail}`);
+      if (takenById && takenById !== id) {
+        return { ok: false, status: 409, error: "此 Email 已被其他帳號綁定 / This email is already registered." };
+      }
+    }
+  }
+
   const updated: StoredUserRecord = {
     ...existing,
     displayName: nextName,
     normalizedName: nextNorm,
     avatarColor: nextColor,
     avatarDataUrl: nextAvatar,
+    minecraftId: nextMinecraftId,
+    email: nextEmail,
+    normalizedEmail: nextNormEmail,
+    // Strictly preserve adminNote — members cannot edit adminNote after registration
+    adminNote: existing.adminNote,
     updatedAt: new Date().toISOString()
   };
 
@@ -286,8 +435,18 @@ export async function updateMemberProfile(
     ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
     ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
   }
+  if (nextNormEmail !== existing.normalizedEmail) {
+    if (nextNormEmail) ops.push(kv.put(`${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
+    if (existing.normalizedEmail) ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));
+  }
   await Promise.all(ops);
-  return { ok: true, user: updated };
+
+  const minecraftIdChanged =
+    nextMinecraftId && nextMinecraftId !== existing.minecraftId
+      ? { previous: existing.minecraftId, current: nextMinecraftId }
+      : null;
+
+  return { ok: true, user: updated, minecraftIdChanged };
 }
 
 export async function updateAdminProfile(
@@ -429,7 +588,7 @@ export async function setCustomDescription(
   itemPath: string,
   zhRaw?: string,
   enRaw?: string,
-  options?: { source?: "manual" | "ai"; onlyIfNotManual?: boolean }
+  options?: { source?: "manual" | "ai"; onlyIfNotManual?: boolean; onlyIfMissing?: boolean }
 ): Promise<
   | { ok: true; skipped?: boolean; map: Record<string, ItemDescriptionOverride> }
   | { ok: false; status: number; error: string }
@@ -443,7 +602,11 @@ export async function setCustomDescription(
 
   const current = await getCustomDescriptions(kv);
   const existing = current[cleanPath];
-  // Never overwrite an admin's manual description when running background AI auto-generation
+  // Backfill mode: NEVER overwrite ANY existing KV description (neither manual nor existing ai)
+  if (options?.onlyIfMissing && existing && (existing.zh?.trim() || existing.en?.trim())) {
+    return { ok: true, skipped: true, map: current };
+  }
+  // Never overwrite an admin's manual description when running AI generation/regeneration
   if (options?.onlyIfNotManual && existing && (existing.source ?? "manual") === "manual" && (existing.zh || existing.en)) {
     return { ok: true, skipped: true, map: current };
   }
@@ -539,6 +702,9 @@ export async function ownerUpdateMemberUser(
     status?: UserStatus;
     newPassword?: string;
     mustChangePassword?: boolean;
+    minecraftId?: string | null;
+    email?: string | null;
+    adminNote?: string | null;
   }
 ): Promise<{ ok: true; user: StoredUserRecord; changedFields: string[] } | { ok: false; status: number; error: string }> {
   const existing = await getUserById(kv, id);
@@ -581,6 +747,40 @@ export async function ownerUpdateMemberUser(
     if (!avCheck.ok) return { ok: false, status: 400, error: avCheck.error };
     if (avCheck.value !== existing.avatarDataUrl) changedFields.push("avatarDataUrl");
     nextAvatar = avCheck.value;
+  }
+
+  let nextMinecraftId = existing.minecraftId;
+  if (patch.minecraftId !== undefined) {
+    const mcCheck = validateMinecraftId(patch.minecraftId);
+    if (!mcCheck.ok) return { ok: false, status: 400, error: mcCheck.error };
+    if (mcCheck.value !== existing.minecraftId) changedFields.push("minecraftId");
+    nextMinecraftId = mcCheck.value;
+  }
+
+  let nextEmail = existing.email;
+  let nextNormEmail = existing.normalizedEmail;
+  if (patch.email !== undefined) {
+    const emailCheck = validateEmail(patch.email);
+    if (!emailCheck.ok) return { ok: false, status: 400, error: emailCheck.error };
+    const candidateEmail = emailCheck.value;
+    const candidateNorm = candidateEmail ? normalizeEmail(candidateEmail) : undefined;
+    if (candidateNorm && candidateNorm !== existing.normalizedEmail) {
+      const takenById = await kv.get(`${EMAIL_KEY_PREFIX}${candidateNorm}`);
+      if (takenById && takenById !== id) {
+        return { ok: false, status: 409, error: "此 Email 已被其他帳號綁定 / This email is already registered." };
+      }
+    }
+    if (candidateEmail !== existing.email) changedFields.push("email");
+    nextEmail = candidateEmail;
+    nextNormEmail = candidateNorm;
+  }
+
+  let nextAdminNote = existing.adminNote;
+  if (patch.adminNote !== undefined) {
+    const noteCheck = validateAdminNote(patch.adminNote);
+    if (!noteCheck.ok) return { ok: false, status: 400, error: noteCheck.error };
+    if (noteCheck.value !== existing.adminNote) changedFields.push("adminNote");
+    nextAdminNote = noteCheck.value;
   }
 
   let nextStatus: UserStatus = existing.status;
@@ -636,6 +836,10 @@ export async function ownerUpdateMemberUser(
     normalizedName: nextNorm,
     avatarColor: nextColor,
     avatarDataUrl: nextAvatar,
+    minecraftId: nextMinecraftId,
+    email: nextEmail,
+    normalizedEmail: nextNormEmail,
+    adminNote: nextAdminNote,
     role: nextRole,
     status: nextStatus,
     passwordHash: nextHash,
@@ -650,6 +854,10 @@ export async function ownerUpdateMemberUser(
     ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
     ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
   }
+  if (nextNormEmail !== existing.normalizedEmail) {
+    if (nextNormEmail) ops.push(kv.put(`${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
+    if (existing.normalizedEmail) ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));
+  }
   await Promise.all(ops);
   return { ok: true, user: updated, changedFields };
 }
@@ -658,11 +866,15 @@ export async function deleteMemberUser(kv: KVNamespace, id: string): Promise<boo
   const existing = await getUserById(kv, id);
   if (!existing) return false;
   const ids = (await getUserIds(kv)).filter((x) => x !== id);
-  await Promise.all([
+  const ops: Promise<unknown>[] = [
     kv.delete(`${USER_KEY_PREFIX}${id}`),
     kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`),
     kv.put(USERS_INDEX_KEY, JSON.stringify(ids))
-  ]);
+  ];
+  if (existing.normalizedEmail) {
+    ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));
+  }
+  await Promise.all(ops);
   return true;
 }
 
@@ -751,6 +963,7 @@ export async function appendAuditLog(
     summaryEn: string;
     details?: Record<string, unknown>;
     ownerOnly?: boolean;
+    silent?: boolean;
   }
 ): Promise<import("../shared/types").AuditLogEntry> {
   const now = new Date().toISOString();
@@ -764,7 +977,8 @@ export async function appendAuditLog(
     summaryZh: input.summaryZh,
     summaryEn: input.summaryEn,
     details: input.details,
-    ...(input.ownerOnly ? { ownerOnly: true } : {})
+    ...(input.ownerOnly ? { ownerOnly: true } : {}),
+    ...(input.silent ? { silent: true } : {})
   };
 
   let existing: import("../shared/types").AuditLogEntry[] = [];
@@ -1012,10 +1226,21 @@ export function buildPlainChangelogSummary(ops: import("../shared/types").BatchO
 
 export async function appendPublicChangelog(
   kv: KVNamespace,
-  ops: import("../shared/types").BatchOperation[]
+  ops: import("../shared/types").BatchOperation[],
+  options?: {
+    hiddenUntilUnlocked?: boolean;
+    lockedSections?: import("../shared/types").VisibilitySectionKey[];
+    publishId?: string;
+  }
 ): Promise<import("../shared/types").PublicChangelogEntry | null> {
   const built = buildPlainChangelogSummary(ops);
   if (!built) return null;
+
+  const hiddenUntilUnlocked = Boolean(options?.hiddenUntilUnlocked);
+  const lockedSections =
+    hiddenUntilUnlocked && Array.isArray(options?.lockedSections) && options.lockedSections.length > 0
+      ? Array.from(new Set(options.lockedSections))
+      : undefined;
 
   const entry: import("../shared/types").PublicChangelogEntry = {
     id: crypto.randomUUID(),
@@ -1023,7 +1248,10 @@ export async function appendPublicChangelog(
     summaryZh: built.summaryZh,
     summaryEn: built.summaryEn,
     changesZh: built.changesZh,
-    changesEn: built.changesEn
+    changesEn: built.changesEn,
+    ...(hiddenUntilUnlocked ? { hiddenUntilUnlocked: true } : {}),
+    ...(lockedSections ? { lockedSections } : {}),
+    ...(options?.publishId ? { publishId: options.publishId } : {})
   };
 
   let existing: import("../shared/types").PublicChangelogEntry[] = [];
@@ -1039,6 +1267,11 @@ export async function appendPublicChangelog(
     existing = [];
   }
 
+  // Idempotency guard: if publishId already recorded, do not duplicate
+  if (options?.publishId && existing.some((e) => e.publishId === options.publishId)) {
+    return existing.find((e) => e.publishId === options.publishId) || entry;
+  }
+
   existing.unshift(entry);
   if (existing.length > MAX_PUBLIC_CHANGELOGS) {
     existing = existing.slice(0, MAX_PUBLIC_CHANGELOGS);
@@ -1050,7 +1283,8 @@ export async function appendPublicChangelog(
 export async function listPublicChangelogs(
   kv: KVNamespace,
   page = 1,
-  perPage = 20
+  perPage = 20,
+  options?: { includeHidden?: boolean }
 ): Promise<import("../shared/types").PublicChangelogPageResponse> {
   const safePage = Math.max(1, Math.floor(Number.isFinite(page) ? page : 1));
   const safePerPage = Math.min(50, Math.max(1, Math.floor(Number.isFinite(perPage) ? perPage : 20)));
@@ -1068,16 +1302,96 @@ export async function listPublicChangelogs(
     all = [];
   }
 
+  const visible = options?.includeHidden ? all : all.filter((e) => e.hiddenUntilUnlocked !== true);
   const start = (safePage - 1) * safePerPage;
-  const items = all.slice(start, start + safePerPage);
+  const items = visible.slice(start, start + safePerPage);
   return {
     mode: "summary",
     items,
-    total: all.length,
+    total: visible.length,
     page: safePage,
     perPage: safePerPage,
-    hasMore: start + items.length < all.length
+    hasMore: start + items.length < visible.length
   };
+}
+
+/**
+ * One-way irreversible unlock: when any visibility lock section transitions from enabled -> disabled,
+ * remove those opened sections from hidden changelog entries. Once all locking sections for an entry
+ * are cleared (or if legacy entry had no lockedSections list), permanently set hiddenUntilUnlocked = false
+ * so re-enabling visibility masks later will NEVER re-hide previously unlocked entries.
+ */
+export async function unlockPublicChangelogsForSections(
+  kv: KVNamespace,
+  openedSections: import("../shared/types").VisibilitySectionKey[]
+): Promise<number> {
+  if (!Array.isArray(openedSections) || openedSections.length === 0) return 0;
+  const openedSet = new Set(openedSections);
+
+  let all: import("../shared/types").PublicChangelogEntry[] = [];
+  try {
+    const raw = await kv.get(PUBLIC_CHANGELOG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        all = parsed as import("../shared/types").PublicChangelogEntry[];
+      }
+    }
+  } catch {
+    return 0;
+  }
+
+  let modified = false;
+  let unlockedCount = 0;
+
+  const next = all.map((entry) => {
+    if (entry.hiddenUntilUnlocked !== true) return entry;
+    const prevLocked = Array.isArray(entry.lockedSections) ? entry.lockedSections : [];
+    const remaining = prevLocked.filter((sec) => !openedSet.has(sec));
+    if (remaining.length === 0) {
+      modified = true;
+      unlockedCount += 1;
+      const { hiddenUntilUnlocked: _h, lockedSections: _l, ...rest } = entry;
+      return { ...rest, hiddenUntilUnlocked: false };
+    }
+    if (remaining.length !== prevLocked.length) {
+      modified = true;
+      return { ...entry, lockedSections: remaining };
+    }
+    return entry;
+  });
+
+  if (modified) {
+    await kv.put(PUBLIC_CHANGELOG_KEY, JSON.stringify(next));
+  }
+  return unlockedCount;
+}
+
+export async function deletePublicChangelogEntry(
+  kv: KVNamespace,
+  entryId: string
+): Promise<import("../shared/types").PublicChangelogEntry | null> {
+  const cleanId = String(entryId || "").trim();
+  if (!cleanId) return null;
+
+  let all: import("../shared/types").PublicChangelogEntry[] = [];
+  try {
+    const raw = await kv.get(PUBLIC_CHANGELOG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        all = parsed as import("../shared/types").PublicChangelogEntry[];
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  const idx = all.findIndex((e) => e.id === cleanId);
+  if (idx === -1) return null;
+  const [removed] = all.splice(idx, 1);
+  await kv.put(PUBLIC_CHANGELOG_KEY, JSON.stringify(all));
+  return removed;
 }
 
 const SERVER_CONNECTION_KEY = "server_connection";
@@ -1718,6 +2032,546 @@ export async function cleanupDraftsAfterBatchPublish(
   }
   return { archived: archivedCount, deleted: deletedCount };
 }
+
+// ─── v1.8.0: Per-Admin Cross-Device Pending Publish Queue (Isolated from Drafts) ─
+
+const PENDING_QUEUE_PREFIX = "pending_queue:";
+export const MAX_PENDING_QUEUE_ITEMS = 100;
+
+export interface PendingQueueRecord {
+  operations: import("../shared/types").BatchOperation[];
+  updatedAt: string | null;
+}
+
+function sanitizeQueueUserId(userId: string): string {
+  const clean = String(userId || "").trim().replace(/[^A-Za-z0-9._-]/g, "");
+  return clean || "admin";
+}
+
+export async function getPendingQueue(kv: KVNamespace, userId: string): Promise<PendingQueueRecord> {
+  const key = `${PENDING_QUEUE_PREFIX}${sanitizeQueueUserId(userId)}`;
+  const raw = await kv.get(key);
+  if (!raw) return { operations: [], updatedAt: null };
+  try {
+    const parsed = JSON.parse(raw) as Partial<PendingQueueRecord>;
+    const operations = Array.isArray(parsed?.operations)
+      ? (parsed.operations as import("../shared/types").BatchOperation[]).slice(0, MAX_PENDING_QUEUE_ITEMS)
+      : [];
+    return {
+      operations,
+      updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : null
+    };
+  } catch {
+    return { operations: [], updatedAt: null };
+  }
+}
+
+export async function savePendingQueue(
+  kv: KVNamespace,
+  userId: string,
+  operations: import("../shared/types").BatchOperation[]
+): Promise<PendingQueueRecord> {
+  const key = `${PENDING_QUEUE_PREFIX}${sanitizeQueueUserId(userId)}`;
+  const sliced = operations.slice(0, MAX_PENDING_QUEUE_ITEMS);
+  const record: PendingQueueRecord = {
+    operations: sliced,
+    updatedAt: new Date().toISOString()
+  };
+  await kv.put(key, JSON.stringify(record));
+  return record;
+}
+
+export async function clearPendingQueue(kv: KVNamespace, userId: string): Promise<void> {
+  const key = `${PENDING_QUEUE_PREFIX}${sanitizeQueueUserId(userId)}`;
+  await kv.delete(key);
+}
+
+// ─── v1.8.0: Deferred Publish Callback Store (packwiz.yml commit+push -> changelog) ─
+
+const PENDING_PUBLISH_PREFIX = "publish:pending:";
+const PENDING_PUBLISH_TTL_SECONDS = 2 * 60 * 60; // 2 hours
+
+export interface PendingPublishRecord {
+  publishId: string;
+  actorName: string;
+  operations: import("../shared/types").BatchOperation[];
+  silentPublic: boolean;
+  hiddenUntilUnlocked: boolean;
+  lockedSections: import("../shared/types").VisibilitySectionKey[];
+  createdAt: string;
+}
+
+export async function savePendingPublishRecord(
+  kv: KVNamespace,
+  record: PendingPublishRecord
+): Promise<void> {
+  await putKvWithTtl(
+    kv,
+    `${PENDING_PUBLISH_PREFIX}${record.publishId}`,
+    JSON.stringify(record),
+    PENDING_PUBLISH_TTL_SECONDS
+  );
+}
+
+export async function consumePendingPublishRecord(
+  kv: KVNamespace,
+  publishId: string
+): Promise<PendingPublishRecord | null> {
+  const clean = String(publishId || "").trim();
+  if (!clean || !/^[A-Za-z0-9_-]{8,128}$/.test(clean)) return null;
+  const key = `${PENDING_PUBLISH_PREFIX}${clean}`;
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  // Consume immediately to prevent replay attacks
+  await kv.delete(key);
+  try {
+    return JSON.parse(raw) as PendingPublishRecord;
+  } catch {
+    return null;
+  }
+}
+
+// ─── v1.8.0: Suggestions Board Tab 4 (Feedback / Bug / Admin Request) & KV Attachments ─
+
+const FEEDBACK_ITEMS_KEY = "feedback:items:v1";
+const FEEDBACK_ATT_PREFIX = "feedback:att:";
+const FEEDBACK_ATTMETA_PREFIX = "feedback:attmeta:";
+const MAX_FEEDBACK_ITEMS = 500;
+export const MAX_FEEDBACK_ATTACHMENTS_PER_ITEM = 3;
+export const MAX_FEEDBACK_WEBP_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_FEEDBACK_OTHER_BYTES = 15 * 1024 * 1024; // 15 MB
+
+export const VALID_FEEDBACK_SUBTYPES = new Set<import("../shared/types").FeedbackSubType>([
+  "server_bug",
+  "web_bug",
+  "installer_bug",
+  "feature",
+  "admin_request",
+  "other"
+]);
+
+export const VALID_ADMIN_REQUEST_TARGETS = new Set<import("../shared/types").AdminRequestTarget>([
+  "server_op",
+  "web_admin",
+  "both"
+]);
+
+export interface StoredFeedbackAttachmentMeta {
+  id: string;
+  ownerUserId: string;
+  feedbackId?: string;
+  privateToAdmins: boolean;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+export interface StoredFeedbackItem {
+  id: string;
+  subType: import("../shared/types").FeedbackSubType;
+  adminTarget?: import("../shared/types").AdminRequestTarget;
+  privateToAdmins: boolean;
+  status: import("../shared/types").SuggestionStatus;
+  submitterId: string;
+  submitterName: string;
+  targetName: string;
+  targetUrl?: string;
+  notes?: string;
+  declineReason?: string;
+  attachments: import("../shared/types").FeedbackAttachmentMeta[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+const ALLOWED_FEEDBACK_EXT_MIME: Record<string, { mime: string; maxBytes: number }> = {
+  ".webp": { mime: "image/webp", maxBytes: MAX_FEEDBACK_WEBP_BYTES },
+  ".pdf": { mime: "application/pdf", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".log": { mime: "text/plain; charset=utf-8", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".txt": { mime: "text/plain; charset=utf-8", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".zip": { mime: "application/zip", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".mp4": { mime: "video/mp4", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".webm": { mime: "video/webm", maxBytes: MAX_FEEDBACK_OTHER_BYTES },
+  ".mov": { mime: "video/quicktime", maxBytes: MAX_FEEDBACK_OTHER_BYTES }
+};
+
+export function validateFeedbackAttachment(
+  fileName: string,
+  sizeBytes: number
+):
+  | { ok: true; safeName: string; contentType: string; maxBytes: number }
+  | { ok: false; status: number; error: string } {
+  const trimmed = String(fileName || "").trim();
+  if (!trimmed) {
+    return { ok: false, status: 400, error: "缺少附件檔名 / Missing attachment filename." };
+  }
+  const safeBase = trimmed
+    .replace(/[/\\]/g, "_")
+    .replace(/[^A-Za-z0-9._\-\u4e00-\u9fff ]+/g, "_")
+    .trim()
+    .slice(0, 140);
+  const dotIdx = safeBase.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? safeBase.slice(dotIdx).toLowerCase() : "";
+  const rule = ALLOWED_FEEDBACK_EXT_MIME[ext];
+  if (!rule) {
+    return {
+      ok: false,
+      status: 400,
+      error: "不支援此附件格式，僅支援 WebP、PDF、LOG、TXT、ZIP 或短片（MP4/WebM/MOV） / Unsupported attachment type."
+    };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return { ok: false, status: 400, error: "附件不可為空 / Attachment cannot be empty." };
+  }
+  if (sizeBytes > rule.maxBytes) {
+    const mb = Math.round(rule.maxBytes / (1024 * 1024));
+    return {
+      ok: false,
+      status: 413,
+      error: `此附件超過大小上限（${mb} MB） / Attachment exceeds the ${mb} MB size limit.`
+    };
+  }
+  return { ok: true, safeName: safeBase, contentType: rule.mime, maxBytes: rule.maxBytes };
+}
+
+export async function saveFeedbackAttachment(
+  kv: KVNamespace,
+  input: {
+    ownerUserId: string;
+    fileName: string;
+    data: ArrayBuffer;
+  }
+): Promise<
+  | { ok: true; meta: StoredFeedbackAttachmentMeta }
+  | { ok: false; status: number; error: string }
+> {
+  const check = validateFeedbackAttachment(input.fileName, input.data.byteLength);
+  if (!check.ok) return check;
+
+  const id = `att_${generateRandomHex(16)}`;
+  const meta: StoredFeedbackAttachmentMeta = {
+    id,
+    ownerUserId: input.ownerUserId,
+    privateToAdmins: true, // Default private until attached to a public feedback item
+    fileName: check.safeName,
+    contentType: check.contentType,
+    sizeBytes: input.data.byteLength,
+    uploadedAt: new Date().toISOString()
+  };
+
+  await Promise.all([
+    kv.put(`${FEEDBACK_ATT_PREFIX}${id}`, input.data),
+    kv.put(`${FEEDBACK_ATTMETA_PREFIX}${id}`, JSON.stringify(meta))
+  ]);
+  return { ok: true, meta };
+}
+
+export async function getFeedbackAttachmentMeta(
+  kv: KVNamespace,
+  attachmentId: string
+): Promise<StoredFeedbackAttachmentMeta | null> {
+  const clean = String(attachmentId || "").trim();
+  if (!clean || !/^att_[a-f0-9]{16,64}$/.test(clean)) return null;
+  const raw = await kv.get(`${FEEDBACK_ATTMETA_PREFIX}${clean}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredFeedbackAttachmentMeta;
+  } catch {
+    return null;
+  }
+}
+
+export async function getFeedbackAttachmentBinary(
+  kv: KVNamespace,
+  attachmentId: string
+): Promise<{ meta: StoredFeedbackAttachmentMeta; data: ArrayBuffer } | null> {
+  const meta = await getFeedbackAttachmentMeta(kv, attachmentId);
+  if (!meta) return null;
+  const data = await kv.get(`${FEEDBACK_ATT_PREFIX}${meta.id}`, "arrayBuffer");
+  if (!data) return null;
+  return { meta, data };
+}
+
+async function readFeedbackItemsRaw(kv: KVNamespace): Promise<StoredFeedbackItem[]> {
+  const raw = await kv.get(FEEDBACK_ITEMS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredFeedbackItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listFeedbackItems(kv: KVNamespace): Promise<StoredFeedbackItem[]> {
+  const all = await readFeedbackItemsRaw(kv);
+  return all.sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+}
+
+export async function createFeedbackItem(
+  kv: KVNamespace,
+  input: {
+    subType: import("../shared/types").FeedbackSubType;
+    adminTarget?: import("../shared/types").AdminRequestTarget;
+    privateToAdmins: boolean;
+    submitterId: string;
+    submitterName: string;
+    targetName: string;
+    targetUrl?: string;
+    notes?: string;
+    attachmentIds?: string[];
+  }
+): Promise<{ ok: true; item: StoredFeedbackItem } | { ok: false; status: number; error: string }> {
+  const uniqueIds = Array.from(
+    new Set(
+      (Array.isArray(input.attachmentIds) ? input.attachmentIds : [])
+        .map((x) => String(x || "").trim())
+        .filter(Boolean)
+    )
+  );
+  if (uniqueIds.length > MAX_FEEDBACK_ATTACHMENTS_PER_ITEM) {
+    return {
+      ok: false,
+      status: 400,
+      error: `每則回報最多可附加 ${MAX_FEEDBACK_ATTACHMENTS_PER_ITEM} 個檔案 / Maximum ${MAX_FEEDBACK_ATTACHMENTS_PER_ITEM} attachments per submission.`
+    };
+  }
+
+  const verifiedMetas: StoredFeedbackAttachmentMeta[] = [];
+  for (const attId of uniqueIds) {
+    const meta = await getFeedbackAttachmentMeta(kv, attId);
+    if (!meta) {
+      return { ok: false, status: 400, error: "找不到指定附件或附件已過期 / Attachment not found." };
+    }
+    if (meta.ownerUserId !== input.submitterId) {
+      return { ok: false, status: 403, error: "無權綁定其他會員上傳的附件 / Cannot attach another user's file." };
+    }
+    if (meta.feedbackId) {
+      return { ok: false, status: 400, error: "此附件已被其他回報使用 / Attachment already linked." };
+    }
+    verifiedMetas.push(meta);
+  }
+
+  const id = `fb_${generateRandomHex(12)}`;
+  const now = new Date().toISOString();
+  const item: StoredFeedbackItem = {
+    id,
+    subType: input.subType,
+    ...(input.subType === "admin_request" ? { adminTarget: input.adminTarget || "both" } : {}),
+    privateToAdmins: Boolean(input.privateToAdmins),
+    status: "pending",
+    submitterId: input.submitterId,
+    submitterName: input.submitterName,
+    targetName: input.targetName,
+    ...(input.targetUrl ? { targetUrl: input.targetUrl } : {}),
+    ...(input.notes ? { notes: input.notes } : {}),
+    attachments: verifiedMetas.map((m) => ({
+      id: m.id,
+      fileName: m.fileName,
+      contentType: m.contentType,
+      sizeBytes: m.sizeBytes,
+      uploadedAt: m.uploadedAt
+    })),
+    createdAt: now,
+    updatedAt: now
+  };
+
+  let all = await readFeedbackItemsRaw(kv);
+  all.unshift(item);
+  if (all.length > MAX_FEEDBACK_ITEMS) {
+    all = all.slice(0, MAX_FEEDBACK_ITEMS);
+  }
+
+  await Promise.all([
+    kv.put(FEEDBACK_ITEMS_KEY, JSON.stringify(all)),
+    ...verifiedMetas.map((m) =>
+      kv.put(
+        `${FEEDBACK_ATTMETA_PREFIX}${m.id}`,
+        JSON.stringify({
+          ...m,
+          feedbackId: id,
+          privateToAdmins: item.privateToAdmins
+        } satisfies StoredFeedbackAttachmentMeta)
+      )
+    )
+  ]);
+
+  return { ok: true, item };
+}
+
+export async function resolveFeedbackItem(
+  kv: KVNamespace,
+  feedbackId: string,
+  decision: Exclude<import("../shared/types").SuggestionStatus, "pending">,
+  reason?: string
+): Promise<StoredFeedbackItem | null> {
+  const all = await readFeedbackItemsRaw(kv);
+  const idx = all.findIndex((i) => i.id === feedbackId);
+  if (idx === -1) return null;
+  const updated: StoredFeedbackItem = {
+    ...all[idx],
+    status: decision,
+    declineReason: decision === "declined" ? reason || undefined : undefined,
+    updatedAt: new Date().toISOString()
+  };
+  all[idx] = updated;
+  await kv.put(FEEDBACK_ITEMS_KEY, JSON.stringify(all));
+  return updated;
+}
+
+export function feedbackToSuggestionItem(item: StoredFeedbackItem): import("../shared/types").SuggestionItem {
+  return {
+    id: item.id,
+    source: "kv",
+    issueNumber: 0,
+    issueUrl: "",
+    title: item.targetName,
+    type: "feedback",
+    subType: item.subType,
+    adminTarget: item.adminTarget,
+    privateToAdmins: item.privateToAdmins,
+    status: item.status,
+    submitterName: item.submitterName,
+    submitterId: item.submitterId,
+    targetName: item.targetName,
+    targetUrl: item.targetUrl,
+    notes: item.notes,
+    declineReason: item.declineReason,
+    kvAttachments: item.attachments,
+    upvotes: 0,
+    upvoters: [],
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt
+  };
+}
+
+// ─── v1.8.0: Launcher Verified Status KV (`launcher_verified_status`) ────────
+
+export const LAUNCHER_VERIFIED_STATUS_KEY = "launcher_verified_status";
+const VALID_LAUNCHER_IDS = new Set<string>(LAUNCHER_GUIDES.map((l) => l.id));
+
+export function isValidLauncherVerifiedStatus(
+  raw: unknown
+): raw is import("../shared/types").LauncherVerifiedStatus {
+  return raw === "untested" || raw === "verified" || raw === "issue";
+}
+
+export async function getLauncherVerifiedStatus(
+  kv: KVNamespace
+): Promise<import("../shared/types").LauncherVerifiedMap> {
+  const defaults: import("../shared/types").LauncherVerifiedMap = {};
+  for (const l of LAUNCHER_GUIDES) {
+    defaults[l.id] = "untested";
+  }
+  const raw = await kv.get(LAUNCHER_VERIFIED_STATUS_KEY);
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaults;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (VALID_LAUNCHER_IDS.has(k) && isValidLauncherVerifiedStatus(v)) {
+        defaults[k] = v;
+      }
+    }
+    return defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+export async function updateLauncherVerifiedStatus(
+  kv: KVNamespace,
+  patch: Record<string, unknown>
+): Promise<
+  | {
+      ok: true;
+      statusMap: import("../shared/types").LauncherVerifiedMap;
+      changed: Array<{ id: string; status: import("../shared/types").LauncherVerifiedStatus }>;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const entries = Object.entries(patch || {});
+  if (entries.length === 0) {
+    return { ok: false, status: 400, error: "請提供要更新的啟動器狀態 / Please provide launcher status updates." };
+  }
+  const current = await getLauncherVerifiedStatus(kv);
+  const changed: Array<{ id: string; status: import("../shared/types").LauncherVerifiedStatus }> = [];
+
+  for (const [id, rawVal] of entries) {
+    if (!VALID_LAUNCHER_IDS.has(id)) {
+      return { ok: false, status: 400, error: `未知的啟動器代號：${id} / Unknown launcher ID: ${id}` };
+    }
+    if (!isValidLauncherVerifiedStatus(rawVal)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `無效的實測狀態（僅支援 untested / verified / issue） / Invalid status for ${id}.`
+      };
+    }
+    if (current[id] !== rawVal) {
+      current[id] = rawVal;
+      changed.push({ id, status: rawVal });
+    }
+  }
+
+  if (changed.length > 0) {
+    await kv.put(LAUNCHER_VERIFIED_STATUS_KEY, JSON.stringify(current));
+  }
+  return { ok: true, statusMap: current, changed };
+}
+
+// ─── v1.8.0: Cross-Domain One-Time Auth Relay Code (30s strict expiry) ───────
+
+const AUTH_RELAY_PREFIX = "auth:relay:";
+export const AUTH_RELAY_TTL_MS = 30_000;
+
+export interface AuthRelayRecord {
+  userId: string;
+  role: import("../shared/types").UserRole;
+  rememberMe: boolean;
+  targetOrigin: string;
+  expiresAtMs: number;
+}
+
+export async function createAuthRelayCode(
+  kv: KVNamespace,
+  input: Omit<AuthRelayRecord, "expiresAtMs">,
+  nowMs = Date.now()
+): Promise<{ code: string; expiresAtMs: number }> {
+  const code = generateRandomHex(32);
+  const expiresAtMs = nowMs + AUTH_RELAY_TTL_MS;
+  const record: AuthRelayRecord = {
+    ...input,
+    expiresAtMs
+  };
+  // Cloudflare KV minimum TTL is 60s; enforce strict 30s expiry using expiresAtMs
+  await putKvWithTtl(kv, `${AUTH_RELAY_PREFIX}${code}`, JSON.stringify(record), MIN_KV_TTL_SECONDS);
+  return { code, expiresAtMs };
+}
+
+export async function consumeAuthRelayCode(
+  kv: KVNamespace,
+  code: string,
+  nowMs = Date.now()
+): Promise<AuthRelayRecord | null> {
+  const clean = String(code || "").trim();
+  if (!/^[a-f0-9]{64}$/.test(clean)) return null;
+  const key = `${AUTH_RELAY_PREFIX}${clean}`;
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  // Delete immediately so code is strictly single-use
+  await kv.delete(key);
+  try {
+    const parsed = JSON.parse(raw) as AuthRelayRecord;
+    if (!parsed || typeof parsed.expiresAtMs !== "number" || nowMs > parsed.expiresAtMs) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 
 
 

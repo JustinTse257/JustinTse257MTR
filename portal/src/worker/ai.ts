@@ -1,11 +1,15 @@
 import type { BatchOperation } from "../shared/types";
-import { setCustomDescription } from "./kv";
+import { BUILTIN_MOD_DESCRIPTIONS, getPackInventory } from "./github";
+import { getCustomDescriptions, setCustomDescription } from "./kv";
 import { fetchModrinthRequiredDependencies } from "./modrinth";
 import type { Env } from "./types";
 
-const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+export const AI_PRIMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+export const AI_FALLBACK_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+export const AI_MODEL_CHAIN = [AI_PRIMARY_MODEL, AI_FALLBACK_MODEL] as const;
+
 const MODRINTH_API = "https://api.modrinth.com/v2";
-const USER_AGENT = "JustinTse257MTR-Portal/1.0";
+const USER_AGENT = "JustinTse257MTR-Portal/1.8";
 
 export interface GenerateDescInput {
   name: string;
@@ -24,8 +28,61 @@ export interface GenerateDescResult {
   zh: string;
   en: string;
   requiredDependencies: string[];
+  modelUsed?: string;
   fallbackReason?: string;
 }
+
+const FEW_SHOT_MESSAGES: Array<{ role: "user" | "assistant"; content: string }> = [
+  {
+    role: "user",
+    content: [
+      "Server Context: JustinTse257MTR (Minecraft 1.19.4 Fabric + MTR 3.2.2 transit & railway server)",
+      "Type: Minecraft Fabric Mod",
+      "Name: Joban Client Mod (JCM)",
+      "Required Dependencies (excluding Fabric API): Minecraft Transit Railway",
+      "Modrinth/Original Description: Adds Hong Kong MTR style PIDS, ticket barriers, station signage, and announcement blocks for MTR."
+    ].join("\n")
+  },
+  {
+    role: "assistant",
+    content: JSON.stringify({
+      zh: "港鐵風格顯示屏、閘機、車站廣播與裝飾元件",
+      en: "HK-style PIDS displays, ticket barriers, announcements & decor"
+    })
+  },
+  {
+    role: "user",
+    content: [
+      "Server Context: JustinTse257MTR (Minecraft 1.19.4 Fabric + MTR 3.2.2 transit & railway server)",
+      "Type: Minecraft Fabric Mod",
+      "Name: Sound Physics Remastered",
+      "Modrinth/Original Description: A Minecraft mod that provides realistic sound attenuation, reverberation, and absorption through blocks."
+    ].join("\n")
+  },
+  {
+    role: "assistant",
+    content: JSON.stringify({
+      zh: "真實車站與隧道空間迴音、混響與隔音物理效果",
+      en: "Realistic reverb, echo & acoustic occlusion for stations & tunnels"
+    })
+  },
+  {
+    role: "user",
+    content: [
+      "Server Context: JustinTse257MTR (Minecraft 1.19.4 Fabric + MTR 3.2.2 transit & railway server)",
+      "Type: Minecraft Fabric Mod",
+      "Name: YUNG's API",
+      "Modrinth/Original Description: Common library mod required for YUNG's mods including Paxi."
+    ].join("\n")
+  },
+  {
+    role: "assistant",
+    content: JSON.stringify({
+      zh: "Paxi 必裝前置基礎函式庫（純客戶端）",
+      en: "Required core library dependency for Paxi (Client)"
+    })
+  }
+];
 
 function cleanSingleLine(text: string, maxLen: number): string {
   return text
@@ -86,6 +143,22 @@ function extractJsonPair(rawOutput: string): { zh?: string; en?: string } | null
   return null;
 }
 
+function extractRawAiText(result: unknown): string {
+  if (typeof result === "string") return result;
+  if (!result || typeof result !== "object") return "";
+  const obj = result as {
+    response?: string;
+    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+  };
+  if (typeof obj.response === "string") return obj.response;
+  const content = obj.choices?.[0]?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("");
+  }
+  return "";
+}
+
 async function fetchModrinthSummary(idOrSlug: string): Promise<string | undefined> {
   try {
     const res = await fetch(`${MODRINTH_API}/project/${encodeURIComponent(idOrSlug)}`, {
@@ -139,7 +212,8 @@ export async function generateBilingualDescription(
 
   const systemPrompt = [
     "這是 JustinTse257MTR（Minecraft 1.19.4 Fabric + MTR 3.2.2 鐵路伺服器）。",
-    "請從玩家視角，以 1 句精簡繁體中文（約 25 字內、香港／台灣自然用語、嚴禁簡體字）與 1 句精簡 English（約 15 字內），說明該項目於本服中的實際用途。",
+    "請從玩家視角，以 1 句精簡港式繁體中文（約 25 字內、自然香港用語、嚴禁簡體字）與 1 句精簡 English（約 15 字內），說明該項目於本服中的實際用途。",
+    "- 語氣須緊貼範例：直截了當、簡潔準確、零廢話。",
     "- 若項目屬於前置函式庫／API，請明確標示其前置角色（例如「某某模組必裝前置函式庫」）。",
     "- 若下方提供必要前置清單（例如 Minecraft Transit Railway、Architectury API、YUNG's API），請視需要簡短註明（無須提及 Fabric API）。",
     "- 若管理員已先手填了繁體中文或英文草稿，請優先尊重並參考已填文字的語意，協助潤飾並補齊另一種語言。",
@@ -163,56 +237,207 @@ export async function generateBilingualDescription(
     .filter(Boolean)
     .join("\n");
 
-  try {
-    const result = (await (env.AI as unknown as {
-      run: (model: string, payload: Record<string, unknown>) => Promise<unknown>;
-    }).run(AI_MODEL, {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt }
-      ],
-      max_tokens: 180,
-      temperature: 0.2
-    })) as { response?: string; choices?: Array<{ message?: { content?: string } }> } | string;
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...FEW_SHOT_MESSAGES,
+    { role: "user", content: userPrompt }
+  ];
 
-    let rawText = "";
-    if (typeof result === "string") {
-      rawText = result;
-    } else if (result && typeof result === "object") {
-      if (typeof result.response === "string") {
-        rawText = result.response;
-      } else if (Array.isArray(result.choices) && typeof result.choices[0]?.message?.content === "string") {
-        rawText = result.choices[0].message.content;
+  const aiRunner = env.AI as unknown as {
+    run: (model: string, payload: Record<string, unknown>) => Promise<unknown>;
+  };
+
+  let lastErrorMsg = "";
+  for (const model of AI_MODEL_CHAIN) {
+    try {
+      const result = await aiRunner.run(model, {
+        messages,
+        max_tokens: 180,
+        temperature: 0.2
+      });
+      const rawText = extractRawAiText(result);
+      const pair = extractJsonPair(rawText);
+      if (pair && (pair.zh || pair.en)) {
+        return {
+          usedAi: true,
+          zh: pair.zh || fallback.zh,
+          en: pair.en || fallback.en,
+          requiredDependencies,
+          modelUsed: model
+        };
       }
+      lastErrorMsg = `Unparseable output from ${model}`;
+    } catch (err) {
+      lastErrorMsg = err instanceof Error ? err.message : "Workers AI error";
     }
-
-    const pair = extractJsonPair(rawText);
-    if (pair && (pair.zh || pair.en)) {
-      return {
-        usedAi: true,
-        zh: pair.zh || fallback.zh,
-        en: pair.en || fallback.en,
-        requiredDependencies
-      };
-    }
-
-    return {
-      usedAi: false,
-      zh: fallback.zh,
-      en: fallback.en,
-      requiredDependencies,
-      fallbackReason: "AI 回應格式未能解析，已套用預設簡介 / AI output could not be parsed; fallback used."
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Workers AI error";
-    return {
-      usedAi: false,
-      zh: fallback.zh,
-      en: fallback.en,
-      requiredDependencies,
-      fallbackReason: `AI 服務暫時不可用，已改用預設簡介 (${msg.slice(0, 80)})`
-    };
   }
+
+  return {
+    usedAi: false,
+    zh: fallback.zh,
+    en: fallback.en,
+    requiredDependencies,
+    fallbackReason: lastErrorMsg
+      ? `AI 服務暫時不可用，已改用預設簡介 (${lastErrorMsg.slice(0, 80)})`
+      : "AI 回應格式未能解析，已套用預設簡介 / AI output could not be parsed; fallback used."
+  };
+}
+
+export interface BackfillMissingDescriptionsResult {
+  processed: number;
+  skipped: number;
+  failed: number;
+  remaining: number;
+  items: Array<{
+    path: string;
+    name: string;
+    kind: "mod" | "resourcepack";
+    status: "generated" | "skipped" | "failed";
+    zh?: string;
+    en?: string;
+    modelUsed?: string;
+    reason?: string;
+  }>;
+}
+
+/**
+ * One-click backfill for pack items completely missing KV bilingual descriptions.
+ * Strictly NEVER overwrites any existing `manual` OR existing `ai` KV description.
+ * By default skips mods that already have BUILTIN_MOD_DESCRIPTIONS unless `includeBuiltin: true`.
+ */
+export async function backfillMissingDescriptions(
+  env: Env,
+  options?: { limit?: number; includeBuiltin?: boolean }
+): Promise<BackfillMissingDescriptionsResult> {
+  const limit = Math.min(20, Math.max(1, Math.floor(Number(options?.limit) || 10)));
+  const includeBuiltin = Boolean(options?.includeBuiltin);
+
+  const [inventory, customMap] = await Promise.all([
+    getPackInventory(env, false),
+    getCustomDescriptions(env.PORTAL_KV)
+  ]);
+
+  type Candidate = {
+    path: string;
+    name: string;
+    filename: string;
+    kind: "mod" | "resourcepack";
+    modrinthProjectId?: string;
+    modrinthVersionId?: string;
+    slug?: string;
+  };
+
+  const allItems: Candidate[] = [
+    ...inventory.mods.map((m) => ({
+      path: m.path,
+      name: m.name,
+      filename: m.filename,
+      kind: "mod" as const,
+      modrinthProjectId: m.modrinthProjectId,
+      modrinthVersionId: m.modrinthVersionId,
+      slug: m.slug
+    })),
+    ...inventory.resourcePacks.map((rp) => ({
+      path: rp.path,
+      name: rp.name,
+      filename: rp.filename,
+      kind: "resourcepack" as const,
+      modrinthProjectId: rp.modrinthProjectId,
+      modrinthVersionId: rp.modrinthVersionId
+    }))
+  ];
+
+  const missingCandidates: Candidate[] = [];
+  let skipped = 0;
+
+  for (const item of allItems) {
+    const existing = customMap[item.path];
+    // Never overwrite manual OR existing ai KV entries (any entry already stored in KV with zh or en)
+    if (existing && (existing.zh?.trim() || existing.en?.trim())) {
+      skipped += 1;
+      continue;
+    }
+    if (!includeBuiltin && item.kind === "mod" && item.slug && BUILTIN_MOD_DESCRIPTIONS[item.slug]) {
+      skipped += 1;
+      continue;
+    }
+    missingCandidates.push(item);
+  }
+
+  const batch = missingCandidates.slice(0, limit);
+  const remaining = Math.max(0, missingCandidates.length - batch.length);
+
+  let processed = 0;
+  let failed = 0;
+  const items: BackfillMissingDescriptionsResult["items"] = [];
+
+  for (const item of batch) {
+    try {
+      const gen = await generateBilingualDescription(env, {
+        name: item.name,
+        filename: item.filename,
+        kind: item.kind,
+        modrinthProjectId: item.modrinthProjectId,
+        modrinthVersionId: item.modrinthVersionId
+      });
+      if (!gen.usedAi) {
+        failed += 1;
+        items.push({
+          path: item.path,
+          name: item.name,
+          kind: item.kind,
+          status: "failed",
+          reason: gen.fallbackReason || "AI unavailable"
+        });
+        continue;
+      }
+      const saved = await setCustomDescription(env.PORTAL_KV, item.path, gen.zh, gen.en, {
+        source: "ai",
+        onlyIfMissing: true
+      });
+      if (!saved.ok) {
+        failed += 1;
+        items.push({
+          path: item.path,
+          name: item.name,
+          kind: item.kind,
+          status: "failed",
+          reason: saved.error
+        });
+      } else if (saved.skipped) {
+        skipped += 1;
+        items.push({
+          path: item.path,
+          name: item.name,
+          kind: item.kind,
+          status: "skipped",
+          reason: "Already has KV description"
+        });
+      } else {
+        processed += 1;
+        items.push({
+          path: item.path,
+          name: item.name,
+          kind: item.kind,
+          status: "generated",
+          zh: gen.zh,
+          en: gen.en,
+          modelUsed: gen.modelUsed
+        });
+      }
+    } catch (err) {
+      failed += 1;
+      items.push({
+        path: item.path,
+        name: item.name,
+        kind: item.kind,
+        status: "failed",
+        reason: err instanceof Error ? err.message : "Unexpected error"
+      });
+    }
+  }
+
+  return { processed, skipped, failed, remaining, items };
 }
 
 function slugifyName(raw: string): string {
@@ -282,7 +507,7 @@ export async function autoGenerateDescriptionsForBatch(env: Env, operations: Bat
       if (generated.usedAi) {
         await setCustomDescription(env.PORTAL_KV, targetPath, generated.zh, generated.en, {
           source: "ai",
-          onlyIfNotManual: true
+          onlyIfMissing: true
         });
       }
     } catch {

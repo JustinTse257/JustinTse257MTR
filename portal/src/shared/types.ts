@@ -14,6 +14,12 @@ export interface PublicUser {
   avatarDataUrl?: string;
   devMode?: boolean;
   mustChangePassword?: boolean;
+  minecraftId?: string;
+  email?: string;
+}
+
+export interface AdminUserRecord extends PublicUser {
+  adminNote?: string;
 }
 
 export interface SessionResponse {
@@ -321,6 +327,29 @@ export interface PackDraftItem {
   updatedAt: string;
 }
 
+export type LauncherVerifiedStatus = "untested" | "verified" | "issue";
+export type LauncherVerifiedMap = Record<string, LauncherVerifiedStatus>;
+
+export interface ServerStatusNode {
+  configured: boolean;
+  online: boolean;
+  playersOnline: number;
+  playersMax: number;
+  version?: string;
+  latencyMs?: number;
+}
+
+export interface ServerStatusResponse {
+  visible: boolean;
+  displayMode?: VisibilityDisplayMode;
+  messageZh?: string;
+  messageEn?: string;
+  checkedAt?: string;
+  cached?: boolean;
+  primary?: ServerStatusNode;
+  backup?: ServerStatusNode;
+}
+
 export interface PortalConfig {
   siteNameZh: string;
   siteNameEn: string;
@@ -336,6 +365,7 @@ export interface PortalConfig {
   visibility?: VisibilityMap;
   installTerminalMerge?: InstallTerminalMergeSettings;
   suggestionBoard?: SuggestionBoardSettings;
+  launcherVerifiedStatus?: LauncherVerifiedMap;
 }
 
 export interface ServerConnectionRecord {
@@ -451,14 +481,37 @@ export interface BatchModrinthLookupResponse {
   matches: Record<string, BatchModrinthLookupHit>;
 }
 
-export type SuggestionType = "mod" | "resourcepack" | "mod-update";
+export type SuggestionType = "mod" | "resourcepack" | "mod-update" | "feedback";
 export type SuggestionStatus = "pending" | "approved" | "updated" | "declined";
 
+export type FeedbackSubType =
+  | "server_bug"
+  | "web_bug"
+  | "installer_bug"
+  | "feature"
+  | "admin_request"
+  | "other";
+
+export type AdminRequestTarget = "server_op" | "web_admin" | "both";
+
+export interface FeedbackAttachmentMeta {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
 export interface SuggestionItem {
+  id?: string;
+  source?: "github" | "kv";
   issueNumber: number;
   issueUrl: string;
   title: string;
   type: SuggestionType;
+  subType?: FeedbackSubType;
+  adminTarget?: AdminRequestTarget;
+  privateToAdmins?: boolean;
   status: SuggestionStatus;
   submitterName: string;
   submitterId?: string;
@@ -477,6 +530,7 @@ export interface SuggestionItem {
   attachmentAssetId?: number;
   attachmentAssetName?: string;
   attachmentReleaseTag?: string;
+  kvAttachments?: FeedbackAttachmentMeta[];
   upvotes: number;
   upvoters: string[];
   createdAt: string;
@@ -739,6 +793,7 @@ export interface AuditLogEntry {
   summaryEn: string;
   details?: Record<string, unknown>;
   ownerOnly?: boolean;
+  silent?: boolean;
 }
 
 export interface AuditLogPageResponse {
@@ -756,6 +811,9 @@ export interface PublicChangelogEntry {
   summaryEn: string;
   changesZh: string[];
   changesEn: string[];
+  hiddenUntilUnlocked?: boolean;
+  lockedSections?: VisibilitySectionKey[];
+  publishId?: string;
 }
 
 export interface ChangelogItem {

@@ -786,7 +786,7 @@ export function AdminDashboard({
     const optDescClean = mrFormOptDesc.trim() || undefined;
 
     if (mrType === "mod") {
-      const isOpt = mrFormSide === "client" && mrFormOptional;
+      const isOpt = mrFormSide !== "server" && mrFormOptional;
       pushQueue([
         {
           op: "modrinth_add",
@@ -1424,7 +1424,7 @@ export function AdminDashboard({
                     side: row.jarSide,
                     name: displayName,
                     ...catPayload,
-                    ...(row.jarSide === "client" && row.isOptional
+                    ...(row.jarSide !== "server" && row.isOptional
                       ? { optional: true, optional_default: row.optDefault, optional_description: optDescClean }
                       : {})
                   }
@@ -1491,7 +1491,7 @@ export function AdminDashboard({
       const optDescClean = uploadOptDesc.trim() || undefined;
       let op: BatchOperation;
       if (isJar) {
-        const isOpt = jarSide === "client" && jarOptional;
+        const isOpt = jarSide !== "server" && jarOptional;
         op = {
           op: "url_add_mod",
           url: uploaded.downloadUrl,

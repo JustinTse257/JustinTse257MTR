@@ -496,6 +496,8 @@ export async function updateVisibilityRule(
       rule: VisibilityRuleRecord;
       rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
       ownerOnlyAudit: boolean;
+      changed: boolean;
+      newlyOpened: boolean;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -661,6 +663,34 @@ export async function updateVisibilityRule(
       ? Boolean(patch.showAuthButtons)
       : Boolean(existing.showAuthButtons);
 
+  const sameRoleMsgs = ALL_VISIBILITY_ROLES.every((r) =>
+    sameRoleMessageOverride(existing.roleMessages?.[r], nextRoleMessages?.[r])
+  );
+  const changed =
+    existing.enabled !== nextEnabled ||
+    existing.displayMode !== nextDisplayMode ||
+    Boolean(existing.hideMessage) !== nextHideMessage ||
+    Boolean(existing.showAuthButtons) !== nextShowAuthButtons ||
+    existing.messageZh !== nextMessageZh ||
+    existing.messageEn !== nextMessageEn ||
+    !sameRoleMsgs ||
+    !sameStringSet(existing.allowedRoles, nextAllowedRoles) ||
+    !sameStringSet(existing.allowUserIds, nextAllowUserIds) ||
+    !sameStringSet(existing.denyUserIds, nextDenyUserIds);
+
+  const newlyOpened = existing.enabled === true && nextEnabled === false;
+
+  if (!changed) {
+    return {
+      ok: true,
+      rule: existing,
+      rules,
+      ownerOnlyAudit: false,
+      changed: false,
+      newlyOpened: false
+    };
+  }
+
   const updatedRule: VisibilityRuleRecord = {
     section,
     enabled: nextEnabled,
@@ -705,7 +735,9 @@ export async function updateVisibilityRule(
     ok: true,
     rule: updatedRule,
     rules: nextRules,
-    ownerOnlyAudit
+    ownerOnlyAudit,
+    changed: true,
+    newlyOpened
   };
 }
 
@@ -1532,7 +1564,7 @@ export async function updatePackItemVisibilityRule(
   actor: PublicUser,
   allUsers: StoredUserRecord[]
 ): Promise<
-  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean }
+  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean; changed: boolean }
   | { ok: false; status: number; error: string }
 > {
   const cleanPath = itemPath.trim();
@@ -1714,6 +1746,35 @@ export async function updatePackItemVisibilityRule(
     }
   }
 
+  const prevCat = settings.itemCategories?.[cleanPath] || "";
+  const nextCat = nextItemCategories[cleanPath] || "";
+  const sameRoleMsgs = ALL_VISIBILITY_ROLES.every((r) =>
+    sameRoleMessageOverride(existing.roleMessages?.[r], updatedRule.roleMessages?.[r])
+  );
+  const sameHighlight = JSON.stringify(existing.highlight || null) === JSON.stringify(updatedRule.highlight || null);
+  const changed =
+    existing.enabled !== updatedRule.enabled ||
+    existing.displayMode !== updatedRule.displayMode ||
+    Boolean(existing.hideMessage) !== Boolean(updatedRule.hideMessage) ||
+    existing.messageZh !== updatedRule.messageZh ||
+    existing.messageEn !== updatedRule.messageEn ||
+    !sameRoleMsgs ||
+    !sameStringSet(existing.allowedRoles, updatedRule.allowedRoles) ||
+    !sameStringSet(existing.allowUserIds, updatedRule.allowUserIds) ||
+    !sameStringSet(existing.denyUserIds, updatedRule.denyUserIds) ||
+    !sameHighlight ||
+    prevCat !== nextCat;
+
+  if (!changed) {
+    return {
+      ok: true,
+      settings,
+      rule: existing,
+      ownerOnlyAudit: false,
+      changed: false
+    };
+  }
+
   const nextSettings: PackDisplaySettings = {
     ...settings,
     itemCategories: nextItemCategories,
@@ -1742,7 +1803,8 @@ export async function updatePackItemVisibilityRule(
     ok: true,
     settings: nextSettings,
     rule: updatedRule,
-    ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists
+    ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists,
+    changed: true
   };
 }
 
@@ -1756,6 +1818,8 @@ export async function batchUpdateVisibilityRules(
       ok: true;
       rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
       updatedSections: VisibilitySectionKey[];
+      changedSections: VisibilitySectionKey[];
+      newlyOpenedSections: VisibilitySectionKey[];
       ownerOnlyAudit: boolean;
     }
   | { ok: false; status: number; error: string }
@@ -1826,6 +1890,8 @@ export async function batchUpdateVisibilityRules(
   let latestRules = rules;
   let anyOwnerOnly = false;
   const updatedSections: VisibilitySectionKey[] = [];
+  const changedSections: VisibilitySectionKey[] = [];
+  const newlyOpenedSections: VisibilitySectionKey[] = [];
 
   for (const p of patches) {
     const res = await updateVisibilityRule(kv, p.section, p, actor, allUsers);
@@ -1833,12 +1899,16 @@ export async function batchUpdateVisibilityRules(
     latestRules = res.rules;
     if (res.ownerOnlyAudit) anyOwnerOnly = true;
     updatedSections.push(p.section);
+    if (res.changed) changedSections.push(p.section);
+    if (res.newlyOpened) newlyOpenedSections.push(p.section);
   }
 
   return {
     ok: true,
     rules: latestRules,
     updatedSections,
+    changedSections,
+    newlyOpenedSections,
     ownerOnlyAudit: anyOwnerOnly
   };
 }
@@ -2032,4 +2102,38 @@ export function shouldAnonymizeSuggestionForUser(
   if (role === "owner" || role === "admin") return false;
   return settings.anonymizeRoles.includes(role);
 }
+
+export function arePackDisplayGlobalSettingsEqual(a: PackDisplaySettings, b: PackDisplaySettings): boolean {
+  const stripItems = (s: PackDisplaySettings) => ({
+    sortMode: s.sortMode,
+    customOrderMods: s.customOrderMods || [],
+    customOrderRps: s.customOrderRps || [],
+    mergeAdjacentLocked: Boolean(s.mergeAdjacentLocked),
+    mergedLockedTemplateZh: s.mergedLockedTemplateZh || "",
+    mergedLockedTemplateEn: s.mergedLockedTemplateEn || "",
+    mergeInstallTerminalLocks: Boolean(s.mergeInstallTerminalLocks),
+    mergedInstallTerminalMessageZh: s.mergedInstallTerminalMessageZh || "",
+    mergedInstallTerminalMessageEn: s.mergedInstallTerminalMessageEn || "",
+    mergeInstallTerminalRoles: [...(s.mergeInstallTerminalRoles || [])].sort(),
+    mergedInstallTerminalHideMessage: Boolean(s.mergedInstallTerminalHideMessage),
+    mergedInstallTerminalShowAuthButtons: Boolean(s.mergedInstallTerminalShowAuthButtons),
+    mergedInstallTerminalRoleMessages: s.mergedInstallTerminalRoleMessages || null,
+    pinnedNoticeMods: s.pinnedNoticeMods || null,
+    pinnedNoticeRps: s.pinnedNoticeRps || null,
+    categories: s.categories || [],
+    itemCategories: s.itemCategories || {}
+  });
+  return JSON.stringify(stripItems(a)) === JSON.stringify(stripItems(b));
+}
+
+export function areSuggestionBoardSettingsEqual(a: SuggestionBoardSettings, b: SuggestionBoardSettings): boolean {
+  return (
+    sameStringSet(a.allowSubmitRoles, b.allowSubmitRoles) &&
+    sameStringSet(a.anonymizeRoles, b.anonymizeRoles) &&
+    a.blockedMessageZh === b.blockedMessageZh &&
+    a.blockedMessageEn === b.blockedMessageEn &&
+    Boolean(a.blockedShowAuthButtons) === Boolean(b.blockedShowAuthButtons)
+  );
+}
+
 
