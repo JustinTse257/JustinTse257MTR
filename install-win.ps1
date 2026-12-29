@@ -1,4 +1,19 @@
+﻿#Requires -Version 5.1
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive CLI installer requires colored console output.')]
+param()
+
 $ErrorActionPreference = "Stop"
+
+# Ensure UTF-8 I/O on Windows PowerShell 5.1 without mojibake
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$Utf8Bom = New-Object System.Text.UTF8Encoding($true)
+try {
+    [Console]::InputEncoding = $Utf8NoBom
+    [Console]::OutputEncoding = $Utf8NoBom
+    $OutputEncoding = $Utf8NoBom
+} catch {
+    $null = $_
+}
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
@@ -6,7 +21,11 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 }
 
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$ScriptVersion = "1.8.0"
+$MirrorPrimary = if ($env:JTMTR_MIRROR_PRIMARY) { $env:JTMTR_MIRROR_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw" }
+$MirrorBackup = if ($env:JTMTR_MIRROR_BACKUP) { $env:JTMTR_MIRROR_BACKUP } else { "https://justintse257mtr-server-web.pages.dev/mirror/raw" }
+$ReportPrimary = if ($env:JTMTR_REPORT_PRIMARY) { $env:JTMTR_REPORT_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/api/installer-report" }
+$ReportBackup = if ($env:JTMTR_REPORT_BACKUP) { $env:JTMTR_REPORT_BACKUP } else { "https://justintse257mtr-server-web.pages.dev/api/installer-report" }
 
 function Write-Utf8NoBom {
     param(
@@ -22,6 +41,20 @@ function Write-Utf8NoBom {
     Move-Item -LiteralPath $tmpPath -Destination $Path -Force
 }
 
+function Write-Utf8Bom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Content
+    )
+    $parent = Split-Path -Parent $Path
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    $tmpPath = "$Path.tmp.$PID"
+    [System.IO.File]::WriteAllText($tmpPath, $Content, $Utf8Bom)
+    Move-Item -LiteralPath $tmpPath -Destination $Path -Force
+}
+
 function Test-IsInteractive {
     if ($env:JTMTR_HEADLESS -eq "1" -or $env:CI) { return $false }
     try {
@@ -31,6 +64,226 @@ function Test-IsInteractive {
     }
 }
 
+# === Step 0: Minimal 4-line Language Selection ===
+$Script:LangCode = "zh"
+function Select-LanguageStep0 {
+    if ($env:JTMTR_LANG -eq "en" -or $env:JTMTR_LANG -eq "zh") {
+        $Script:LangCode = $env:JTMTR_LANG
+        return
+    }
+    if (-not (Test-IsInteractive)) {
+        $Script:LangCode = "zh"
+        return
+    }
+    Write-Host "JustinTse257MTR Installer"
+    Write-Host "[1] 繁體中文"
+    Write-Host "[2] English"
+    while ($true) {
+        $raw = Read-Host "> [1/2, Enter=1]"
+        if ($null -eq $raw) { $Script:LangCode = "zh"; return }
+        $tr = $raw.Trim()
+        if ($tr -eq "" -or $tr -eq "1") { $Script:LangCode = "zh"; return }
+        if ($tr -eq "2") { $Script:LangCode = "en"; return }
+    }
+}
+
+function Get-Text {
+    param(
+        [Parameter(Mandatory = $true)][string]$Zh,
+        [Parameter(Mandatory = $true)][string]$En
+    )
+    if ($Script:LangCode -eq "en") { return $En }
+    return $Zh
+}
+
+Select-LanguageStep0
+
+# === Single-Instance Lock (Local\ .NET Mutex with AbandonedMutexException handling) ===
+$Script:InstallerMutex = $null
+$Script:MutexOwned = $false
+
+function Lock-InstallerInstance {
+    if ($env:JTMTR_SKIP_LOCK -eq "1") { return $true }
+    try {
+        $Script:InstallerMutex = New-Object System.Threading.Mutex($false, "Local\JustinTse257MTR_Installer_Mutex")
+        try {
+            $Script:MutexOwned = $Script:InstallerMutex.WaitOne(0, $false)
+        } catch [System.Threading.AbandonedMutexException] {
+            $Script:MutexOwned = $true
+        }
+        if (-not $Script:MutexOwned) {
+            Write-Host (Get-Text "⚠️  偵測到另一個 JustinTse257MTR 安裝或管理視窗正在執行，請先關閉該視窗後再試。" "⚠️  Another JustinTse257MTR installer or manager window is already running. Please close it first.") -ForegroundColor Yellow
+            return $false
+        }
+        return $true
+    } catch {
+        $null = $_
+        return $true
+    }
+}
+
+function Unlock-InstallerInstance {
+    if ($Script:InstallerMutex) {
+        if ($Script:MutexOwned) {
+            try { $Script:InstallerMutex.ReleaseMutex() } catch { $null = $_ }
+            $Script:MutexOwned = $false
+        }
+        try { $Script:InstallerMutex.Dispose() } catch { $null = $_ }
+        $Script:InstallerMutex = $null
+    }
+}
+
+if (-not (Lock-InstallerInstance)) {
+    exit 1
+}
+
+try {
+
+# === Sanitized Anonymous Diagnostic Reporter ===
+function ConvertTo-SanitizedText {
+    param([string]$InputText)
+    if (-not $InputText) { return "" }
+    $s = $InputText
+    if ($env:USERPROFILE) { $s = $s.Replace($env:USERPROFILE, "<USERPROFILE>") }
+    if ($env:APPDATA) { $s = $s.Replace($env:APPDATA, "<APPDATA>") }
+    if ($env:LOCALAPPDATA) { $s = $s.Replace($env:LOCALAPPDATA, "<LOCALAPPDATA>") }
+    if ($env:USERNAME) { $s = $s.Replace($env:USERNAME, "<USER>") }
+    return $s
+}
+
+function Send-AnonymousReport {
+    param(
+        [Parameter(Mandatory = $true)][string]$Step,
+        [Parameter(Mandatory = $true)][string]$ErrorCode,
+        [Parameter(Mandatory = $true)][string]$Message,
+        [string]$Launcher = "unknown",
+        [string]$LogSnippet = ""
+    )
+    if (-not (Test-IsInteractive) -and $env:JTMTR_FORCE_REPORT -ne "1") { return }
+
+    $cleanMsg = ConvertTo-SanitizedText -InputText $Message
+    $cleanLog = ConvertTo-SanitizedText -InputText $LogSnippet
+    if ($cleanMsg.Length -gt 500) { $cleanMsg = $cleanMsg.Substring(0, 500) }
+    if ($cleanLog.Length -gt 600) { $cleanLog = $cleanLog.Substring(0, 600) }
+
+    if (Test-IsInteractive) {
+        Write-Host ""
+        $prompt = Get-Text `
+            "是否傳送匿名診斷回報協助改善安裝程式？只會包含：作業系統、失敗步驟、啟動器類型與精簡錯誤摘要（不含帳號、路徑或個人檔案）[Y/n]" `
+            "Send an anonymous diagnostic report to help improve the installer? Includes only: OS, step, launcher type, and sanitized error summary (no account, paths, or personal files) [Y/n]"
+        $ans = Read-Host $prompt
+        if ($null -ne $ans -and $ans.Trim() -match '^(n|no)$') { return }
+    }
+
+    $payloadObj = [PSCustomObject]@{
+        os            = "Windows"
+        step          = $Step.Substring(0, [Math]::Min(80, $Step.Length))
+        errorCode     = $ErrorCode.Substring(0, [Math]::Min(40, $ErrorCode.Length))
+        message       = $cleanMsg
+        scriptVersion = $ScriptVersion
+        launcher      = $Launcher.Substring(0, [Math]::Min(60, $Launcher.Length))
+        logSnippet    = $cleanLog
+    }
+    $jsonBody = $payloadObj | ConvertTo-Json -Compress
+    $bodyBytes = $Utf8NoBom.GetBytes($jsonBody)
+
+    foreach ($endpoint in @($ReportPrimary, $ReportBackup)) {
+        try {
+            Invoke-RestMethod -Uri $endpoint -Method Post -ContentType "application/json; charset=utf-8" -Body $bodyBytes -TimeoutSec 8 | Out-Null
+            Write-Host (Get-Text "✅ 已傳送匿名診斷回報，感謝協助改善。" "✅ Anonymous diagnostic report sent. Thank you for helping improve the installer.") -ForegroundColor Green
+            return
+        } catch {
+            $null = $_
+        }
+    }
+    Write-Host (Get-Text "ℹ️  目前無法傳送診斷回報，已略過。" "ℹ️  Could not reach the diagnostic endpoint; skipped.") -ForegroundColor DarkGray
+}
+
+# === 28-Launcher Running Process Detection ===
+function Get-RunningLauncher {
+    if ($env:JTMTR_TEST_RUNNING_LAUNCHERS) {
+        return @($env:JTMTR_TEST_RUNNING_LAUNCHERS -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $procText = ""
+    try {
+        $names = Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }
+        $procText = ($names -join "`n").ToLowerInvariant()
+    } catch {
+        $null = $_
+    }
+    try {
+        $javaProcs = Get-CimInstance -ClassName Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe'" -ErrorAction SilentlyContinue
+        if ($javaProcs) {
+            $cmdLines = ($javaProcs | ForEach-Object { $_.CommandLine }) -join "`n"
+            $procText += "`n" + $cmdLines.ToLowerInvariant()
+        }
+    } catch {
+        $null = $_
+    }
+    if (-not $procText) { return @() }
+
+    $rules = @(
+        @("Official Minecraft Launcher", '(^|\n)(minecraftlauncher|minecraft\.windows|minecraft)(\n|$)'),
+        @("Prism Launcher", 'prismlauncher'),
+        @("Freesm Launcher", 'freesmlauncher'),
+        @("SKlauncher", 'sklauncher'),
+        @("MultiMC", '(^|\n)multimc(\n|$)|multimc\.exe'),
+        @("PolyMC", 'polymc'),
+        @("ElyPrismLauncher", 'elyprismlauncher'),
+        @("UltimMC", 'ultimmc'),
+        @("TLauncher", 'tlauncher'),
+        @("Modrinth App", 'modrinth app|theseus_gui|modrinthapp'),
+        @("HMCL", 'hmcl'),
+        @("PCL2-CE", 'pcl2[-_ ]?ce'),
+        @("PCL2", 'plain craft launcher|(^|\n|\\)pcl2'),
+        @("BakaXL", 'bakaxl'),
+        @("ATLauncher", 'atlauncher'),
+        @("CurseForge App", 'curseforge|overwolf'),
+        @("GDLauncher", 'gdlauncher'),
+        @("XMCL", 'x minecraft launcher|(^|\n|\\)xmcl'),
+        @("Legacy Launcher", 'legacy-launcher|tlegacy|llaunch'),
+        @("Fluent Launcher", 'fluentlauncher|fluent-launcher'),
+        @("ColorMC", 'colormc'),
+        @("PollyMC", 'pollymc'),
+        @("Fjord Launcher", 'fjordlauncher'),
+        @("FTB App", 'ftbapp|ftb-app'),
+        @("Technic Launcher", 'techniclauncher|technic-launcher'),
+        @("Crystal Launcher", 'crystal-launcher|crystallauncher'),
+        @("CMCL", '(^|\n|\\)cmcl(\.exe|\.jar|\n|$)'),
+        @("Shiginima Launcher", 'shiginima')
+    )
+    $found = @()
+    foreach ($r in $rules) {
+        if ($procText -match $r[1]) {
+            $found += $r[0]
+        }
+    }
+    return @($found)
+}
+
+function Wait-LaunchersClosed {
+    while ($true) {
+        $running = @(Get-RunningLauncher)
+        if ($running.Count -eq 0) { return }
+        $joined = $running -join ", "
+        Write-Host ""
+        Write-Host (Get-Text "⚠️  偵測到以下啟動器正在執行：$joined" "⚠️  Running launcher detected: $joined") -ForegroundColor Yellow
+        if (-not (Test-IsInteractive)) {
+            Write-Host (Get-Text "ℹ️  非互動環境，已略過運行中啟動器檢查。" "ℹ️  Non-interactive environment detected; skipping running launcher check.") -ForegroundColor DarkGray
+            return
+        }
+        $ans = Read-Host (Get-Text "請先完全關閉上述啟動器，完成後按 Enter 重新檢查，或輸入 s 略過繼續" "Please close the launcher completely and press Enter to re-check, or type s to skip")
+        if ($null -eq $ans) { return }
+        $tr = $ans.Trim()
+        if ($tr -eq "s" -or $tr -eq "S") { return }
+        if ($tr -eq "q" -or $tr -eq "Q") {
+            Write-Host (Get-Text "ℹ️  已取消安裝，未改動或寫入任何檔案。" "ℹ️  Installation cancelled. No files were changed.") -ForegroundColor Yellow
+            exit 0
+        }
+    }
+}
+
+# === Hardware Specs & Primary Logical Screen Resolution ===
 function Compare-SemVer {
     param([string]$A, [string]$B)
     $aParts = ($A -replace '[^0-9.].*$', '').Split('.') | ForEach-Object { if ($_ -match '^\d+$') { [int]$_ } else { 0 } }
@@ -45,53 +298,98 @@ function Compare-SemVer {
     return 0
 }
 
-function Get-HardwareSpecs {
-    $cpuName = "未知 CPU"
+function Get-FlavorDialogGeom {
+    $w = 0; $h = 0
+    if ($env:JTMTR_TEST_SCREEN_GEOM -and ($env:JTMTR_TEST_SCREEN_GEOM -match '^(\d+)x(\d+)$')) {
+        $w = [int]$Matches[1]
+        $h = [int]$Matches[2]
+    } else {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            if ($bounds -and $bounds.Width -gt 0 -and $bounds.Height -gt 0) {
+                $scale = 1.0
+                try {
+                    $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+                    if ($g -and $g.DpiX -gt 0) { $scale = [double]$g.DpiX / 96.0 }
+                    if ($g) { $g.Dispose() }
+                } catch {
+                    $null = $_
+                }
+                if ($scale -lt 1.0) { $scale = 1.0 }
+                $w = [int][Math]::Round($bounds.Width / $scale)
+                $h = [int][Math]::Round($bounds.Height / $scale)
+            }
+        } catch {
+            $null = $_
+        }
+        if ($w -le 0 -or $h -le 0) {
+            try {
+                $vc = Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentHorizontalResolution -gt 0 -and $_.CurrentVerticalResolution -gt 0 } | Select-Object -First 1
+                if ($vc) {
+                    $w = [int]$vc.CurrentHorizontalResolution
+                    $h = [int]$vc.CurrentVerticalResolution
+                }
+            } catch {
+                $null = $_
+            }
+        }
+    }
+
+    if ($w -gt 0 -and $h -gt 0) {
+        $dw = [int][Math]::Min(880, [Math]::Max(680, [Math]::Floor($w * 0.55)))
+        $dh = [int][Math]::Min(620, [Math]::Max(460, [Math]::Floor($h * 0.55)))
+        return "${dw}x${dh}"
+    }
+    return "760x520"
+}
+
+function Get-HardwareSpec {
+    $cpuName = Get-Text "未知 CPU" "Unknown CPU"
     $gpuNames = @()
     $gpuType = "integrated"
-    $gpuLabel = "核顯"
+    $gpuLabel = Get-Text "核顯" "Integrated GPU"
     $ramGb = 0
 
     if ($env:JTMTR_TEST_CPU) {
         $cpuName = $env:JTMTR_TEST_CPU
     } else {
         try {
-            $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+            $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | Select-Object -First 1
             if ($cpu -and $cpu.Name) { $cpuName = $cpu.Name.Trim() }
-        } catch {}
+        } catch { $null = $_ }
     }
 
     if ($env:JTMTR_TEST_GPU) {
         $gpuNames = @($env:JTMTR_TEST_GPU)
     } else {
         try {
-            $gpus = Get-CimInstance Win32_VideoController -ErrorAction Stop
+            $gpus = Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop
             foreach ($g in $gpus) {
                 if ($g.Name) { $gpuNames += $g.Name.Trim() }
             }
-        } catch {}
+        } catch { $null = $_ }
     }
-    $gpuDisplay = if ($gpuNames.Count -gt 0) { $gpuNames -join " + " } else { "未知顯示卡" }
+    $gpuDisplay = if ($gpuNames.Count -gt 0) { $gpuNames -join " + " } else { Get-Text "未知顯示卡" "Unknown GPU" }
     $gpuLc = $gpuDisplay.ToLowerInvariant()
     if ($gpuLc -match 'nvidia|geforce|quadro|rtx|gtx|radeon rx|radeon pro|amd radeon.*xt|arc a\d|arc b\d') {
         $gpuType = "dedicated"
-        $gpuLabel = "獨立顯卡"
+        $gpuLabel = Get-Text "獨立顯卡" "Dedicated GPU"
     }
 
     if ($env:JTMTR_TEST_RAM_BYTES -and ($env:JTMTR_TEST_RAM_BYTES -match '^\d+$')) {
         $ramGb = [int][Math]::Round([double]$env:JTMTR_TEST_RAM_BYTES / 1GB)
     } else {
         try {
-            $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1
+            $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1
             if ($cs -and $cs.TotalPhysicalMemory) {
                 $ramGb = [int][Math]::Round([double]$cs.TotalPhysicalMemory / 1GB)
             }
-        } catch {}
+        } catch { $null = $_ }
     }
 
-    $maxSafe = 8
-    $recGb = 4
-    $lowWarn = $false
+    $maxSafe = 8; $recGb = 4; $lowWarn = $false
     if ($ramGb -gt 0) {
         $rawSafe = if ($gpuType -eq "dedicated") { [Math]::Floor($ramGb - 2) } else { [Math]::Floor($ramGb - 3) }
         $maxSafe = [int][Math]::Min(16, [Math]::Max(2, $rawSafe))
@@ -118,7 +416,7 @@ function Get-HardwareSpecs {
     }
 }
 
-function Get-RamOptions {
+function Get-RamOption {
     param([int]$RecGb, [int]$MaxSafeGb)
     $pool = @(3, 4, 5, 6, 8, 10, 12) | Where-Object { $_ -le $MaxSafeGb -and $_ -ne $RecGb }
     if ($pool.Count -le 3) { return @($pool) }
@@ -148,25 +446,26 @@ function Convert-CustomRamInput {
 
 function Select-RamInteractive {
     param($Specs)
-    $opts = Get-RamOptions -RecGb $Specs.RecGb -MaxSafeGb $Specs.MaxSafeGb
+    $opts = @(Get-RamOption -RecGb $Specs.RecGb -MaxSafeGb $Specs.MaxSafeGb)
     Write-Host ""
-    Write-Host "請選擇 Minecraft 記憶體分配 (-Xmx)（安全上限: $($Specs.MaxSafeGb)G）：" -ForegroundColor Cyan
-    Write-Host "  [0] $($Specs.RecRam)（系統依硬體建議，直接按 Enter 預設）" -ForegroundColor Green
+    Write-Host (Get-Text "請選擇 Minecraft 記憶體分配 (-Xmx)（安全上限：$($Specs.MaxSafeGb)G）：" "Select Minecraft memory allocation (-Xmx) (safe max: $($Specs.MaxSafeGb)G):") -ForegroundColor Cyan
+    Write-Host (Get-Text "  [0] $($Specs.RecRam)（系統依硬體建議，直接按 Enter 預設）" "  [0] $($Specs.RecRam) (recommended for your hardware, press Enter)") -ForegroundColor Green
     for ($i = 0; $i -lt $opts.Count; $i++) {
         Write-Host ("  [{0}] {1}G" -f ($i + 1), $opts[$i])
     }
     $customIdx = $opts.Count + 1
-    Write-Host "  [$customIdx] 自訂輸入（支援如 5、5G、4096；範圍 2G–$($Specs.MaxSafeGb)G）"
-    Write-Host "  [q] 不儲存並離開"
+    Write-Host (Get-Text "  [$customIdx] 自訂輸入（支援如 5、5G、4096；範圍 2G–$($Specs.MaxSafeGb)G）" "  [$customIdx] Custom (e.g. 5, 5G, 4096; range 2G-$($Specs.MaxSafeGb)G)")
+    Write-Host (Get-Text "  [q] 不儲存並離開" "  [q] Quit without saving")
     Write-Host ""
 
     if (-not (Test-IsInteractive)) {
-        Write-Host "ℹ️  偵測到非互動環境，自動採用建議值 $($Specs.RecRam)。" -ForegroundColor Yellow
+        Write-Host (Get-Text "ℹ️  非互動環境，自動採用建議值 $($Specs.RecRam)。" "ℹ️  Non-interactive mode: using recommended $($Specs.RecRam).") -ForegroundColor Yellow
         return $Specs.RecRam
     }
 
     while ($true) {
-        $raw = Read-Host "請輸入記憶體選項 [0-$customIdx，Enter 預設 $($Specs.RecRam)，q 離開]"
+        $prompt = Get-Text "請輸入記憶體選項 [0-$customIdx，Enter 預設 $($Specs.RecRam)，q 離開]" "Memory choice [0-$customIdx, Enter=$($Specs.RecRam), q=quit]"
+        $raw = Read-Host $prompt
         if ($null -eq $raw) { return $Specs.RecRam }
         $tr = $raw.Trim()
         if ($tr -eq "q" -or $tr -eq "Q") { return $null }
@@ -176,41 +475,41 @@ function Select-RamInteractive {
             if ($n -ge 1 -and $n -lt $customIdx) { return "$($opts[$n - 1])G" }
             if ($n -eq $customIdx) {
                 while ($true) {
-                    $cRaw = Read-Host "請輸入記憶體大小（例如 5、5G、4096；Enter 建議 $($Specs.RecRam)，q 離開）"
+                    $cPrompt = Get-Text "請輸入記憶體大小（例如 5、5G、4096；Enter 建議 $($Specs.RecRam)，q 離開）" "Enter memory size (e.g. 5, 5G, 4096; Enter=$($Specs.RecRam), q=quit)"
+                    $cRaw = Read-Host $cPrompt
                     if ($null -eq $cRaw) { return $Specs.RecRam }
                     $cTr = $cRaw.Trim()
                     if ($cTr -eq "q" -or $cTr -eq "Q") { return $null }
                     if ($cTr -eq "") { return $Specs.RecRam }
                     $parsed = Convert-CustomRamInput -RawInput $cTr -MaxSafeGb $Specs.MaxSafeGb
                     if ($parsed) { return $parsed }
-                    Write-Host "⚠️  數值「$cTr」無效或超出安全範圍（須介乎 2G–$($Specs.MaxSafeGb)G 或 2048–$($Specs.MaxSafeGb * 1024) MB），請重新輸入。" -ForegroundColor Yellow
+                    Write-Host (Get-Text "⚠️  數值「$cTr」無效或超出安全範圍（須介乎 2G–$($Specs.MaxSafeGb)G），請重新輸入。" "⚠️  Invalid value '$cTr' (must be within 2G-$($Specs.MaxSafeGb)G). Try again.") -ForegroundColor Yellow
                 }
             }
         }
-        Write-Host "⚠️  輸入無效「$tr」，請輸入 0–$customIdx 或 q 離開。" -ForegroundColor Yellow
+        Write-Host (Get-Text "⚠️  輸入無效「$tr」，請輸入 0–$customIdx 或 q 離開。" "⚠️  Invalid choice '$tr'. Enter 0-$customIdx or q.") -ForegroundColor Yellow
     }
 }
 
 function Select-FolderInteractive {
-    if (-not (Test-IsInteractive)) {
-        return $null
-    }
+    if (-not (Test-IsInteractive)) { return $null }
     try {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dlg.Description = "選擇 Minecraft 遊戲資料夾"
+        $dlg.Description = Get-Text "選擇 Minecraft 遊戲資料夾" "Select Minecraft Game Directory"
         $dlg.ShowNewFolderButton = $true
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
             return $dlg.SelectedPath
         }
-    } catch {}
+    } catch { $null = $_ }
     while ($true) {
-        $p = Read-Host "請輸入或貼上目標遊戲資料夾路徑（輸入 q 不儲存並離開）"
+        $p = Read-Host (Get-Text "請輸入或拖入目標遊戲資料夾路徑（輸入 b 返回，q 離開）" "Enter or drag the target game folder path (b to go back, q to quit)")
         if ($null -eq $p) { return $null }
-        $p = $p.Trim().Trim('"')
-        if ($p -eq "q" -or $p -eq "Q") { return $null }
+        $p = $p.Trim().Trim('"').Trim("'")
+        if ($p -eq "q" -or $p -eq "Q") { return "__QUIT__" }
+        if ($p -eq "b" -or $p -eq "B") { return "__BACK__" }
         if ($p -ne "") { return $p }
-        Write-Host "⚠️  路徑不可為空，請重新輸入或輸入 q 離開。" -ForegroundColor Yellow
+        Write-Host (Get-Text "⚠️  路徑不可為空，請重新輸入。" "⚠️  Path cannot be empty. Please try again.") -ForegroundColor Yellow
     }
 }
 
@@ -225,84 +524,266 @@ function Get-RelevanceScore {
     return $score
 }
 
-function Get-AllLauncherProfiles {
-    param([string]$ProfPath, [string]$PrismRoot)
-    $list = @()
+function Get-JsonProfileCount {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 0 }
+    try {
+        $d = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($d -and $d.profiles) {
+            return @($d.profiles.PSObject.Properties | Where-Object { $_.Value -is [PSCustomObject] }).Count
+        }
+    } catch { $null = $_ }
+    return 0
+}
 
-    if (Test-Path -LiteralPath $ProfPath) {
-        try {
-            $data = [System.IO.File]::ReadAllText($ProfPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-            if ($data -and $data.profiles) {
-                foreach ($prop in $data.profiles.PSObject.Properties) {
-                    if ($prop.Value -and ($prop.Value -is [PSCustomObject])) {
-                        $pName = if ($prop.Value.name) { [string]$prop.Value.name } else { [string]$prop.Name }
-                        $pVer = if ($prop.Value.lastVersionId) { [string]$prop.Value.lastVersionId } else { "未設定" }
-                        $pDir = if ($prop.Value.gameDir) { [string]$prop.Value.gameDir } else { "" }
-                        $list += [PSCustomObject]@{
-                            Kind    = "official"
-                            Key     = [string]$prop.Name
-                            Name    = $pName
-                            Version = $pVer
-                            GameDir = $pDir
-                            Group   = ""
-                            Score   = (Get-RelevanceScore "$($prop.Name) $pName $pVer $pDir")
-                        }
-                    }
-                }
-            }
-        } catch {}
+function Get-PrismFamilyCount {
+    param([string[]]$Roots)
+    $total = 0; $active = @()
+    foreach ($r in $Roots) {
+        if (-not $r -or -not (Test-Path -LiteralPath $r -PathType Container)) { continue }
+        $here = 0
+        foreach ($d in (Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue)) {
+            if (Test-Path -LiteralPath (Join-Path $d.FullName "instance.cfg") -PathType Leaf) { $here++ }
+        }
+        if ($here -gt 0 -or (Test-Path -LiteralPath (Join-Path $r "instgroups.json") -PathType Leaf)) {
+            $active += $r
+            $total += $here
+        }
+    }
+    return [PSCustomObject]@{ Count = $total; ActiveDirs = $active }
+}
+
+# === 9 Auto-Configured Launchers + Universal Launcher Discovery ===
+function Get-DetectedLauncher {
+    param([string]$McDir)
+    $list = @()
+    $offProf = Join-Path $McDir "launcher_profiles.json"
+    $msStoreRuntime = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe"
+    $hasMsStore = Test-Path -LiteralPath $msStoreRuntime -PathType Container
+
+    # 1. Official Minecraft Launcher (Standard + MS Store merged)
+    if ((Test-Path -LiteralPath $offProf -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $McDir "versions") -PathType Container) -or $hasMsStore) {
+        $offLabel = if ($hasMsStore) {
+            Get-Text "官方 Minecraft 啟動器（標準 / MS Store）" "Official Minecraft Launcher (Standard / MS Store)"
+        } else {
+            Get-Text "官方 Minecraft 啟動器" "Official Minecraft Launcher"
+        }
+        $list += [PSCustomObject]@{
+            Id         = "official"
+            Name       = $offLabel
+            Mode       = "auto"
+            CanCreate  = $true
+            ConfigPath = $offProf
+            Roots      = @($offProf)
+            Count      = (Get-JsonProfileCount -Path $offProf)
+        }
     }
 
-    if ($PrismRoot -and (Test-Path -LiteralPath $PrismRoot)) {
-        $groupMap = @{}
-        $groupsFile = Join-Path $PrismRoot "instgroups.json"
-        if (Test-Path -LiteralPath $groupsFile) {
+    # 2-7. Prism family (6 launchers)
+    $prismFamilies = @(
+        @{ Id = "prism"; Name = "Prism Launcher"; Roots = @(if ($env:JTMTR_TEST_PRISM_DIR) { $env:JTMTR_TEST_PRISM_DIR } else { Join-Path $env:APPDATA "PrismLauncher\instances" }) },
+        @{ Id = "multimc"; Name = "MultiMC"; Roots = @(if ($env:JTMTR_TEST_MULTIMC_DIR) { $env:JTMTR_TEST_MULTIMC_DIR } else { (Join-Path $env:APPDATA "MultiMC\instances"), (Join-Path $env:USERPROFILE "MultiMC\instances") }) },
+        @{ Id = "polymc"; Name = "PolyMC"; Roots = @(if ($env:JTMTR_TEST_POLYMC_DIR) { $env:JTMTR_TEST_POLYMC_DIR } else { Join-Path $env:APPDATA "PolyMC\instances" }) },
+        @{ Id = "freesm"; Name = "Freesm Launcher"; Roots = @(if ($env:JTMTR_TEST_FREESM_DIR) { $env:JTMTR_TEST_FREESM_DIR } else { Join-Path $env:APPDATA "FreesmLauncher\instances" }) },
+        @{ Id = "elyprism"; Name = "ElyPrismLauncher"; Roots = @(if ($env:JTMTR_TEST_ELYPRISM_DIR) { $env:JTMTR_TEST_ELYPRISM_DIR } else { Join-Path $env:APPDATA "ElyPrismLauncher\instances" }) },
+        @{ Id = "ultimmc"; Name = "UltimMC"; Roots = @(if ($env:JTMTR_TEST_ULTIMMC_DIR) { $env:JTMTR_TEST_ULTIMMC_DIR } else { Join-Path $env:APPDATA "UltimMC\instances" }) }
+    )
+    foreach ($pf in $prismFamilies) {
+        $res = Get-PrismFamilyCount -Roots $pf.Roots
+        if ($res.ActiveDirs.Count -gt 0) {
+            $list += [PSCustomObject]@{
+                Id         = $pf.Id
+                Name       = $pf.Name
+                Mode       = "auto"
+                CanCreate  = $false
+                ConfigPath = ($res.ActiveDirs -join ";")
+                Roots      = $res.ActiveDirs
+                Count      = $res.Count
+            }
+        }
+    }
+
+    # 8. SKlauncher
+    $skProf = $null
+    $skMarkers = if ($env:JTMTR_TEST_SKLAUNCHER_DIR) { @($env:JTMTR_TEST_SKLAUNCHER_DIR) } else { @((Join-Path $McDir "sklauncher"), (Join-Path $env:APPDATA "sklauncher")) }
+    foreach ($mk in $skMarkers) {
+        if ($mk -and (Test-Path -LiteralPath $mk)) {
+            $cand = if (Test-Path -LiteralPath $mk -PathType Container) { Join-Path $mk "launcher_profiles.json" } else { $mk }
+            if (Test-Path -LiteralPath $cand -PathType Leaf) { $skProf = $cand }
+            else { $skProf = $offProf }
+            break
+        }
+    }
+    if ($skProf) {
+        $sharedNote = ""
+        if ([System.IO.Path]::GetFullPath($skProf).Equals([System.IO.Path]::GetFullPath($offProf), [StringComparison]::OrdinalIgnoreCase)) {
+            $sharedNote = Get-Text "（共用 .minecraft）" " (shared .minecraft)"
+        }
+        $list += [PSCustomObject]@{
+            Id         = "sklauncher"
+            Name       = "SKlauncher$sharedNote"
+            Mode       = "auto"
+            CanCreate  = $true
+            ConfigPath = $skProf
+            Roots      = @($skProf)
+            Count      = (Get-JsonProfileCount -Path $skProf)
+        }
+    }
+
+    # 9. TLauncher
+    $tlProf = $null
+    if ($env:JTMTR_TEST_TLAUNCHER_DIR) {
+        $cand = if (Test-Path -LiteralPath $env:JTMTR_TEST_TLAUNCHER_DIR -PathType Container) { Join-Path $env:JTMTR_TEST_TLAUNCHER_DIR "TlauncherProfiles.json" } else { $env:JTMTR_TEST_TLAUNCHER_DIR }
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { $tlProf = $cand }
+    } elseif (Test-Path -LiteralPath (Join-Path $McDir "TlauncherProfiles.json") -PathType Leaf) {
+        $tlProf = Join-Path $McDir "TlauncherProfiles.json"
+    }
+    if ($tlProf) {
+        $list += [PSCustomObject]@{
+            Id         = "tlauncher"
+            Name       = "TLauncher"
+            Mode       = "auto"
+            CanCreate  = $false
+            ConfigPath = $tlProf
+            Roots      = @($tlProf)
+            Count      = (Get-JsonProfileCount -Path $tlProf)
+        }
+    }
+
+    # Universal Launchers (detected instance directories -> Universal Safe Mode)
+    $uniDefs = @(
+        @{ Id = "modrinth"; Name = "Modrinth App"; Roots = @((Join-Path $env:APPDATA "ModrinthApp\profiles"), (Join-Path $env:APPDATA "com.modrinth.theseus\profiles")) },
+        @{ Id = "curseforge"; Name = "CurseForge App"; Roots = @((Join-Path $env:USERPROFILE "curseforge\minecraft\Instances")) },
+        @{ Id = "atlauncher"; Name = "ATLauncher"; Roots = @((Join-Path $env:APPDATA "ATLauncher\instances")) },
+        @{ Id = "gdlauncher"; Name = "GDLauncher"; Roots = @((Join-Path $env:APPDATA "gdlauncher_next\instances")) },
+        @{ Id = "xmcl"; Name = "XMCL"; Roots = @((Join-Path $env:APPDATA "xmcl\instances")) },
+        @{ Id = "pollymc"; Name = "PollyMC"; Roots = @((Join-Path $env:APPDATA "PollyMC\instances")) },
+        @{ Id = "fjord"; Name = "Fjord Launcher"; Roots = @((Join-Path $env:APPDATA "FjordLauncher\instances")) }
+    )
+    foreach ($u in $uniDefs) {
+        $active = @(); $cnt = 0
+        foreach ($r in $u.Roots) {
+            if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+                $subs = @(Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue)
+                if ($subs.Count -gt 0) { $active += $r; $cnt += $subs.Count }
+            }
+        }
+        if ($active.Count -gt 0) {
+            $list += [PSCustomObject]@{
+                Id         = $u.Id
+                Name       = $u.Name
+                Mode       = "universal"
+                CanCreate  = $false
+                ConfigPath = ($active -join ";")
+                Roots      = $active
+                Count      = $cnt
+            }
+        }
+    }
+
+    return @($list)
+}
+
+function Get-LauncherProfile {
+    param($LauncherEntry)
+    $list = @()
+    $lid = $LauncherEntry.Id
+    $unsetVer = Get-Text "未設定" "Unset"
+
+    if ($lid -in @("official", "sklauncher", "tlauncher")) {
+        $profPath = $LauncherEntry.ConfigPath
+        if ($profPath -and (Test-Path -LiteralPath $profPath -PathType Leaf)) {
             try {
-                $gdata = [System.IO.File]::ReadAllText($groupsFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-                if ($gdata -and $gdata.groups) {
-                    foreach ($gp in $gdata.groups.PSObject.Properties) {
-                        if ($gp.Value -and $gp.Value.instances) {
-                            foreach ($instId in $gp.Value.instances) {
-                                $groupMap[[string]$instId] = [string]$gp.Name
+                $data = [System.IO.File]::ReadAllText($profPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ($data -and $data.profiles) {
+                    $defDir = Split-Path -Parent $profPath
+                    foreach ($prop in $data.profiles.PSObject.Properties) {
+                        if ($prop.Value -and ($prop.Value -is [PSCustomObject])) {
+                            $pName = if ($prop.Value.name) { [string]$prop.Value.name } else { [string]$prop.Name }
+                            $pVer = if ($prop.Value.lastVersionId) { [string]$prop.Value.lastVersionId } else { $unsetVer }
+                            $pDir = if ($prop.Value.gameDir) { [string]$prop.Value.gameDir } else { $defDir }
+                            $list += [PSCustomObject]@{
+                                Kind    = $lid
+                                Key     = [string]$prop.Name
+                                Name    = $pName
+                                Version = $pVer
+                                GameDir = $pDir
+                                Group   = ""
+                                Score   = (Get-RelevanceScore "$($prop.Name) $pName $pVer $pDir")
                             }
                         }
                     }
                 }
-            } catch {}
+            } catch { $null = $_ }
         }
-
-        foreach ($dir in (Get-ChildItem -LiteralPath $PrismRoot -Directory -ErrorAction SilentlyContinue)) {
-            $cfgPath = Join-Path $dir.FullName "instance.cfg"
-            if (-not (Test-Path -LiteralPath $cfgPath)) { continue }
-            $name = $dir.Name
-            foreach ($line in (Get-Content -LiteralPath $cfgPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-                if ($line -like "name=*") { $name = $line.Substring(5).Trim(); break }
-            }
-            $mcVer = ""; $fabVer = ""
-            $mmcPath = Join-Path $dir.FullName "mmc-pack.json"
-            if (Test-Path -LiteralPath $mmcPath) {
+    } elseif ($lid -in @("prism", "multimc", "polymc", "freesm", "elyprism", "ultimmc")) {
+        foreach ($root in $LauncherEntry.Roots) {
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+            $groupMap = @{}
+            $gf = Join-Path $root "instgroups.json"
+            if (Test-Path -LiteralPath $gf -PathType Leaf) {
                 try {
-                    $mdata = [System.IO.File]::ReadAllText($mmcPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-                    foreach ($c in $mdata.components) {
-                        if ($c.uid -eq "net.minecraft") { $mcVer = [string]$c.version }
-                        elseif ($c.uid -eq "net.fabricmc.fabric-loader") { $fabVer = [string]$c.version }
+                    $gd = [System.IO.File]::ReadAllText($gf, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                    if ($gd -and $gd.groups) {
+                        foreach ($gp in $gd.groups.PSObject.Properties) {
+                            if ($gp.Value -and $gp.Value.instances) {
+                                foreach ($iid in $gp.Value.instances) { $groupMap[[string]$iid] = [string]$gp.Name }
+                            }
+                        }
                     }
-                } catch {}
+                } catch { $null = $_ }
             }
-            $verLabel = if ($mcVer) { "MC $mcVer" } else { "未知版本" }
-            if ($fabVer) { $verLabel += " / Fabric $fabVer" }
-            $grp = if ($groupMap.ContainsKey($dir.Name)) { $groupMap[$dir.Name] } else { "" }
-            $dotMc = Join-Path $dir.FullName ".minecraft"
-            $plainMc = Join-Path $dir.FullName "minecraft"
-            $gdir = if ((Test-Path -LiteralPath $plainMc) -and (-not (Test-Path -LiteralPath $dotMc))) { $plainMc } else { $dotMc }
-            $list += [PSCustomObject]@{
-                Kind    = "prism"
-                Key     = $dir.FullName
-                Name    = $name
-                Version = $verLabel
-                GameDir = $gdir
-                Group   = $grp
-                Score   = (Get-RelevanceScore "$($dir.Name) $name $grp $verLabel")
+            foreach ($dir in (Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+                $cfgPath = Join-Path $dir.FullName "instance.cfg"
+                if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) { continue }
+                $name = $dir.Name
+                foreach ($line in (Get-Content -LiteralPath $cfgPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                    if ($line -like "name=*") { $name = $line.Substring(5).Trim(); break }
+                }
+                $mcVer = ""; $fabVer = ""
+                $mmcPath = Join-Path $dir.FullName "mmc-pack.json"
+                if (Test-Path -LiteralPath $mmcPath -PathType Leaf) {
+                    try {
+                        $mdata = [System.IO.File]::ReadAllText($mmcPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                        foreach ($c in $mdata.components) {
+                            if ($c.uid -eq "net.minecraft") { $mcVer = [string]$c.version }
+                            elseif ($c.uid -eq "net.fabricmc.fabric-loader") { $fabVer = [string]$c.version }
+                        }
+                    } catch { $null = $_ }
+                }
+                $verLabel = if ($mcVer) { "MC $mcVer" } else { Get-Text "未知版本" "Unknown version" }
+                if ($fabVer) { $verLabel += " / Fabric $fabVer" }
+                $grp = if ($groupMap.ContainsKey($dir.Name)) { $groupMap[$dir.Name] } else { "" }
+                $dotMc = Join-Path $dir.FullName ".minecraft"
+                $plainMc = Join-Path $dir.FullName "minecraft"
+                $gdir = if ((Test-Path -LiteralPath $plainMc -PathType Container) -and (-not (Test-Path -LiteralPath $dotMc -PathType Container))) { $plainMc } else { $dotMc }
+                $list += [PSCustomObject]@{
+                    Kind    = $lid
+                    Key     = $dir.FullName
+                    Name    = $name
+                    Version = $verLabel
+                    GameDir = $gdir
+                    Group   = $grp
+                    Score   = (Get-RelevanceScore "$($dir.Name) $name $grp $verLabel")
+                }
+            }
+        }
+    } else {
+        foreach ($root in $LauncherEntry.Roots) {
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+            foreach ($dir in (Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+                $dotMc = Join-Path $dir.FullName ".minecraft"
+                $plainMc = Join-Path $dir.FullName "minecraft"
+                $gdir = if (Test-Path -LiteralPath $dotMc -PathType Container) { $dotMc } elseif (Test-Path -LiteralPath $plainMc -PathType Container) { $plainMc } else { $dir.FullName }
+                $list += [PSCustomObject]@{
+                    Kind    = "universal"
+                    Key     = $dir.FullName
+                    Name    = $dir.Name
+                    Version = $lid
+                    GameDir = $gdir
+                    Group   = ""
+                    Score   = (Get-RelevanceScore "$($dir.Name) $gdir")
+                }
             }
         }
     }
@@ -310,19 +791,187 @@ function Get-AllLauncherProfiles {
     return @($list | Sort-Object @{ Expression = { -$_.Score } }, Name, Key)
 }
 
-function Copy-InheritedConfigs {
+function Select-TwoPageTarget {
+    param([string]$McDir, [string]$InstDir)
+    $launchers = @(Get-DetectedLauncher -McDir $McDir)
+
+    while ($true) {
+        Write-Host ""
+        if ($launchers.Count -gt 0) {
+            Write-Host (Get-Text "=== 第 1 頁：選擇目標啟動器 ===" "=== Page 1: Select Launcher ===") -ForegroundColor Cyan
+            for ($i = 0; $i -lt $launchers.Count; $i++) {
+                $l = $launchers[$i]
+                $tag = if ($l.Mode -eq "auto") { Get-Text "[自動設定]" "[Auto]" } else { Get-Text "[通用安全模式]" "[Universal Safe Mode]" }
+                $cntTxt = if ($Script:LangCode -eq "en") { "($($l.Count) profiles)" } else { "（$($l.Count) 個設定檔）" }
+                Write-Host ("  [{0}] {1} {2} {3}" -f ($i + 1), $l.Name, $tag, $cntTxt)
+            }
+        } else {
+            Write-Host (Get-Text "=== 第 1 頁：未偵測到已知啟動器 ===" "=== Page 1: No Known Launchers Detected ===") -ForegroundColor Cyan
+            Write-Host (Get-Text "  [0] 建立獨立整合包資料夾 (JustinTse257MTR)" "  [0] Create standalone modpack folder (JustinTse257MTR)") -ForegroundColor Green
+        }
+        Write-Host (Get-Text "  [m] 手動選擇或拖入遊戲資料夾（支援所有其他啟動器）" "  [m] Manually pick or drag a game folder (all other launchers)")
+        Write-Host (Get-Text "  [q] 不儲存並離開" "  [q] Quit without saving")
+        Write-Host ""
+
+        $chosenLauncher = $null
+        if (-not (Test-IsInteractive)) {
+            if ($launchers.Count -gt 0) {
+                $chosenLauncher = $launchers[0]
+                Write-Host (Get-Text "ℹ️  非互動環境，自動選擇 [$($chosenLauncher.Name)]。" "ℹ️  Non-interactive mode: auto-selected [$($chosenLauncher.Name)].") -ForegroundColor Yellow
+            } else {
+                return [PSCustomObject]@{ LauncherId = "standalone"; LauncherName = "Standalone"; Mode = "universal"; ConfigPath = ""; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
+            }
+        } else {
+            $p1Prompt = if ($launchers.Count -gt 0) {
+                Get-Text "請選擇啟動器 [1-$($launchers.Count)，Enter 預設 1，m 手動，q 離開]" "Select launcher [1-$($launchers.Count), Enter=1, m=manual, q=quit]"
+            } else {
+                Get-Text "請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，q 離開]" "Choice [0=standalone, Enter=0, m=manual, q=quit]"
+            }
+            $raw1 = Read-Host $p1Prompt
+            if ($null -eq $raw1) { return $null }
+            $tr1 = $raw1.Trim()
+            if ($tr1 -eq "q" -or $tr1 -eq "Q") { return $null }
+            if ($tr1 -eq "m" -or $tr1 -eq "M") {
+                $picked = Select-FolderInteractive
+                if ($picked -eq "__QUIT__" -or -not $picked) { return $null }
+                if ($picked -eq "__BACK__") { continue }
+                return [PSCustomObject]@{
+                    LauncherId   = "manual"
+                    LauncherName = (Get-Text "手動資料夾" "Manual Folder")
+                    Mode         = "universal"
+                    ConfigPath   = ""
+                    Kind         = "manual"
+                    Key          = "manual"
+                    Name         = (Split-Path -Leaf $picked)
+                    TargetDir    = $picked
+                }
+            }
+            if ($launchers.Count -eq 0 -and ($tr1 -eq "" -or $tr1 -eq "0")) {
+                return [PSCustomObject]@{ LauncherId = "standalone"; LauncherName = "Standalone"; Mode = "universal"; ConfigPath = ""; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
+            }
+            if ($launchers.Count -gt 0 -and $tr1 -eq "") {
+                $chosenLauncher = $launchers[0]
+            } elseif ($tr1 -match '^\d+$' -and [int]$tr1 -ge 1 -and [int]$tr1 -le $launchers.Count) {
+                $chosenLauncher = $launchers[[int]$tr1 - 1]
+            } else {
+                Write-Host (Get-Text "⚠️  輸入無效「$tr1」。" "⚠️  Invalid choice '$tr1'.") -ForegroundColor Yellow
+                continue
+            }
+        }
+
+        # --- Page 2: Profiles / Instances ---
+        $profs = @(Get-LauncherProfile -LauncherEntry $chosenLauncher)
+        $showAll = $false; $filterKw = ""; $goBack = $false
+
+        while ($true) {
+            $visible = @($profs | Where-Object {
+                if (-not $filterKw) { return $true }
+                $hay = "$($_.Name) $($_.Group) $($_.Version)".ToLowerInvariant()
+                return $hay.Contains($filterKw.ToLowerInvariant())
+            })
+            $limit = if ((-not $showAll) -and $visible.Count -gt 8) { 8 } else { $visible.Count }
+
+            Write-Host ""
+            Write-Host (Get-Text "=== 第 2 頁：$($chosenLauncher.Name) 設定檔 ===" "=== Page 2: $($chosenLauncher.Name) Profiles ===") -ForegroundColor Cyan
+            if ($filterKw) {
+                Write-Host (Get-Text "已篩選「$filterKw」（符合 $($visible.Count) / $($profs.Count)）" "Filtered by '$filterKw' ($($visible.Count) / $($profs.Count))")
+            }
+            if ($chosenLauncher.CanCreate) {
+                Write-Host (Get-Text "  [0] 建立全新獨立設定檔 JustinTse257MTR（推薦，直接按 Enter 預設）" "  [0] Create new isolated profile JustinTse257MTR (recommended, press Enter)") -ForegroundColor Green
+            }
+            for ($i = 0; $i -lt $limit; $i++) {
+                $e = $visible[$i]
+                $gTag = if ($e.Group) { "[$($e.Group)] " } else { "" }
+                Write-Host ("  [{0}] {1}{2} ({3})" -f ($i + 1), $gTag, $e.Name, $e.Version)
+            }
+            if ($profs.Count -eq 0 -and -not $chosenLauncher.CanCreate) {
+                Write-Host (Get-Text "  （此啟動器尚未有現成實例，請先建立 MC 1.19.4 + Fabric 實例，或按 b 返回）" "  (No existing instances found. Create an MC 1.19.4 + Fabric instance first, or press b to go back.)") -ForegroundColor Yellow
+            }
+            if ($limit -lt $visible.Count) {
+                Write-Host (Get-Text "  --- 其餘 $($visible.Count - $limit) 個已折疊 ---" "  --- $($visible.Count - $limit) more collapsed ---") -ForegroundColor DarkGray
+                Write-Host (Get-Text "  [a] 顯示全部 $($visible.Count) 個" "  [a] Show all $($visible.Count)")
+            }
+            if ($profs.Count -gt 1) {
+                Write-Host (Get-Text "  [s] 輸入關鍵字篩選" "  [s] Filter by keyword")
+            }
+            Write-Host (Get-Text "  [b] 返回上一頁（重選啟動器）" "  [b] Back to Page 1 (choose another launcher)")
+            Write-Host (Get-Text "  [q] 不儲存並離開" "  [q] Quit without saving")
+            Write-Host ""
+
+            if (-not (Test-IsInteractive)) {
+                if ($chosenLauncher.CanCreate) {
+                    return [PSCustomObject]@{ LauncherId = $chosenLauncher.Id; LauncherName = $chosenLauncher.Name; Mode = $chosenLauncher.Mode; ConfigPath = $chosenLauncher.ConfigPath; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
+                } elseif ($visible.Count -gt 0) {
+                    $first = $visible[0]
+                    return [PSCustomObject]@{ LauncherId = $chosenLauncher.Id; LauncherName = $chosenLauncher.Name; Mode = $chosenLauncher.Mode; ConfigPath = $chosenLauncher.ConfigPath; Kind = $first.Kind; Key = $first.Key; Name = $first.Name; TargetDir = $first.GameDir }
+                } else {
+                    return [PSCustomObject]@{ LauncherId = $chosenLauncher.Id; LauncherName = $chosenLauncher.Name; Mode = "universal"; ConfigPath = ""; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
+                }
+            }
+
+            $p2Prompt = if ($chosenLauncher.CanCreate) {
+                Get-Text "請選擇設定檔 [0-$limit，Enter 預設 0，b 返回，q 離開]" "Select profile [0-$limit, Enter=0, b=back, q=quit]"
+            } elseif ($limit -gt 0) {
+                Get-Text "請選擇設定檔 [1-$limit，b 返回，q 離開]" "Select profile [1-$limit, b=back, q=quit]"
+            } else {
+                Get-Text "請輸入 [b 返回，q 離開]" "Enter [b=back, q=quit]"
+            }
+            $raw2 = Read-Host $p2Prompt
+            if ($null -eq $raw2) { return $null }
+            $tr2 = $raw2.Trim()
+            if ($tr2 -eq "q" -or $tr2 -eq "Q") { return $null }
+            if ($tr2 -eq "b" -or $tr2 -eq "B") { $goBack = $true; break }
+            if ($tr2 -eq "a" -or $tr2 -eq "A") { $showAll = $true; continue }
+            if ($tr2 -eq "s" -or $tr2 -eq "S") {
+                $kw = Read-Host (Get-Text "請輸入篩選關鍵字（留空清除，q 離開）" "Filter keyword (empty to clear, q to quit)")
+                if ($kw -eq "q" -or $kw -eq "Q") { return $null }
+                $filterKw = if ($kw) { $kw.Trim() } else { "" }
+                $showAll = $false
+                continue
+            }
+            if ($chosenLauncher.CanCreate -and ($tr2 -eq "" -or $tr2 -eq "0")) {
+                return [PSCustomObject]@{ LauncherId = $chosenLauncher.Id; LauncherName = $chosenLauncher.Name; Mode = $chosenLauncher.Mode; ConfigPath = $chosenLauncher.ConfigPath; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
+            }
+            if ($tr2 -match '^\d+$' -and [int]$tr2 -ge 1 -and [int]$tr2 -le $limit) {
+                $sel = $visible[[int]$tr2 - 1]
+                return [PSCustomObject]@{ LauncherId = $chosenLauncher.Id; LauncherName = $chosenLauncher.Name; Mode = $chosenLauncher.Mode; ConfigPath = $chosenLauncher.ConfigPath; Kind = $sel.Kind; Key = $sel.Key; Name = $sel.Name; TargetDir = $sel.GameDir }
+            }
+            Write-Host (Get-Text "⚠️  輸入無效「$tr2」，請重試。" "⚠️  Invalid choice '$tr2'. Please try again.") -ForegroundColor Yellow
+        }
+        if ($goBack) { continue }
+    }
+}
+
+# === Mirror Resolution (Primary -> Backup Fallback) ===
+function Resolve-PackUrl {
+    if ($env:JTMTR_PACK_URL) { return $env:JTMTR_PACK_URL }
+    try {
+        $r1 = Invoke-WebRequest -Uri "$MirrorPrimary/pack.toml" -Method Head -UseBasicParsing -TimeoutSec 6 -ErrorAction Stop
+        if ($r1.StatusCode -ge 200 -and $r1.StatusCode -lt 400) { return "$MirrorPrimary/pack.toml" }
+    } catch { $null = $_ }
+    try {
+        $r2 = Invoke-WebRequest -Uri "$MirrorBackup/pack.toml" -Method Head -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
+        if ($r2.StatusCode -ge 200 -and $r2.StatusCode -lt 400) {
+            Write-Host (Get-Text "ℹ️  主網址暫時未能連線，已自動切換至備用網址。" "ℹ️  Primary URL unreachable; automatically switched to backup URL.") -ForegroundColor Yellow
+            return "$MirrorBackup/pack.toml"
+        }
+    } catch { $null = $_ }
+    return "$MirrorPrimary/pack.toml"
+}
+
+function Copy-InheritedConfig {
     param([string]$SourceMcDir, [string]$TargetDir)
     foreach ($CfgFile in @("options.txt", "servers.dat")) {
         $SrcCfg = Join-Path $SourceMcDir $CfgFile
         $DstCfg = Join-Path $TargetDir $CfgFile
         if ((Test-Path -LiteralPath $SrcCfg -PathType Leaf) -and (-not (Test-Path -LiteralPath $DstCfg))) {
             Copy-Item -LiteralPath $SrcCfg -Destination $DstCfg
-            Write-Host "✅ 已從原 .minecraft 目錄繼承 $CfgFile（按鍵設定／伺服器列表）" -ForegroundColor Green
+            Write-Host (Get-Text "✅ 已從原 .minecraft 目錄繼承 $CfgFile（按鍵設定／伺服器列表）" "✅ Carried over $CfgFile from existing .minecraft directory") -ForegroundColor Green
         }
     }
 }
 
-function Set-JavaArgsRamAndAgent {
+function Format-JavaArg {
     param([string]$CurrentArgs, [string]$RamVal)
     $cur = if ($CurrentArgs) { $CurrentArgs.Trim() } else { "" }
     if ($cur -match '(?:^|\s)-Xmx\S+') {
@@ -336,171 +985,436 @@ function Set-JavaArgsRamAndAgent {
     return $cur
 }
 
+# === Auto-Write with .bak + Structure Verification + Auto-Fallback ===
+function Write-AutoLauncherConfig {
+    param(
+        [string]$Kind,
+        [string]$ConfigPath,
+        [string]$Key,
+        [string]$InstDir,
+        [string]$FabricVer,
+        [string]$RamVal
+    )
+    if ($Kind -in @("standalone", "official", "sklauncher", "tlauncher")) {
+        if (-not $ConfigPath -or -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return $false }
+        $bakPath = if (Test-Path -LiteralPath "$ConfigPath.bak") { "$ConfigPath.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" } else { "$ConfigPath.bak" }
+        Copy-Item -LiteralPath $ConfigPath -Destination $bakPath -Force
+        $tmpPath = "$ConfigPath.tmp.$PID"
+        try {
+            $data = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if (-not $data) { throw "Empty JSON" }
+            if (-not ($data.PSObject.Properties.Name -contains "profiles") -or -not $data.profiles) {
+                if ($Kind -eq "standalone") {
+                    $data | Add-Member -NotePropertyName "profiles" -NotePropertyValue ([PSCustomObject]@{}) -Force
+                } else {
+                    throw "Missing profiles object"
+                }
+            }
+            $verifyKey = $Key
+            if ($Kind -eq "standalone") {
+                $now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z")
+                $created = if (($data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $data.profiles.JustinTse257MTR.created) { $data.profiles.JustinTse257MTR.created } else { $now }
+                $newProf = [PSCustomObject]@{
+                    name          = "JustinTse257MTR"
+                    type          = "custom"
+                    created       = $created
+                    lastUsed      = $now
+                    icon          = "Rail"
+                    lastVersionId = $FabricVer
+                    gameDir       = $InstDir
+                    javaArgs      = "-javaagent:unsup.jar -Xmx$RamVal"
+                }
+                $data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $newProf -Force
+                $verifyKey = "JustinTse257MTR"
+            } else {
+                $prop = $data.profiles.PSObject.Properties[$Key]
+                if (-not $prop -or -not $prop.Value) { throw "Profile not found" }
+                $newArgs = Format-JavaArg -CurrentArgs ([string]$prop.Value.javaArgs) -RamVal $RamVal
+                $prop.Value | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $newArgs -Force
+            }
+            $serialized = ($data | ConvertTo-Json -Depth 20) + "`n"
+            [System.IO.File]::WriteAllText($tmpPath, $serialized, $Utf8NoBom)
+
+            # Post-write structural verification
+            $check = [System.IO.File]::ReadAllText($tmpPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            $vp = $check.profiles.PSObject.Properties[$verifyKey].Value
+            if (-not $vp -or ([string]$vp.javaArgs -notlike "*-javaagent:unsup.jar*")) {
+                throw "Post-write verification failed"
+            }
+            Move-Item -LiteralPath $tmpPath -Destination $ConfigPath -Force
+            return $true
+        } catch {
+            $null = $_
+            if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+            Copy-Item -LiteralPath $bakPath -Destination $ConfigPath -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+    }
+
+    if ($Kind -in @("prism", "multimc", "polymc", "freesm", "elyprism", "ultimmc")) {
+        $cfgPath = Join-Path $Key "instance.cfg"
+        if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) { return $false }
+        $bakPath = if (Test-Path -LiteralPath "$cfgPath.bak") { "$cfgPath.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" } else { "$cfgPath.bak" }
+        Copy-Item -LiteralPath $cfgPath -Destination $bakPath -Force
+        $tmpPath = "$cfgPath.tmp.$PID"
+        try {
+            $lines = Get-Content -LiteralPath $cfgPath -Encoding UTF8
+            $out = @(); $hasOv = $false; $hasJvm = $false
+            foreach ($ln in $lines) {
+                if ($ln -like "OverrideJavaArgs=*") { $out += "OverrideJavaArgs=true"; $hasOv = $true }
+                elseif ($ln -like "JvmArgs=*") {
+                    $newJvm = Format-JavaArg -CurrentArgs $ln.Substring(8) -RamVal $RamVal
+                    $out += "JvmArgs=$newJvm"; $hasJvm = $true
+                } else { $out += $ln }
+            }
+            if (-not $hasOv) { $out += "OverrideJavaArgs=true" }
+            if (-not $hasJvm) { $out += "JvmArgs=-javaagent:unsup.jar -Xmx$RamVal" }
+            $content = ($out -join "`n") + "`n"
+            [System.IO.File]::WriteAllText($tmpPath, $content, $Utf8NoBom)
+
+            $vText = [System.IO.File]::ReadAllText($tmpPath, [System.Text.Encoding]::UTF8)
+            if (($vText -notlike "*OverrideJavaArgs=true*") -or ($vText -notlike "*-javaagent:unsup.jar*")) {
+                throw "instance.cfg verification failed"
+            }
+            Move-Item -LiteralPath $tmpPath -Destination $cfgPath -Force
+            return $true
+        } catch {
+            $null = $_
+            if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+            Copy-Item -LiteralPath $bakPath -Destination $cfgPath -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+    }
+    return $false
+}
+
+function Find-JavaExe {
+    if ($env:JAVA_HOME) {
+        $cand = Join-Path $env:JAVA_HOME "bin\java.exe"
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
+    }
+    $roots = @(
+        "$env:LOCALAPPDATA\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime",
+        "${env:ProgramFiles(x86)}\Minecraft Launcher\runtime",
+        "$env:ProgramFiles\Minecraft Launcher\runtime",
+        "$env:APPDATA\.minecraft\runtime",
+        "$env:APPDATA\PrismLauncher\java",
+        "$env:APPDATA\FreesmLauncher\java",
+        "$env:APPDATA\ModrinthApp\meta\java_versions",
+        "$env:APPDATA\.tlauncher\jvms"
+    )
+    foreach ($r in $roots) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+            $found = Get-ChildItem -LiteralPath $r -Recurse -Filter "java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { return $found.FullName }
+        }
+    }
+    $cmd = Get-Command java -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($r in @("$env:ProgramFiles\Eclipse Adoptium", "$env:ProgramFiles\Java")) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+            $found = Get-ChildItem -LiteralPath $r -Recurse -Filter "java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { return $found.FullName }
+        }
+    }
+    return $null
+}
+
+# === Duplicate Mod ID Scanner (runs whenever mods/ already has .jar files) ===
+function Test-DuplicateModId {
+    param([string]$TargetDir)
+    $modsDir = Join-Path $TargetDir "mods"
+    if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) { return }
+    $jars = @(Get-ChildItem -LiteralPath $modsDir -Filter "*.jar" -File -ErrorAction SilentlyContinue)
+    if ($jars.Count -eq 0) { return }
+
+    try {
+        Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    } catch { return }
+
+    $managed = @{}
+    $statePath = Join-Path $TargetDir ".unsup-state.json"
+    if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+        try {
+            $st = [System.IO.File]::ReadAllText($statePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($st -and $st.packwiz) {
+                if ($st.packwiz.lastState) {
+                    foreach ($p in $st.packwiz.lastState.PSObject.Properties) {
+                        $managed[($p.Name -replace '\\', '/').ToLowerInvariant()] = $true
+                    }
+                }
+                if ($st.packwiz.metafileFiles) {
+                    foreach ($p in $st.packwiz.metafileFiles.PSObject.Properties) {
+                        $managed[(([string]$p.Value) -replace '\\', '/').ToLowerInvariant()] = $true
+                    }
+                }
+            }
+        } catch { $null = $_ }
+    }
+
+    $idMap = @{}
+    foreach ($jf in $jars) {
+        $zip = $null
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jf.FullName)
+            $entry = $zip.GetEntry("fabric.mod.json")
+            if (-not $entry) { continue }
+            $sr = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8)
+            $raw = $sr.ReadToEnd()
+            $sr.Dispose()
+            $mjson = $raw | ConvertFrom-Json
+            $mid = if ($mjson -and $mjson.id) { ([string]$mjson.id).Trim() } else { "" }
+            if (-not $mid -or $mid -in @("minecraft", "java", "fabricloader")) { continue }
+            if (-not $idMap.ContainsKey($mid)) { $idMap[$mid] = @() }
+            $relKey = ("mods/" + $jf.Name).ToLowerInvariant()
+            $idMap[$mid] += [PSCustomObject]@{ File = $jf.Name; IsPack = $managed.ContainsKey($relKey) }
+        } catch {
+            $null = $_
+        } finally {
+            if ($zip) { $zip.Dispose() }
+        }
+    }
+
+    $dupKeys = @($idMap.Keys | Where-Object { $idMap[$_].Count -gt 1 } | Sort-Object)
+    if ($dupKeys.Count -eq 0) { return }
+
+    Write-Host ""
+    Write-Host (Get-Text "⚠️  在 mods/ 偵測到重複的模組（同一模組 ID 有多個檔案），可能導致遊戲無法啟動：" "⚠️  Duplicate mod IDs detected in mods/, which may prevent Minecraft from starting:") -ForegroundColor Yellow
+    $movable = @()
+    foreach ($mid in $dupKeys) {
+        Write-Host "   • ${mid}:"
+        $entries = $idMap[$mid]
+        $hasPack = @($entries | Where-Object { $_.IsPack }).Count -gt 0
+        $idx = 0
+        foreach ($ent in $entries) {
+            if ($ent.IsPack) {
+                Write-Host ("       - {0} {1}" -f $ent.File, (Get-Text "（本整合包）" "(this modpack)"))
+            } else {
+                Write-Host ("       - {0}" -f $ent.File)
+                if ($hasPack -or $idx -gt 0) { $movable += $ent.File }
+            }
+            $idx++
+        }
+    }
+
+    if ($movable.Count -gt 0 -and (Test-IsInteractive)) {
+        Write-Host ""
+        $ans = Read-Host (Get-Text "是否將上述非整合包的重複 .jar 移至 mods-disabled/ 備份？（預設保留不動）[y/N]" "Move the non-pack duplicate .jar files to mods-disabled/ as backup? (default keeps all files untouched) [y/N]")
+        if ($ans -and $ans.Trim() -match '^(y|yes)$') {
+            $disDir = Join-Path $TargetDir "mods-disabled"
+            New-Item -ItemType Directory -Force -Path $disDir | Out-Null
+            foreach ($fn in ($movable | Select-Object -Unique)) {
+                $src = Join-Path $modsDir $fn
+                if (Test-Path -LiteralPath $src -PathType Leaf) {
+                    Move-Item -LiteralPath $src -Destination (Join-Path $disDir $fn) -Force
+                }
+            }
+            Write-Host (Get-Text "✅ 已將重複模組備份至：$disDir" "✅ Moved duplicate mods to backup folder: $disDir") -ForegroundColor Green
+            return
+        }
+    }
+    Write-Host (Get-Text "ℹ️  已保留所有 mods/ 檔案不動，請於開遊戲前手動處理上述重複模組。" "ℹ️  Kept all files in mods/ untouched. Please resolve the duplicates above before launching.") -ForegroundColor DarkGray
+}
+
+# === Lightweight Bootstrap .mrpack Export ===
+function Export-BootstrapMrpack {
+    param([string]$TargetDir)
+    $jarPath = Join-Path $TargetDir "unsup.jar"
+    $iniPath = Join-Path $TargetDir "unsup.ini"
+    if (-not (Test-Path -LiteralPath $jarPath -PathType Leaf) -or -not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { return }
+    $outPath = Join-Path $TargetDir "JustinTse257MTR-1.19.4-Fabric.mrpack"
+    $tmpPath = "$outPath.tmp.$PID"
+    try {
+        Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force }
+        $manifest = [PSCustomObject]@{
+            formatVersion = 1
+            game          = "minecraft"
+            versionId     = $ScriptVersion
+            name          = "JustinTse257MTR"
+            summary       = "Auto-sync bootstrap pack for JustinTse257MTR (MC 1.19.4 + Fabric 0.18.4)"
+            files         = @()
+            dependencies  = [PSCustomObject]@{
+                minecraft       = "1.19.4"
+                "fabric-loader" = "0.18.4"
+            }
+        }
+        $manifestJson = ($manifest | ConvertTo-Json -Depth 6) + "`n"
+        $fs = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::Create)
+        $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+        try {
+            $e1 = $zip.CreateEntry("modrinth.index.json")
+            $s1 = $e1.Open()
+            $b1 = $Utf8NoBom.GetBytes($manifestJson)
+            $s1.Write($b1, 0, $b1.Length)
+            $s1.Dispose()
+
+            $e2 = $zip.CreateEntry("overrides/unsup.jar")
+            $s2 = $e2.Open()
+            $b2 = [System.IO.File]::ReadAllBytes($jarPath)
+            $s2.Write($b2, 0, $b2.Length)
+            $s2.Dispose()
+
+            $e3 = $zip.CreateEntry("overrides/unsup.ini")
+            $s3 = $e3.Open()
+            $b3 = [System.IO.File]::ReadAllBytes($iniPath)
+            $s3.Write($b3, 0, $b3.Length)
+            $s3.Dispose()
+        } finally {
+            $zip.Dispose()
+            $fs.Dispose()
+        }
+        Move-Item -LiteralPath $tmpPath -Destination $outPath -Force
+        Write-Host (Get-Text "📦 已匯出輕量引導型 .mrpack：$outPath" "📦 Exported lightweight bootstrap .mrpack: $outPath") -ForegroundColor Cyan
+    } catch {
+        $null = $_
+        if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Invoke-OptInClipboardCopy {
+    $agentArg = "-javaagent:unsup.jar"
+    Write-Host ""
+    Write-Host (Get-Text "請在你的啟動器 JVM 參數中加入：$agentArg" "Add this to your launcher's JVM arguments: $agentArg") -ForegroundColor Cyan
+    if (-not (Test-IsInteractive)) { return }
+    $ans = Read-Host (Get-Text "輸入 c 將「$agentArg」複製到剪貼簿，或直接按 Enter 略過" "Type c to copy `"$agentArg`" to clipboard, or press Enter to skip")
+    if ($ans -and ($ans.Trim() -eq "c" -or $ans.Trim() -eq "C")) {
+        try {
+            if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
+                Set-Clipboard -Value $agentArg
+                Write-Host (Get-Text "✅ 已複製到剪貼簿。" "✅ Copied to clipboard.") -ForegroundColor Green
+            } else {
+                $agentArg | clip.exe
+                Write-Host (Get-Text "✅ 已複製到剪貼簿。" "✅ Copied to clipboard.") -ForegroundColor Green
+            }
+        } catch {
+            $null = $_
+            Write-Host (Get-Text "ℹ️  無法存取剪貼簿，請手動複製：$agentArg" "ℹ️  Clipboard unavailable. Please copy manually: $agentArg") -ForegroundColor Yellow
+        }
+    }
+}
+
+# === Main Flow ===
 $McDir = Join-Path $env:APPDATA ".minecraft"
 $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
 $StateFile = Join-Path $InstDir "last_target.txt"
 $MetaFile = Join-Path $InstDir "last_target_meta.json"
 $ManagerPs1 = Join-Path $InstDir "manager.ps1"
-$PackUrl = "https://justintse257.github.io/JustinTse257MTR/pack.toml"
 $MinFabricVer = "0.18.4"
 $DefaultFabricId = "fabric-loader-$MinFabricVer-1.19.4"
-$ProfPath = Join-Path $McDir "launcher_profiles.json"
-$PrismRoot = if ($env:JTMTR_TEST_PRISM_DIR) { $env:JTMTR_TEST_PRISM_DIR } else { Join-Path $env:APPDATA "PrismLauncher\instances" }
 
-$Specs = Get-HardwareSpecs
-Write-Host "=== JustinTse257MTR 安裝程式 (Windows) ===" -ForegroundColor Cyan
+Wait-LaunchersClosed
+$Specs = Get-HardwareSpec
+$FlavorDialogGeom = Get-FlavorDialogGeom
+
+Write-Host ""
+Write-Host (Get-Text "=== JustinTse257MTR 安裝程式 (Windows) ===" "=== JustinTse257MTR Installer (Windows) ===") -ForegroundColor Cyan
 Write-Host "  CPU: $($Specs.CpuName)"
 Write-Host "  GPU: $($Specs.GpuName) ($($Specs.GpuLabel))"
 if ($Specs.RamGb -gt 0) {
-    Write-Host "  RAM: $($Specs.RamGb) GB (建議分配: $($Specs.RecRam)，安全上限: $($Specs.MaxSafeGb)G)"
+    Write-Host (Get-Text "  RAM: $($Specs.RamGb) GB（建議分配：$($Specs.RecRam)，安全上限：$($Specs.MaxSafeGb)G）" "  RAM: $($Specs.RamGb) GB (Recommended: $($Specs.RecRam), Safe max: $($Specs.MaxSafeGb)G)")
 } else {
-    Write-Host "  RAM: 未能偵測 (建議分配: $($Specs.RecRam))"
+    Write-Host (Get-Text "  RAM: 未能偵測（建議分配：$($Specs.RecRam)）" "  RAM: Unable to detect (Recommended: $($Specs.RecRam))")
 }
 if ($Specs.LowWarn) {
-    Write-Host "⚠️  提示：偵測到系統記憶體低於 8 GB，遊玩 MTR 大型地圖時可能較易疾機（已建議 $($Specs.RecRam)）。" -ForegroundColor Yellow
+    Write-Host (Get-Text "⚠️  提示：偵測到系統記憶體低於 8 GB，遊玩大型地圖時可能較吃力（已建議 $($Specs.RecRam)）。" "⚠️  Notice: System RAM is below 8 GB; large maps may run slowly (recommended $($Specs.RecRam)).") -ForegroundColor Yellow
 }
-Write-Host ""
-Write-Host "⚠️  提醒：建議先完全關閉 Minecraft 啟動器，再執行本安裝程式。" -ForegroundColor Yellow
-Write-Host ""
 
-# 偵測 Fabric Loader
+# Detect Fabric Loader
 $VersionsDir = Join-Path $McDir "versions"
 $FabricVer = $DefaultFabricId
 $FabricWarn = $null
-if (Test-Path -LiteralPath $VersionsDir) {
+if (Test-Path -LiteralPath $VersionsDir -PathType Container) {
     $BestDir = $null; $BestVer = $null
     foreach ($dir in (Get-ChildItem -LiteralPath $VersionsDir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "fabric-loader-*-1.19.4" })) {
         if ($dir.Name -match '^fabric-loader-(.+)-1\.19\.4$') {
             $ver = $Matches[1]
-            if (-not $BestVer -or (Compare-SemVer $ver $BestVer) -gt 0) { $BestVer = $ver; $BestDir = $dir.Name }
+            if (-not $BestVer -or (Compare-SemVer -A $ver -B $BestVer) -gt 0) { $BestVer = $ver; $BestDir = $dir.Name }
         }
     }
     if ($BestDir) {
         $FabricVer = $BestDir
-        if ((Compare-SemVer $BestVer $MinFabricVer) -lt 0) {
-            $FabricWarn = "偵測到已安裝嘅 Fabric Loader 版本為 $BestVer，低於本伺服器要求嘅 ≥ $MinFabricVer。"
+        if ((Compare-SemVer -A $BestVer -B $MinFabricVer) -lt 0) {
+            $FabricWarn = Get-Text "偵測到已安裝的 Fabric Loader 版本為 $BestVer，低於伺服器要求的 ≥ $MinFabricVer。" "Detected Fabric Loader $BestVer, which is below the required >= $MinFabricVer."
         }
     } else {
-        $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 ≥ $MinFabricVer）。"
+        $FabricWarn = Get-Text "未偵測到 Minecraft 1.19.4 的 Fabric Loader（需要 ≥ $MinFabricVer）。" "Fabric Loader for Minecraft 1.19.4 (>= $MinFabricVer) was not detected."
     }
 } else {
-    $FabricWarn = "未偵測到 Minecraft 1.19.4 嘅 Fabric Loader（需要 ≥ $MinFabricVer）。"
+    $FabricWarn = Get-Text "未偵測到 Minecraft 1.19.4 的 Fabric Loader（需要 ≥ $MinFabricVer）。" "Fabric Loader for Minecraft 1.19.4 (>= $MinFabricVer) was not detected."
 }
 
-# 步驟 1：互動選擇設定檔（官方 + Prism 連分類 + 防洗版 + q 退出）
-$AllProfiles = Get-AllLauncherProfiles -ProfPath $ProfPath -PrismRoot $PrismRoot
-$SelKind = "standalone"
-$SelKey = "JustinTse257MTR"
-$SelName = "JustinTse257MTR"
-$SelDir = $InstDir
-
-if ($AllProfiles.Count -gt 0) {
-    $showAll = $false
-    $filterKw = ""
-    while ($true) {
-        $visible = @($AllProfiles | Where-Object {
-            if (-not $filterKw) { return $true }
-            $hay = "$($_.Name) $($_.Group) $($_.Version) $($_.Kind)".ToLowerInvariant()
-            return $hay.Contains($filterKw.ToLowerInvariant())
-        })
-        $limit = if ((-not $showAll) -and $visible.Count -gt 8) { 8 } else { $visible.Count }
-
-        Write-Host ""
-        if ($filterKw) {
-            Write-Host "已篩選關鍵字「$filterKw」（符合 $($visible.Count) / $($AllProfiles.Count) 個設定檔）：" -ForegroundColor Cyan
-        } else {
-            Write-Host "偵測到 $($AllProfiles.Count) 個啟動器設定檔（已將 1.19.4 / Fabric / MTR 相關置頂）：" -ForegroundColor Cyan
-        }
-        Write-Host "  [0] 建立全新獨立安裝檔 JustinTse257MTR（推薦，直接按 Enter 預設）" -ForegroundColor Green
-        for ($i = 0; $i -lt $limit; $i++) {
-            $e = $visible[$i]
-            $tag = if ($e.Kind -eq "prism") { if ($e.Group) { "[Prism / $($e.Group)]" } else { "[Prism]" } } else { "[官方]" }
-            Write-Host ("  [{0}] {1} {2} ({3})" -f ($i + 1), $tag, $e.Name, $e.Version)
-        }
-        if ($limit -lt $visible.Count) {
-            Write-Host "  --- 其餘 $($visible.Count - $limit) 個設定檔已折疊 ---" -ForegroundColor DarkGray
-            Write-Host "  [a] 顯示全部 $($visible.Count) 個設定檔"
-        }
-        Write-Host "  [s] 輸入關鍵字篩選設定檔"
-        Write-Host "  [m] 手動選擇其他遊戲資料夾"
-        Write-Host "  [q] 不儲存並離開"
-        Write-Host ""
-
-        if (-not (Test-IsInteractive)) {
-            Write-Host "ℹ️  偵測到非互動環境，自動採用預設選項 [0]。" -ForegroundColor Yellow
-            break
-        }
-
-        $raw = Read-Host "請輸入編號 [0-$limit，Enter 預設 0，a/s/m/q]"
-        if ($null -eq $raw) { break }
-        $tr = $raw.Trim()
-        if ($tr -eq "q" -or $tr -eq "Q") {
-            Write-Host "ℹ️  已取消安裝，未改動或寫入任何檔案。" -ForegroundColor Yellow
-            exit 0
-        }
-        if ($tr -eq "" -or $tr -eq "0") { break }
-        if ($tr -eq "a" -or $tr -eq "A") { $showAll = $true; continue }
-        if ($tr -eq "s" -or $tr -eq "S") {
-            $kw = Read-Host "請輸入篩選關鍵字（留空清除篩選，q 離開）"
-            if ($kw -eq "q" -or $kw -eq "Q") {
-                Write-Host "ℹ️  已取消安裝，未改動或寫入任何檔案。" -ForegroundColor Yellow
-                exit 0
-            }
-            $filterKw = if ($kw) { $kw.Trim() } else { "" }
-            $showAll = $false
-            continue
-        }
-        if ($tr -eq "m" -or $tr -eq "M") {
-            $picked = Select-FolderInteractive
-            if (-not $picked) {
-                Write-Host "ℹ️  已取消安裝，未改動或寫入任何檔案。" -ForegroundColor Yellow
-                exit 0
-            }
-            $SelKind = "manual"; $SelKey = "manual"; $SelName = Split-Path -Leaf $picked; $SelDir = $picked
-            break
-        }
-        if ($tr -match '^\d+$') {
-            $num = [int]$tr
-            if ($num -ge 1 -and $num -le $limit) {
-                $e = $visible[$num - 1]
-                $SelKind = $e.Kind; $SelKey = $e.Key; $SelName = $e.Name
-                $SelDir = if ($e.Kind -eq "official" -and [string]::IsNullOrWhiteSpace($e.GameDir)) { $McDir } else { $e.GameDir }
-                break
-            }
-        }
-        Write-Host "⚠️  輸入無效「$tr」，請輸入 0–$limit、a、s、m 或 q 離開。" -ForegroundColor Yellow
-    }
-}
-
-# 步驟 2：互動選擇記憶體 (RAM)
-$SelectedRam = Select-RamInteractive -Specs $Specs
-if (-not $SelectedRam) {
-    Write-Host "ℹ️  已取消安裝，未改動或寫入任何檔案。" -ForegroundColor Yellow
+# Step 1: Two-page launcher & profile selection
+$TargetChoice = Select-TwoPageTarget -McDir $McDir -InstDir $InstDir
+if (-not $TargetChoice) {
+    Write-Host (Get-Text "ℹ️  已取消安裝，未改動或寫入任何檔案。" "ℹ️  Installation cancelled. No files were changed.") -ForegroundColor Yellow
     exit 0
 }
 
-# === 全部確認完成，開始下載與寫入 ===
+# Step 2: RAM selection
+$SelectedRam = Select-RamInteractive -Specs $Specs
+if (-not $SelectedRam) {
+    Write-Host (Get-Text "ℹ️  已取消安裝，未改動或寫入任何檔案。" "ℹ️  Installation cancelled. No files were changed.") -ForegroundColor Yellow
+    exit 0
+}
+
+# === Confirmed: Resolve Mirror, Download & Verify unsup.jar (Modrinth CDN + SHA-512) ===
 New-Item -ItemType Directory -Force -Path $InstDir | Out-Null
+$PackUrl = Resolve-PackUrl
 
 Write-Host ""
-Write-Host "正在查詢並下載最新 unsup 自動更新器..."
-$Headers = @{ "User-Agent" = "JustinTse257MTR-Installer/1.0" }
-$Versions = Invoke-RestMethod -Uri "https://api.modrinth.com/v2/project/unsup/version" -Headers $Headers
-$UnsupUrl = $null
+Write-Host (Get-Text "正在查詢並下載最新自動更新元件..." "Fetching and verifying latest auto-updater...")
+$Headers = @{ "User-Agent" = "JustinTse257MTR-Installer/$ScriptVersion" }
+$Versions = $null
+try {
+    $Versions = Invoke-RestMethod -Uri "https://api.modrinth.com/v2/project/unsup/version" -Headers $Headers -TimeoutSec 20
+} catch {
+    Write-Host (Get-Text "❌ 無法連線取得自動更新元件資訊，請檢查網路連線後重試。" "❌ Failed to fetch auto-updater metadata. Please check your internet connection.") -ForegroundColor Red
+    Send-AnonymousReport -Step "download_unsup_meta" -ErrorCode "MODRINTH_API_FAILED" -Message $_.Exception.Message -Launcher $TargetChoice.LauncherId
+    exit 1
+}
+
+$UnsupFile = $null
 foreach ($v in $Versions) {
     $primaryJar = $v.files | Where-Object { $_.primary -and $_.url -like "*.jar" } | Select-Object -First 1
-    if ($primaryJar) { $UnsupUrl = $primaryJar.url; break }
+    if ($primaryJar) { $UnsupFile = $primaryJar; break }
     $anyJar = $v.files | Where-Object { $_.url -like "*.jar" } | Select-Object -First 1
-    if ($anyJar) { $UnsupUrl = $anyJar.url; break }
+    if ($anyJar) { $UnsupFile = $anyJar; break }
 }
-if (-not $UnsupUrl) { throw "無法從 Modrinth 取得 unsup.jar 下載網址。" }
+$UnsupUrl = if ($UnsupFile -and $UnsupFile.url) { [string]$UnsupFile.url } else { "" }
+$UnsupSha512 = if ($UnsupFile -and $UnsupFile.hashes -and $UnsupFile.hashes.sha512) { [string]$UnsupFile.hashes.sha512 } else { "" }
+
+if (-not $UnsupUrl.StartsWith("https://cdn.modrinth.com/", [StringComparison]::OrdinalIgnoreCase) -or ($UnsupSha512 -notmatch '^[0-9a-fA-F]{128}$')) {
+    Write-Host (Get-Text "❌ 自動更新元件來源或雜湊值驗證未通過，已中止安裝以策安全。" "❌ Auto-updater source or SHA-512 metadata check failed. Installation aborted for safety.") -ForegroundColor Red
+    Send-AnonymousReport -Step "verify_unsup_meta" -ErrorCode "UNSUP_META_INVALID" -Message "Invalid download origin or missing sha512" -Launcher $TargetChoice.LauncherId
+    exit 1
+}
 
 $UnsupJarPath = Join-Path $InstDir "unsup.jar"
-$TmpJarPath = Join-Path $InstDir ".unsup.jar.tmp"
-Invoke-WebRequest -Uri $UnsupUrl -OutFile $TmpJarPath -Headers $Headers -UseBasicParsing
+$TmpJarPath = Join-Path $InstDir ".unsup.jar.tmp.$PID"
+try {
+    Invoke-WebRequest -Uri $UnsupUrl -OutFile $TmpJarPath -Headers $Headers -UseBasicParsing -TimeoutSec 60
+} catch {
+    if (Test-Path -LiteralPath $TmpJarPath) { Remove-Item -LiteralPath $TmpJarPath -Force -ErrorAction SilentlyContinue }
+    Write-Host (Get-Text "❌ 下載 unsup.jar 失敗，請稍後重試。" "❌ Failed to download unsup.jar. Please try again later.") -ForegroundColor Red
+    Send-AnonymousReport -Step "download_unsup_jar" -ErrorCode "UNSUP_DOWNLOAD_FAILED" -Message $_.Exception.Message -Launcher $TargetChoice.LauncherId
+    exit 1
+}
+
 if (-not (Test-Path -LiteralPath $TmpJarPath) -or ((Get-Item -LiteralPath $TmpJarPath).Length -le 0)) {
     Remove-Item -LiteralPath $TmpJarPath -Force -ErrorAction SilentlyContinue
-    throw "下載 unsup.jar 失敗（檔案為空）。"
+    Write-Host (Get-Text "❌ 下載 unsup.jar 失敗（檔案為空）。" "❌ Failed to download unsup.jar (empty file).") -ForegroundColor Red
+    exit 1
+}
+
+$ActualSha512 = (Get-FileHash -LiteralPath $TmpJarPath -Algorithm SHA512).Hash.ToLowerInvariant()
+if ($ActualSha512 -ne $UnsupSha512.ToLowerInvariant()) {
+    Remove-Item -LiteralPath $TmpJarPath -Force -ErrorAction SilentlyContinue
+    Write-Host (Get-Text "❌ unsup.jar SHA-512 雜湊值不符，檔案已刪除並中止安裝。" "❌ unsup.jar SHA-512 mismatch. Temp file deleted and installation aborted.") -ForegroundColor Red
+    Send-AnonymousReport -Step "verify_unsup_sha512" -ErrorCode "SHA512_MISMATCH" -Message "Downloaded unsup.jar failed SHA-512 verification" -Launcher $TargetChoice.LauncherId
+    exit 1
 }
 Move-Item -LiteralPath $TmpJarPath -Destination $UnsupJarPath -Force
 
@@ -510,108 +1424,327 @@ $UnsupIniContent = (@(
     "source=$PackUrl"
     "preset=minecraft"
     "behavior=auto"
+    "flavor_dialog_geom=$FlavorDialogGeom"
 ) -join "`n") + "`n"
 Write-Utf8NoBom -Path (Join-Path $InstDir "unsup.ini") -Content $UnsupIniContent
+Write-Host (Get-Text "✅ 已通過安全驗證並寫入 unsup.jar 與 unsup.ini（視窗尺寸 $FlavorDialogGeom）" "✅ Verified and installed unsup.jar & unsup.ini (dialog size $FlavorDialogGeom)") -ForegroundColor Green
 
+$SelDir = $TargetChoice.TargetDir
 New-Item -ItemType Directory -Force -Path $SelDir | Out-Null
 $SrcFull = [System.IO.Path]::GetFullPath($InstDir).TrimEnd('\')
 $DstFull = [System.IO.Path]::GetFullPath($SelDir).TrimEnd('\')
-if (-not $SrcFull.Equals($DstFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+if (-not $SrcFull.Equals($DstFull, [StringComparison]::OrdinalIgnoreCase)) {
     Copy-Item -LiteralPath (Join-Path $InstDir "unsup.jar") -Destination (Join-Path $SelDir "unsup.jar") -Force
     Copy-Item -LiteralPath (Join-Path $InstDir "unsup.ini") -Destination (Join-Path $SelDir "unsup.ini") -Force
 }
 
-if ($SelKind -eq "standalone") {
-    Copy-InheritedConfigs -SourceMcDir $McDir -TargetDir $InstDir
-    if (Test-Path -LiteralPath $ProfPath) {
-        $BakPath = if (Test-Path -LiteralPath "$ProfPath.bak") { "$ProfPath.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" } else { "$ProfPath.bak" }
-        Copy-Item -LiteralPath $ProfPath -Destination $BakPath -Force
-        $Data = [System.IO.File]::ReadAllText($ProfPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-        if (-not ($Data.PSObject.Properties.Name -contains "profiles") -or -not $Data.profiles) {
-            $Data | Add-Member -NotePropertyName "profiles" -NotePropertyValue ([PSCustomObject]@{}) -Force
+$EffectiveMode = $TargetChoice.Mode
+if ($TargetChoice.Kind -eq "standalone") {
+    Copy-InheritedConfig -SourceMcDir $McDir -TargetDir $InstDir
+}
+
+if ($TargetChoice.Mode -eq "auto") {
+    if ($TargetChoice.Kind -eq "standalone" -and (-not $TargetChoice.ConfigPath -or -not (Test-Path -LiteralPath $TargetChoice.ConfigPath -PathType Leaf))) {
+        Write-Host (Get-Text "ℹ️  未找到既有啟動器設定檔，已配置獨立資料夾：$DstFull" "ℹ️  No existing launcher profile file found; configured standalone folder: $DstFull") -ForegroundColor Yellow
+        $EffectiveMode = "universal"
+    } elseif (Write-AutoLauncherConfig -Kind $TargetChoice.Kind -ConfigPath $TargetChoice.ConfigPath -Key $TargetChoice.Key -InstDir $InstDir -FabricVer $FabricVer -RamVal $SelectedRam) {
+        if ($TargetChoice.Kind -eq "standalone") {
+            Write-Host (Get-Text "✅ 已新增／更新獨立設定檔 JustinTse257MTR（$FabricVer，-Xmx$SelectedRam）" "✅ Created/updated isolated profile JustinTse257MTR ($FabricVer, -Xmx$SelectedRam)") -ForegroundColor Green
+        } else {
+            Write-Host (Get-Text "✅ 已自動更新 $($TargetChoice.LauncherName) 設定檔「$($TargetChoice.Name)」（-javaagent:unsup.jar -Xmx$SelectedRam）" "✅ Updated $($TargetChoice.LauncherName) profile '$($TargetChoice.Name)' (-javaagent:unsup.jar -Xmx$SelectedRam)") -ForegroundColor Green
         }
-        $Now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z")
-        $Created = if (($Data.profiles.PSObject.Properties.Name -contains "JustinTse257MTR") -and $Data.profiles.JustinTse257MTR.created) { $Data.profiles.JustinTse257MTR.created } else { $Now }
-        $NewProfile = [PSCustomObject]@{
-            name          = "JustinTse257MTR"
-            type          = "custom"
-            created       = $Created
-            lastUsed      = $Now
-            icon          = "Rail"
-            lastVersionId = $FabricVer
-            gameDir       = $InstDir
-            javaArgs      = "-javaagent:unsup.jar -Xmx$SelectedRam"
+    } else {
+        $EffectiveMode = "universal"
+        Write-Host (Get-Text "⚠️  自動寫入啟動器設定檔時發生異常，已自動還原備份並切換至通用安全模式。" "⚠️  Automatic launcher config update failed; restored backup and switched to Universal Safe Mode.") -ForegroundColor Yellow
+        Send-AnonymousReport -Step "auto_write_launcher" -ErrorCode "AUTO_WRITE_FALLBACK" -Message "Auto-write failed and fell back to universal safe mode" -Launcher $TargetChoice.LauncherId
+    }
+}
+
+# Always check duplicate mod IDs if target mods/ already contains .jar files
+Test-DuplicateModId -TargetDir $DstFull
+
+# Export lightweight bootstrap .mrpack automatically on Windows
+Export-BootstrapMrpack -TargetDir $DstFull
+
+if ($EffectiveMode -eq "universal") {
+    Write-Host ""
+    Write-Host (Get-Text "=== 通用安全模式 ===" "=== Universal Safe Mode ===") -ForegroundColor Cyan
+    $javaExe = Find-JavaExe
+    if ($javaExe) {
+        Write-Host (Get-Text "正在為此實例立即同步模組與資源包..." "Syncing mods and resource packs for this instance now...")
+        Push-Location $DstFull
+        try {
+            & $javaExe "-Djava.awt.headless=true" -jar "unsup.jar" client
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host (Get-Text "✅ 即時同步完成！" "✅ Immediate sync completed!") -ForegroundColor Green
+                Test-DuplicateModId -TargetDir $DstFull
+            } else {
+                Write-Host (Get-Text "⚠️  即時同步未完成，可稍後透過桌面管理器重試。" "⚠️  Immediate sync did not finish; retry anytime via Desktop Manager.") -ForegroundColor Yellow
+            }
+        } finally {
+            Pop-Location
         }
-        $Data.profiles | Add-Member -NotePropertyName "JustinTse257MTR" -NotePropertyValue $NewProfile -Force
-        Write-Utf8NoBom -Path $ProfPath -Content (($Data | ConvertTo-Json -Depth 20) + "`n")
-        Write-Host "✅ 官方啟動器已新增／更新獨立安裝檔 JustinTse257MTR ($FabricVer，-Xmx$SelectedRam)" -ForegroundColor Green
+    } else {
+        Write-Host (Get-Text "ℹ️  目前未找到可用 Java，請安裝 Java 17 後使用桌面管理器同步：https://adoptium.net/" "ℹ️  No Java runtime found. Install Java 17 and sync via Desktop Manager: https://adoptium.net/") -ForegroundColor Yellow
     }
-} elseif ($SelKind -eq "official") {
-    $BakPath = if (Test-Path -LiteralPath "$ProfPath.bak") { "$ProfPath.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" } else { "$ProfPath.bak" }
-    Copy-Item -LiteralPath $ProfPath -Destination $BakPath -Force
-    $Data = [System.IO.File]::ReadAllText($ProfPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    $TargetProf = $Data.profiles.PSObject.Properties[$SelKey].Value
-    $NewArgs = Set-JavaArgsRamAndAgent -CurrentArgs ([string]$TargetProf.javaArgs) -RamVal $SelectedRam
-    $TargetProf | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $NewArgs -Force
-    Write-Utf8NoBom -Path $ProfPath -Content (($Data | ConvertTo-Json -Depth 20) + "`n")
-    Write-Host "✅ 已更新官方啟動器安裝檔「$SelName」（$NewArgs）" -ForegroundColor Green
-} elseif ($SelKind -eq "prism") {
-    $CfgPath = Join-Path $SelKey "instance.cfg"
-    if (-not (Test-Path -LiteralPath "$CfgPath.bak")) { Copy-Item -LiteralPath $CfgPath -Destination "$CfgPath.bak" -Force }
-    $lines = Get-Content -LiteralPath $CfgPath -Encoding UTF8
-    $out = @(); $hasOv = $false; $hasJvm = $false
-    foreach ($ln in $lines) {
-        if ($ln -like "OverrideJavaArgs=*") { $out += "OverrideJavaArgs=true"; $hasOv = $true }
-        elseif ($ln -like "JvmArgs=*") {
-            $newJvm = Set-JavaArgsRamAndAgent -CurrentArgs $ln.Substring(8) -RamVal $SelectedRam
-            $out += "JvmArgs=$newJvm"; $hasJvm = $true
-        } else { $out += $ln }
+    Invoke-OptInClipboardCopy
+} else {
+    if (Test-IsInteractive) {
+        Write-Host ""
+        $syncAns = Read-Host (Get-Text "設定已完成！是否現在立即預先同步模組與資源包？[y/N]" "Setup complete! Pre-sync mods and resource packs right now? [y/N]")
+        if ($syncAns -and $syncAns.Trim() -match '^(y|yes)$') {
+            $javaExe = Find-JavaExe
+            if ($javaExe) {
+                Push-Location $DstFull
+                try {
+                    & $javaExe "-Djava.awt.headless=true" -jar "unsup.jar" client
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Host (Get-Text "✅ 同步完成！" "✅ Sync completed!") -ForegroundColor Green
+                        Test-DuplicateModId -TargetDir $DstFull
+                    } else {
+                        Write-Host (Get-Text "⚠️  同步未完成，啟動遊戲或使用桌面管理器時會再次嘗試。" "⚠️  Sync did not finish; it will retry on next launch or via Desktop Manager.") -ForegroundColor Yellow
+                    }
+                } finally { Pop-Location }
+            } else {
+                Write-Host (Get-Text "ℹ️  未找到可用 Java，首次啟動遊戲時會自動同步。" "ℹ️  No Java runtime detected now; mods will sync on next launch.") -ForegroundColor Yellow
+            }
+        }
     }
-    if (-not $hasOv) { $out += "OverrideJavaArgs=true" }
-    if (-not $hasJvm) { $out += "JvmArgs=-javaagent:unsup.jar -Xmx$SelectedRam" }
-    Write-Utf8NoBom -Path $CfgPath -Content (($out -join "`n") + "`n")
-    Write-Host "✅ 已更新 Prism Launcher 實例「$SelName」（-javaagent:unsup.jar -Xmx$SelectedRam）" -ForegroundColor Green
+}
+
+# === Desktop Shortcut & Metadata ===
+$DesktopDir = [Environment]::GetFolderPath("Desktop")
+if (-not $DesktopDir) { $DesktopDir = Join-Path $env:USERPROFILE "Desktop" }
+if (-not (Test-Path -LiteralPath $DesktopDir)) { New-Item -ItemType Directory -Force -Path $DesktopDir | Out-Null }
+$ShortcutBase = if ($Script:LangCode -eq "en") { "JustinTse257MTR Manager.bat" } else { "JustinTse257MTR 管理器.bat" }
+$OtherShortcutBase = if ($Script:LangCode -eq "en") { "JustinTse257MTR 管理器.bat" } else { "JustinTse257MTR Manager.bat" }
+$DesktopBat = Join-Path $DesktopDir $ShortcutBase
+$OtherDesktopBat = Join-Path $DesktopDir $OtherShortcutBase
+if (Test-Path -LiteralPath $OtherDesktopBat -PathType Leaf) {
+    Remove-Item -LiteralPath $OtherDesktopBat -Force -ErrorAction SilentlyContinue
 }
 
 Write-Utf8NoBom -Path $StateFile -Content ($DstFull + "`r`n")
-$MetaObj = [PSCustomObject]@{ kind = $SelKind; key = $SelKey; name = $SelName; targetDir = $DstFull; ram = $SelectedRam }
+$MetaObj = [PSCustomObject]@{
+    kind                = $TargetChoice.Kind
+    key                 = $TargetChoice.Key
+    name                = $TargetChoice.Name
+    targetDir           = $DstFull
+    ram                 = $SelectedRam
+    lang                = $Script:LangCode
+    launcherId          = $TargetChoice.LauncherId
+    configPath          = $TargetChoice.ConfigPath
+    desktopShortcutPath = $DesktopBat
+    mode                = $EffectiveMode
+    scriptVersion       = $ScriptVersion
+}
 Write-Utf8NoBom -Path $MetaFile -Content (($MetaObj | ConvertTo-Json -Depth 5) + "`n")
 
-if ($FabricWarn) {
-    Write-Host ""
-    Write-Host "⚠️  $FabricWarn" -ForegroundColor Yellow
-    Write-Host "   👉 https://fabricmc.net/use/installer/" -ForegroundColor Cyan
-}
-
-# 安裝管理器核心腳本至 $InstDir\manager.ps1
+# === Write Bilingual Desktop Manager (manager.ps1 with UTF-8 BOM for PS 5.1 safety) ===
 $ManagerTemplate = @'
+#Requires -Version 5.1
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive CLI manager requires colored console output.')]
+param()
+
 $ErrorActionPreference = "Stop"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+try {
+    [Console]::InputEncoding = $Utf8NoBom
+    [Console]::OutputEncoding = $Utf8NoBom
+    $OutputEncoding = $Utf8NoBom
+} catch { $null = $_ }
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
+
+$ScriptVersion = "1.8.0"
+$MirrorPrimary = if ($env:JTMTR_MIRROR_PRIMARY) { $env:JTMTR_MIRROR_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw" }
+$MirrorBackup = if ($env:JTMTR_MIRROR_BACKUP) { $env:JTMTR_MIRROR_BACKUP } else { "https://justintse257mtr-server-web.pages.dev/mirror/raw" }
 $McDir = Join-Path $env:APPDATA ".minecraft"
 $DefaultInstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
 $StateFile = Join-Path $DefaultInstDir "last_target.txt"
 $MetaFile = Join-Path $DefaultInstDir "last_target_meta.json"
-$ProfPath = Join-Path $McDir "launcher_profiles.json"
+$ManagerSelf = Join-Path $DefaultInstDir "manager.ps1"
+
+$Script:LangCode = "zh"
+function Get-Text {
+    param([string]$Zh, [string]$En)
+    if ($Script:LangCode -eq "en") { return $En }
+    return $Zh
+}
+
+function Read-MetaObject {
+    if (Test-Path -LiteralPath $MetaFile -PathType Leaf) {
+        try {
+            return ([System.IO.File]::ReadAllText($MetaFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+        } catch { $null = $_ }
+    }
+    return [PSCustomObject]@{ kind = "standalone"; key = "JustinTse257MTR"; lang = "zh"; configPath = (Join-Path $McDir "launcher_profiles.json") }
+}
+
+function Save-MetaObject {
+    param($Obj)
+    $parent = Split-Path -Parent $MetaFile
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    $tmp = "$MetaFile.tmp.$PID"
+    [System.IO.File]::WriteAllText($tmp, (($Obj | ConvertTo-Json -Depth 6) + "`n"), $Utf8NoBom)
+    Move-Item -LiteralPath $tmp -Destination $MetaFile -Force
+}
+
+$InitMeta = Read-MetaObject
+if ($env:JTMTR_LANG -eq "en" -or $env:JTMTR_LANG -eq "zh") {
+    $Script:LangCode = $env:JTMTR_LANG
+} elseif ($InitMeta -and $InitMeta.lang -eq "en") {
+    $Script:LangCode = "en"
+} else {
+    $Script:LangCode = "zh"
+}
+
+# === Single-instance lock with clean handoff release before calling installer ===
+$Script:ManagerMutex = $null
+$Script:ManagerMutexOwned = $false
+
+function Lock-ManagerInstance {
+    if ($env:JTMTR_SKIP_LOCK -eq "1") { return $true }
+    try {
+        $Script:ManagerMutex = New-Object System.Threading.Mutex($false, "Local\JustinTse257MTR_Installer_Mutex")
+        try {
+            $Script:ManagerMutexOwned = $Script:ManagerMutex.WaitOne(0, $false)
+        } catch [System.Threading.AbandonedMutexException] {
+            $Script:ManagerMutexOwned = $true
+        }
+        if (-not $Script:ManagerMutexOwned) {
+            Write-Host (Get-Text "⚠️  偵測到另一個 JustinTse257MTR 安裝或管理視窗正在執行，請先關閉該視窗。" "⚠️  Another JustinTse257MTR installer or manager window is already running.") -ForegroundColor Yellow
+            return $false
+        }
+        return $true
+    } catch {
+        $null = $_
+        return $true
+    }
+}
+
+function Unlock-ManagerInstance {
+    if ($Script:ManagerMutex) {
+        if ($Script:ManagerMutexOwned) {
+            try { $Script:ManagerMutex.ReleaseMutex() } catch { $null = $_ }
+            $Script:ManagerMutexOwned = $false
+        }
+        try { $Script:ManagerMutex.Dispose() } catch { $null = $_ }
+        $Script:ManagerMutex = $null
+    }
+}
+
+if (-not (Lock-ManagerInstance)) { exit 1 }
+
+try {
+
+function Switch-ManagerLanguage {
+    $oldLang = $Script:LangCode
+    $newLang = if ($oldLang -eq "en") { "zh" } else { "en" }
+    $Script:LangCode = $newLang
+
+    $meta = Read-MetaObject
+    $meta | Add-Member -NotePropertyName "lang" -NotePropertyValue $newLang -Force
+
+    $desktopDir = [Environment]::GetFolderPath("Desktop")
+    if (-not $desktopDir) { $desktopDir = Join-Path $env:USERPROFILE "Desktop" }
+    $oldBase = if ($oldLang -eq "en") { "JustinTse257MTR Manager.bat" } else { "JustinTse257MTR 管理器.bat" }
+    $newBase = if ($newLang -eq "en") { "JustinTse257MTR Manager.bat" } else { "JustinTse257MTR 管理器.bat" }
+
+    $savedPath = if ($meta.PSObject.Properties.Name -contains "desktopShortcutPath") { [string]$meta.desktopShortcutPath } else { "" }
+    $parentDir = if ($savedPath) { Split-Path -Parent $savedPath } else { $desktopDir }
+    $oldExpected = Join-Path $parentDir $oldBase
+    $newExpected = Join-Path $parentDir $newBase
+
+    # Only rename if shortcut is still at original expected path; silently skip if moved/renamed
+    if ((Test-Path -LiteralPath $oldExpected -PathType Leaf) -and ((-not $savedPath) -or $savedPath.Equals($oldExpected, [StringComparison]::OrdinalIgnoreCase))) {
+        try {
+            Move-Item -LiteralPath $oldExpected -Destination $newExpected -Force
+            $meta | Add-Member -NotePropertyName "desktopShortcutPath" -NotePropertyValue $newExpected -Force
+        } catch { $null = $_ }
+    }
+    Save-MetaObject -Obj $meta
+    Write-Host (Get-Text "✅ 已切換語言至繁體中文。" "✅ Language switched to English.") -ForegroundColor Green
+}
+
+function Get-RunningLauncher {
+    if ($env:JTMTR_TEST_RUNNING_LAUNCHERS) {
+        return @($env:JTMTR_TEST_RUNNING_LAUNCHERS -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $procText = ""
+    try { $procText = ((Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join "`n").ToLowerInvariant() } catch { $null = $_ }
+    try {
+        $jp = Get-CimInstance -ClassName Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe'" -ErrorAction SilentlyContinue
+        if ($jp) { $procText += "`n" + (($jp | ForEach-Object { $_.CommandLine }) -join "`n").ToLowerInvariant() }
+    } catch { $null = $_ }
+    if (-not $procText) { return @() }
+
+    $rules = @(
+        @("Official Minecraft Launcher", '(^|\n)(minecraftlauncher|minecraft\.windows|minecraft)(\n|$)'),
+        @("Prism Launcher", 'prismlauncher'),
+        @("Freesm Launcher", 'freesmlauncher'),
+        @("SKlauncher", 'sklauncher'),
+        @("MultiMC", '(^|\n)multimc(\n|$)|multimc\.exe'),
+        @("PolyMC", 'polymc'),
+        @("ElyPrismLauncher", 'elyprismlauncher'),
+        @("UltimMC", 'ultimmc'),
+        @("TLauncher", 'tlauncher'),
+        @("Modrinth App", 'modrinth app|theseus_gui|modrinthapp'),
+        @("HMCL", 'hmcl'),
+        @("PCL2-CE", 'pcl2[-_ ]?ce'),
+        @("PCL2", 'plain craft launcher|(^|\n|\\)pcl2'),
+        @("BakaXL", 'bakaxl'),
+        @("ATLauncher", 'atlauncher'),
+        @("CurseForge App", 'curseforge|overwolf'),
+        @("GDLauncher", 'gdlauncher'),
+        @("XMCL", 'x minecraft launcher|(^|\n|\\)xmcl'),
+        @("Legacy Launcher", 'legacy-launcher|tlegacy|llaunch'),
+        @("Fluent Launcher", 'fluentlauncher|fluent-launcher'),
+        @("ColorMC", 'colormc'),
+        @("PollyMC", 'pollymc'),
+        @("Fjord Launcher", 'fjordlauncher'),
+        @("FTB App", 'ftbapp|ftb-app'),
+        @("Technic Launcher", 'techniclauncher|technic-launcher'),
+        @("Crystal Launcher", 'crystal-launcher|crystallauncher'),
+        @("CMCL", '(^|\n|\\)cmcl(\.exe|\.jar|\n|$)'),
+        @("Shiginima Launcher", 'shiginima')
+    )
+    $found = @()
+    foreach ($r in $rules) {
+        if ($procText -match $r[1]) { $found += $r[0] }
+    }
+    return @($found)
+}
 
 function Find-JavaExe {
     if ($env:JAVA_HOME) {
         $cand = Join-Path $env:JAVA_HOME "bin\java.exe"
-        if (Test-Path -LiteralPath $cand) { return $cand }
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
     }
-    $cmd = Get-Command java -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
     $roots = @(
         "$env:LOCALAPPDATA\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime",
         "${env:ProgramFiles(x86)}\Minecraft Launcher\runtime",
         "$env:ProgramFiles\Minecraft Launcher\runtime",
         "$env:APPDATA\.minecraft\runtime",
-        "$env:APPDATA\.tlauncher\jvms",
         "$env:APPDATA\PrismLauncher\java",
-        "$env:ProgramFiles\Eclipse Adoptium",
-        "$env:ProgramFiles\Java"
+        "$env:APPDATA\FreesmLauncher\java",
+        "$env:APPDATA\ModrinthApp\meta\java_versions",
+        "$env:APPDATA\.tlauncher\jvms"
     )
     foreach ($r in $roots) {
-        if ($r -and (Test-Path -LiteralPath $r)) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+            $found = Get-ChildItem -LiteralPath $r -Recurse -Filter "java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { return $found.FullName }
+        }
+    }
+    $cmd = Get-Command java -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($r in @("$env:ProgramFiles\Eclipse Adoptium", "$env:ProgramFiles\Java")) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
             $found = Get-ChildItem -LiteralPath $r -Recurse -Filter "java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($found) { return $found.FullName }
         }
@@ -620,47 +1753,48 @@ function Find-JavaExe {
 }
 
 function Get-CurrentTarget {
-    if (Test-Path -LiteralPath $StateFile) {
+    if (Test-Path -LiteralPath $StateFile -PathType Leaf) {
         $t = (Get-Content -LiteralPath $StateFile -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 1)
         if ($t -and $t.Trim()) { return $t.Trim() }
     }
     return $DefaultInstDir
 }
 
+function Test-ModpackInstalled {
+    param([string]$TargetDir)
+    return ((Test-Path -LiteralPath (Join-Path $TargetDir "unsup.jar") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $TargetDir "unsup.ini") -PathType Leaf))
+}
+
 function Invoke-PackSync {
-    param([string]$TargetDir, [bool]$ResetOptional = $false)
+    param([string]$TargetDir, [bool]$ChangeFlavors = $false)
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
     $srcFull = [System.IO.Path]::GetFullPath($DefaultInstDir).TrimEnd('\')
     $dstFull = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\')
-    if (-not $srcFull.Equals($dstFull, [System.StringComparison]::OrdinalIgnoreCase)) {
-        Copy-Item -LiteralPath (Join-Path $DefaultInstDir "unsup.jar") -Destination (Join-Path $TargetDir "unsup.jar") -Force
-        Copy-Item -LiteralPath (Join-Path $DefaultInstDir "unsup.ini") -Destination (Join-Path $TargetDir "unsup.ini") -Force
-    }
-    if ($ResetOptional) {
-        $stateJson = Join-Path $TargetDir ".unsup-state.json"
-        if (Test-Path -LiteralPath $stateJson) {
-            Copy-Item -LiteralPath $stateJson -Destination "$stateJson.bak" -Force
-            Remove-Item -LiteralPath $stateJson -Force
-            Write-Host "✅ 已安全重設可選模組勾選紀錄（.unsup-state.json），完整保留存檔與按鍵設定。" -ForegroundColor Green
-        } else {
-            Write-Host "ℹ️  尚未有可選模組紀錄，將直接啟動 unsup 選擇視窗。" -ForegroundColor Cyan
-        }
+    if (-not $srcFull.Equals($dstFull, [StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-Path -LiteralPath (Join-Path $DefaultInstDir "unsup.jar")) { Copy-Item -LiteralPath (Join-Path $DefaultInstDir "unsup.jar") -Destination (Join-Path $TargetDir "unsup.jar") -Force }
+        if (Test-Path -LiteralPath (Join-Path $DefaultInstDir "unsup.ini")) { Copy-Item -LiteralPath (Join-Path $DefaultInstDir "unsup.ini") -Destination (Join-Path $TargetDir "unsup.ini") -Force }
     }
     $javaExe = Find-JavaExe
     if (-not $javaExe) {
-        Write-Host "❌ 找不到可用的 Java Runtime（建議 Java 17）：https://adoptium.net/" -ForegroundColor Red
+        Write-Host (Get-Text "❌ 找不到可用的 Java（建議 Java 17）：https://adoptium.net/" "❌ No Java runtime found (Java 17 recommended): https://adoptium.net/") -ForegroundColor Red
         return
     }
-    Write-Host "使用 Java：$javaExe"
-    Write-Host "目標目錄：$dstFull"
+    Write-Host (Get-Text "使用 Java：$javaExe" "Java: $javaExe")
+    Write-Host (Get-Text "目標目錄：$dstFull" "Target folder: $dstFull")
     Push-Location $dstFull
     try {
-        & $javaExe -jar "unsup.jar" client
+        if ($ChangeFlavors) {
+            # Keep .unsup-state.json intact so deselected optional mods are cleanly removed
+            Write-Host (Get-Text "正在開啟可選模組設定視窗（保留狀態紀錄以確保取消勾選的模組會乾淨移除）..." "Opening optional mods dialog (preserving state so unchecked mods are cleanly removed)...") -ForegroundColor Cyan
+            & $javaExe "-Dunsup.guiInStandalone=true" "-Dunsup.packwiz.changeFlavors=true" -jar "unsup.jar" client
+        } else {
+            & $javaExe -jar "unsup.jar" client
+        }
         if ($LASTEXITCODE -eq 0) {
             [System.IO.File]::WriteAllText($StateFile, $dstFull + "`r`n", $Utf8NoBom)
-            Write-Host "✅ 同步完成！" -ForegroundColor Green
+            Write-Host (Get-Text "✅ 同步完成！" "✅ Sync completed!") -ForegroundColor Green
         } else {
-            Write-Host "❌ 同步發生錯誤（錯誤碼 $LASTEXITCODE）。" -ForegroundColor Red
+            Write-Host (Get-Text "❌ 同步發生錯誤（錯誤碼 $LASTEXITCODE）。" "❌ Sync failed (exit code $LASTEXITCODE).") -ForegroundColor Red
         }
     } finally {
         Pop-Location
@@ -670,22 +1804,22 @@ function Invoke-PackSync {
 function Invoke-AdjustRam {
     $ramGb = 16; $maxSafe = 13; $recGb = 6
     try {
-        $cs = Get-CimInstance Win32_ComputerSystem | Select-Object -First 1
+        $cs = Get-CimInstance -ClassName Win32_ComputerSystem | Select-Object -First 1
         if ($cs.TotalPhysicalMemory) { $ramGb = [int][Math]::Round([double]$cs.TotalPhysicalMemory / 1GB) }
-        $gpus = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join " "
+        $gpus = (Get-CimInstance -ClassName Win32_VideoController | ForEach-Object { $_.Name }) -join " "
         $isDed = $gpus.ToLowerInvariant() -match 'nvidia|geforce|rtx|gtx|radeon rx|radeon pro'
         $maxSafe = [int][Math]::Min(16, [Math]::Max(2, (if ($isDed) { $ramGb - 2 } else { $ramGb - 3 })))
         $recGb = if ($ramGb -eq 8 -and -not $isDed) { 3 } else { [int][Math]::Min($maxSafe, [Math]::Min(8, [Math]::Max(3, [Math]::Round($ramGb * 0.4)))) }
-    } catch {}
+    } catch { $null = $_ }
 
     Write-Host ""
-    Write-Host "請輸入新的遊戲記憶體大小（Enter 採用建議 ${recGb}G；支援如 5、5G、4096；範圍 2G–${maxSafe}G；輸入 q 不儲存離開）：" -ForegroundColor Cyan
+    Write-Host (Get-Text "請輸入新的遊戲記憶體大小（Enter 採用建議 ${recGb}G；支援如 5、5G、4096；範圍 2G–${maxSafe}G；q 取消）：" "Enter new game memory size (Enter=${recGb}G; e.g. 5, 5G, 4096; range 2G-${maxSafe}G; q=cancel):") -ForegroundColor Cyan
     $ramVal = $null
     while ($true) {
         $ans = Read-Host ">"
         if ($null -eq $ans) { return }
         $tr = $ans.Trim()
-        if ($tr -eq "q" -or $tr -eq "Q") { Write-Host "ℹ️  已取消，未修改任何設定。"; return }
+        if ($tr -eq "q" -or $tr -eq "Q") { Write-Host (Get-Text "ℹ️  已取消，未修改任何設定。" "ℹ️  Cancelled. No changes made."); return }
         if ($tr -eq "") { $ramVal = "${recGb}G"; break }
         $u = ($tr -replace '\s+', '').ToUpperInvariant()
         if ($u -match '^(\d+)M$' -and [int]$Matches[1] -ge 2048 -and [int]$Matches[1] -le ($maxSafe * 1024)) { $ramVal = "$($Matches[1])M"; break }
@@ -694,24 +1828,30 @@ function Invoke-AdjustRam {
             if ($n -gt 64 -and $n -ge 2048 -and $n -le ($maxSafe * 1024)) { $ramVal = "${n}M"; break }
             if ($n -ge 2 -and $n -le $maxSafe) { $ramVal = "${n}G"; break }
         }
-        Write-Host "⚠️  數值無效或超出安全範圍（2G–${maxSafe}G），請重試或輸入 q 離開。" -ForegroundColor Yellow
+        Write-Host (Get-Text "⚠️  數值無效或超出安全範圍（2G–${maxSafe}G），請重試或輸入 q 取消。" "⚠️  Invalid value (must be 2G-${maxSafe}G). Try again or enter q.") -ForegroundColor Yellow
     }
 
-    $meta = if (Test-Path -LiteralPath $MetaFile) { [System.IO.File]::ReadAllText($MetaFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json } else { [PSCustomObject]@{ kind = "standalone"; key = "JustinTse257MTR" } }
-    if (($meta.kind -eq "standalone" -or $meta.kind -eq "official") -and (Test-Path -LiteralPath $ProfPath)) {
-        $data = [System.IO.File]::ReadAllText($ProfPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-        $prof = $data.profiles.PSObject.Properties[$meta.key].Value
+    $meta = Read-MetaObject
+    $kind = if ($meta.kind) { [string]$meta.kind } else { "standalone" }
+    $key = if ($meta.key) { [string]$meta.key } else { "JustinTse257MTR" }
+    $cfgPath = if ($meta.PSObject.Properties.Name -contains "configPath" -and $meta.configPath) { [string]$meta.configPath } else { Join-Path $McDir "launcher_profiles.json" }
+
+    if (($kind -in @("standalone", "official", "sklauncher", "tlauncher")) -and (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        Copy-Item -LiteralPath $cfgPath -Destination "$cfgPath.bak" -Force
+        $data = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $prof = $data.profiles.PSObject.Properties[$key].Value
         if ($prof) {
             $cur = ([string]$prof.javaArgs).Trim()
             $cur = if ($cur -match '(?:^|\s)-Xmx\S+') { ($cur -replace '(?:^|\s)-Xmx\S+', " -Xmx$ramVal").Trim() } else { "$cur -Xmx$ramVal".Trim() }
             if ($cur -notmatch '-javaagent:') { $cur = "-javaagent:unsup.jar $cur".Trim() }
             $prof | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $cur -Force
-            [System.IO.File]::WriteAllText($ProfPath, ($data | ConvertTo-Json -Depth 20) + "`n", $Utf8NoBom)
-            Write-Host "✅ 已更新官方啟動器記憶體為 -Xmx$ramVal" -ForegroundColor Green
+            [System.IO.File]::WriteAllText($cfgPath, ($data | ConvertTo-Json -Depth 20) + "`n", $Utf8NoBom)
+            Write-Host (Get-Text "✅ 已將設定檔記憶體更新為 -Xmx$ramVal" "✅ Updated memory to -Xmx$ramVal") -ForegroundColor Green
         }
-    } elseif ($meta.kind -eq "prism") {
-        $cfg = Join-Path $meta.key "instance.cfg"
-        if (Test-Path -LiteralPath $cfg) {
+    } elseif ($kind -in @("prism", "multimc", "polymc", "freesm", "elyprism", "ultimmc")) {
+        $cfg = Join-Path $key "instance.cfg"
+        if (Test-Path -LiteralPath $cfg -PathType Leaf) {
+            Copy-Item -LiteralPath $cfg -Destination "$cfg.bak" -Force
             $lines = Get-Content -LiteralPath $cfg -Encoding UTF8
             $out = @(); $hasJvm = $false
             foreach ($ln in $lines) {
@@ -723,43 +1863,313 @@ function Invoke-AdjustRam {
             }
             if (-not $hasJvm) { $out += "JvmArgs=-javaagent:unsup.jar -Xmx$ramVal" }
             [System.IO.File]::WriteAllText($cfg, ($out -join "`n") + "`n", $Utf8NoBom)
-            Write-Host "✅ 已更新 Prism 實例記憶體為 -Xmx$ramVal" -ForegroundColor Green
+            Write-Host (Get-Text "✅ 已將實例記憶體更新為 -Xmx$ramVal" "✅ Updated instance memory to -Xmx$ramVal") -ForegroundColor Green
         }
     } else {
-        Write-Host "ℹ️  目前為手動資料夾模式，請於你的啟動器設定 -Xmx$ramVal。"
+        Write-Host (Get-Text "ℹ️  目前為通用安全模式，請於你的啟動器設定 -Xmx$ramVal。" "ℹ️  Universal mode: please set -Xmx$ramVal in your launcher.")
+    }
+    $meta | Add-Member -NotePropertyName "ram" -NotePropertyValue $ramVal -Force
+    Save-MetaObject -Obj $meta
+}
+
+# === [U] Safe Uninstall (4-Layer Guardrail + Graceful No-State Handling + Manager Retention Choice) ===
+function Invoke-SafeUninstall {
+    param([string]$TargetDir)
+    $dstFull = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\')
+
+    # Guardrail 1: Running launcher check (mandatory)
+    while ($true) {
+        $running = @(Get-RunningLauncher)
+        if ($running.Count -eq 0) { break }
+        $joined = $running -join ", "
+        Write-Host ""
+        Write-Host (Get-Text "⚠️  偵測到以下啟動器正在執行：$joined" "⚠️  Running launcher detected: $joined") -ForegroundColor Yellow
+        Write-Host (Get-Text "   安全移除前必須先完全關閉啟動器。" "   Please close it completely before uninstalling.") -ForegroundColor Yellow
+        $wAns = Read-Host (Get-Text "關閉後按 Enter 重新檢查，或輸入 q 取消移除" "Press Enter to re-check after closing, or type q to cancel")
+        if ($null -eq $wAns -or $wAns.Trim() -eq "q" -or $wAns.Trim() -eq "Q") {
+            Write-Host (Get-Text "ℹ️  已取消安全移除。" "ℹ️  Safe uninstall cancelled.")
+            return $false
+        }
+    }
+
+    # Guardrail 2: Strict allowlist from .unsup-state.json + path-traversal & ReparsePoint protection
+    $statePath = Join-Path $dstFull ".unsup-state.json"
+    $hasState = Test-Path -LiteralPath $statePath -PathType Leaf
+    $protectedTop = @("saves", "screenshots", "options.txt", "servers.dat", "shaderpacks", "logs", "crash-reports", "schematics", "journeymap", "xaero", "optionsof.txt", "optionsshaders.txt")
+    $safeFiles = @()
+    $blockedCount = 0
+
+    if ($hasState) {
+        $rawSet = New-Object System.Collections.Generic.HashSet[string]
+        try {
+            $stateData = [System.IO.File]::ReadAllText($statePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            $queue = New-Object System.Collections.Queue
+            $queue.Enqueue($stateData)
+            while ($queue.Count -gt 0) {
+                $cur = $queue.Dequeue()
+                if (-not $cur) { continue }
+                if ($cur.PSObject.Properties.Name -contains "packwiz" -and $cur.packwiz) {
+                    if ($cur.packwiz.PSObject.Properties.Name -contains "lastState" -and $cur.packwiz.lastState) {
+                        foreach ($p in $cur.packwiz.lastState.PSObject.Properties) { [void]$rawSet.Add([string]$p.Name) }
+                    }
+                    if ($cur.packwiz.PSObject.Properties.Name -contains "metafileFiles" -and $cur.packwiz.metafileFiles) {
+                        foreach ($p in $cur.packwiz.metafileFiles.PSObject.Properties) { [void]$rawSet.Add([string]$p.Value) }
+                    }
+                }
+                if ($cur.PSObject.Properties.Name -contains "mergeStates" -and $cur.mergeStates) {
+                    foreach ($ms in $cur.mergeStates.PSObject.Properties) { $queue.Enqueue($ms.Value) }
+                }
+            }
+        } catch { $null = $_ }
+
+        $rootPrefix = $dstFull + "\"
+        foreach ($raw in ($rawSet | Sort-Object)) {
+            $rel = ($raw -replace '\\', '/').Trim()
+            if (-not $rel -or $rel.StartsWith("/") -or $rel -match '^[A-Za-z]:' -or $rel -match '[\x00\r\n]') {
+                $blockedCount++; continue
+            }
+            $parts = @($rel.Split('/') | Where-Object { $_ -ne "" })
+            if ($parts.Count -eq 0 -or ($parts -contains ".") -or ($parts -contains "..")) {
+                $blockedCount++; continue
+            }
+            if ($protectedTop -contains $parts[0].ToLowerInvariant()) {
+                $blockedCount++; continue
+            }
+            $joined = Join-Path $dstFull ($parts -join "\")
+            $resolved = [System.IO.Path]::GetFullPath($joined)
+            if (-not $resolved.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $blockedCount++; continue
+            }
+            # Block symlinks / junction points on file or parent directories
+            $symBlocked = $false
+            $walk = $dstFull
+            foreach ($seg in $parts) {
+                $walk = Join-Path $walk $seg
+                if (Test-Path -LiteralPath $walk) {
+                    $attr = (Get-Item -LiteralPath $walk -Force).Attributes
+                    if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $symBlocked = $true; break
+                    }
+                }
+            }
+            if ($symBlocked) { $blockedCount++; continue }
+            if (Test-Path -LiteralPath $resolved -PathType Leaf) {
+                $safeFiles += [PSCustomObject]@{ Rel = ($parts -join "/"); Full = $resolved }
+            }
+        }
+    }
+
+    $modCnt = @($safeFiles | Where-Object { $_.Rel.StartsWith("mods/") }).Count
+    $rpCnt = @($safeFiles | Where-Object { $_.Rel.StartsWith("resourcepacks/") -or $_.Rel.StartsWith("config/paxi/resourcepacks/") }).Count
+    $otherCnt = $safeFiles.Count - $modCnt - $rpCnt
+
+    # Guardrail 3: Dry-run preview summary
+    Write-Host ""
+    Write-Host (Get-Text "=== 安全移除預覽（乾跑摘要） ===" "=== Safe Uninstall Preview (Dry-Run) ===") -ForegroundColor Cyan
+    Write-Host (Get-Text "目標實例目錄：$dstFull" "Target instance folder: $dstFull")
+    if (-not $hasState) {
+        Write-Host (Get-Text "• 尚無已同步的整合包檔案（未找到 .unsup-state.json），不會觸碰 mods/ 內任何檔案。" "• No synced modpack files yet (.unsup-state.json not found); nothing inside mods/ will be touched.")
+    } else {
+        Write-Host (Get-Text "• 白名單內將會刪除的整合包檔案：$modCnt 個模組、$rpCnt 個資源包、$otherCnt 個其他整合包檔案" "• Whitelisted synced files to remove: $modCnt mods, $rpCnt resource packs, $otherCnt other pack files")
+        if ($blockedCount -gt 0) {
+            Write-Host (Get-Text "• 安全護欄已攔截 $blockedCount 筆不安全或受保護路徑。" "• Safety guard blocked $blockedCount unsafe or protected path entries.") -ForegroundColor Yellow
+        }
+    }
+    Write-Host (Get-Text "• 將移除整合包核心檔：unsup.jar、unsup.ini、.unsup-state.json" "• Will remove pack core files: unsup.jar, unsup.ini, .unsup-state.json")
+    Write-Host (Get-Text "• 將先備份 .bak 再從啟動器設定檔移除 -javaagent:unsup.jar（若是獨立建立的 JustinTse257MTR 設定檔將一併移除該項目）" "• Will create a .bak backup before removing -javaagent:unsup.jar from launcher config (and remove standalone JustinTse257MTR profile if applicable)")
+    Write-Host (Get-Text "🛡️  絕對不會觸碰：世界存檔 (saves/)、截圖 (screenshots/)、按鍵與伺服器清單 (options.txt、servers.dat)、光影 (shaderpacks/) 及你的個人模組。" "🛡️  NEVER touched: worlds (saves/), screenshots, options.txt, servers.dat, shaderpacks, or your personal mods.") -ForegroundColor Green
+    Write-Host ""
+
+    # Guardrail 4: Typed UNINSTALL confirmation
+    $confirm = Read-Host (Get-Text "如確認執行，請完整輸入 UNINSTALL（直接按 Enter 取消）" "To confirm, type UNINSTALL exactly (press Enter to cancel)")
+    if ($confirm -cne "UNINSTALL") {
+        Write-Host (Get-Text "ℹ️  已取消安全移除，未改動任何檔案。" "ℹ️  Safe uninstall cancelled. No files were changed.")
+        return $false
+    }
+
+    $removedCnt = 0
+    foreach ($sf in $safeFiles) {
+        if (Test-Path -LiteralPath $sf.Full -PathType Leaf) {
+            Remove-Item -LiteralPath $sf.Full -Force -ErrorAction SilentlyContinue
+            $removedCnt++
+        }
+    }
+    foreach ($emptySub in @("config\paxi\resourcepacks", "config\paxi")) {
+        $p = Join-Path $dstFull $emptySub
+        if ((Test-Path -LiteralPath $p -PathType Container) -and (@(Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue).Count -eq 0)) {
+            Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($core in @("unsup.jar", "unsup.ini", ".unsup-state.json", ".unsup-state.json.bak", "JustinTse257MTR-1.19.4-Fabric.mrpack")) {
+        $cp = Join-Path $dstFull $core
+        if (Test-Path -LiteralPath $cp -PathType Leaf) { Remove-Item -LiteralPath $cp -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $dstFull.Equals([System.IO.Path]::GetFullPath($DefaultInstDir).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+        foreach ($core in @("unsup.jar", "unsup.ini")) {
+            $cp = Join-Path $DefaultInstDir $core
+            if (Test-Path -LiteralPath $cp -PathType Leaf) { Remove-Item -LiteralPath $cp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    # Backup .bak & strip -javaagent:unsup.jar
+    $meta = Read-MetaObject
+    $kind = if ($meta.kind) { [string]$meta.kind } else { "standalone" }
+    $key = if ($meta.key) { [string]$meta.key } else { "JustinTse257MTR" }
+    $cfgPath = if ($meta.PSObject.Properties.Name -contains "configPath" -and $meta.configPath) { [string]$meta.configPath } else { Join-Path $McDir "launcher_profiles.json" }
+
+    if (($kind -in @("standalone", "official", "sklauncher", "tlauncher")) -and (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        Copy-Item -LiteralPath $cfgPath -Destination "$cfgPath.bak" -Force
+        try {
+            $data = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($data -and $data.profiles -and ($data.profiles.PSObject.Properties.Name -contains $key)) {
+                if ($kind -eq "standalone" -and $key -eq "JustinTse257MTR") {
+                    $data.profiles.PSObject.Properties.Remove($key)
+                } else {
+                    $prof = $data.profiles.PSObject.Properties[$key].Value
+                    $cleaned = (([string]$prof.javaArgs) -replace '(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?=\s|$)', ' ') -replace '\s+', ' '
+                    $prof | Add-Member -NotePropertyName "javaArgs" -NotePropertyValue $cleaned.Trim() -Force
+                }
+                [System.IO.File]::WriteAllText($cfgPath, ($data | ConvertTo-Json -Depth 20) + "`n", $Utf8NoBom)
+                Write-Host (Get-Text "✅ 已備份 (.bak) 並清理啟動器設定檔：$cfgPath" "✅ Backed up & cleaned launcher config: $cfgPath") -ForegroundColor Green
+            }
+        } catch { $null = $_ }
+    } elseif ($kind -in @("prism", "multimc", "polymc", "freesm", "elyprism", "ultimmc")) {
+        $icfg = Join-Path $key "instance.cfg"
+        if (Test-Path -LiteralPath $icfg -PathType Leaf) {
+            Copy-Item -LiteralPath $icfg -Destination "$icfg.bak" -Force
+            $lines = Get-Content -LiteralPath $icfg -Encoding UTF8
+            $out = @()
+            foreach ($ln in $lines) {
+                if ($ln -like "JvmArgs=*") {
+                    $cleaned = ($ln.Substring(8) -replace '(?:^|\s)-javaagent:(?:"unsup\.jar"|unsup\.jar)(?=\s|$)', ' ') -replace '\s+', ' '
+                    $out += "JvmArgs=" + $cleaned.Trim()
+                } else { $out += $ln }
+            }
+            [System.IO.File]::WriteAllText($icfg, ($out -join "`n") + "`n", $Utf8NoBom)
+            Write-Host (Get-Text "✅ 已備份 (.bak) 並清理實例設定檔：$icfg" "✅ Backed up & cleaned instance config: $icfg") -ForegroundColor Green
+        }
+    }
+
+    Write-Host (Get-Text "✅ 已安全移除整合包檔案（共清除 $removedCnt 個白名單檔案）。" "✅ Modpack files safely removed ($removedCnt whitelisted files deleted).") -ForegroundColor Green
+    Write-Host ""
+    Write-Host (Get-Text "請問要如何處理桌面管理器？" "What would you like to do with the Desktop Manager?") -ForegroundColor Cyan
+    Write-Host (Get-Text "  [1] 保留桌面管理器（日後可一鍵重新安裝，直接按 Enter 預設）" "  [1] Keep Desktop Manager (allows one-click reinstall later, press Enter)") -ForegroundColor Green
+    Write-Host (Get-Text "  [2] 連同桌面管理器與桌面捷徑一併移除" "  [2] Also remove Desktop Manager and desktop shortcuts")
+    Write-Host ""
+    $keepAns = Read-Host (Get-Text "請選擇 [1/2，Enter 預設 1]" "Choice [1/2, Enter=1]")
+    if ($keepAns -and $keepAns.Trim() -eq "2") {
+        $desktopDir = [Environment]::GetFolderPath("Desktop")
+        if (-not $desktopDir) { $desktopDir = Join-Path $env:USERPROFILE "Desktop" }
+        $savedPath = if ($meta.PSObject.Properties.Name -contains "desktopShortcutPath") { [string]$meta.desktopShortcutPath } else { "" }
+        foreach ($sp in @($savedPath, (Join-Path $desktopDir "JustinTse257MTR 管理器.bat"), (Join-Path $desktopDir "JustinTse257MTR Manager.bat"))) {
+            if ($sp -and (Test-Path -LiteralPath $sp -PathType Leaf)) { Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue }
+        }
+        foreach ($f in @($StateFile, $MetaFile, $ManagerSelf)) {
+            if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+        }
+        Write-Host (Get-Text "✅ 已移除桌面管理器與桌面捷徑。感謝使用！" "✅ Removed Desktop Manager and shortcuts. Thank you!") -ForegroundColor Green
+        return $true
+    } else {
+        Write-Host (Get-Text "✅ 已保留桌面管理器，日後開啟即可一鍵重新安裝整合包。" "✅ Desktop Manager kept. Open it anytime to reinstall with one click.") -ForegroundColor Green
+        return $false
     }
 }
 
-$curTarget = Get-CurrentTarget
-Write-Host "=== JustinTse257MTR 管理器 (Windows) ===" -ForegroundColor Cyan
-Write-Host "目前目標資料夾：$curTarget"
-Write-Host ""
-Write-Host "  [1] 立即同步更新模組與資源包（預設，直接按 Enter）" -ForegroundColor Green
-Write-Host "  [2] 重新選擇可選模組（安全重設勾選紀錄，保留存檔與按鍵）"
-Write-Host "  [3] 調整遊戲記憶體 (RAM)"
-Write-Host "  [4] 切換或新增啟動器設定檔"
-Write-Host "  [q] 不儲存並離開"
-Write-Host ""
+# === Handoff to Main Installer (Primary Mirror -> Backup Mirror, release Mutex BEFORE spawning child) ===
+function Invoke-MainInstallerHandoff {
+    $tmpInstaller = Join-Path ([System.IO.Path]::GetTempPath()) "jtmtr-install-$PID.ps1"
+    $fetched = $false
+    foreach ($base in @($MirrorPrimary, $MirrorBackup)) {
+        try {
+            $resp = Invoke-WebRequest -Uri "$base/install-win.ps1" -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+            if ($resp.Content -and $resp.Content.Length -gt 0) {
+                [System.IO.File]::WriteAllText($tmpInstaller, $resp.Content, (New-Object System.Text.UTF8Encoding($true)))
+                $fetched = $true
+                break
+            }
+        } catch { $null = $_ }
+    }
+    if (-not $fetched) {
+        Write-Host (Get-Text "❌ 無法下載安裝程式（主站與備用站皆暫時無法連線），請稍後重試。" "❌ Failed to download the installer from both primary and backup URLs. Please retry later.") -ForegroundColor Red
+        return $false
+    }
 
+    # Release manager mutex BEFORE running installer so child process never collides with parent lock
+    Unlock-ManagerInstance
+    $prevLangEnv = $env:JTMTR_LANG
+    $env:JTMTR_LANG = $Script:LangCode
+    $exitOk = $false
+    try {
+        $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
+        & $psExe -NoProfile -ExecutionPolicy Bypass -File $tmpInstaller
+        $exitOk = ($LASTEXITCODE -eq 0)
+    } finally {
+        $env:JTMTR_LANG = $prevLangEnv
+        if (Test-Path -LiteralPath $tmpInstaller) { Remove-Item -LiteralPath $tmpInstaller -Force -ErrorAction SilentlyContinue }
+    }
+
+    if ($exitOk -and (Test-Path -LiteralPath $ManagerSelf -PathType Leaf)) {
+        # Reload updated manager script in the same console window and return $true to exit current loop
+        $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
+        & $psExe -NoProfile -ExecutionPolicy Bypass -File $ManagerSelf
+        return $true
+    }
+    $null = Lock-ManagerInstance
+    return $false
+}
+
+# === Manager Main Loop ===
 while ($true) {
-    $ch = Read-Host "請選擇操作 [1-4，Enter 預設 1，q 離開]"
-    if ($null -eq $ch) { break }
-    $tr = $ch.Trim()
-    if ($tr -eq "q" -or $tr -eq "Q") { Write-Host "ℹ️  已安全離開。"; break }
-    if ($tr -eq "" -or $tr -eq "1") { Invoke-PackSync -TargetDir $curTarget -ResetOptional $false; break }
-    if ($tr -eq "2") { Invoke-PackSync -TargetDir $curTarget -ResetOptional $true; break }
-    if ($tr -eq "3") { Invoke-AdjustRam; break }
-    if ($tr -eq "4") { irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex; break }
-    Write-Host "⚠️  無效選項「$tr」，請輸入 1、2、3、4 或 q 離開。" -ForegroundColor Yellow
+    $curTarget = Get-CurrentTarget
+    Write-Host ""
+    Write-Host (Get-Text "=== JustinTse257MTR 管理器 v$ScriptVersion (Windows) ===" "=== JustinTse257MTR Manager v$ScriptVersion (Windows) ===") -ForegroundColor Cyan
+    Write-Host (Get-Text "目前目標資料夾：$curTarget" "Current target folder: $curTarget")
+    Write-Host ""
+
+    if (Test-ModpackInstalled -TargetDir $curTarget) {
+        Write-Host (Get-Text "  [1] 立即同步更新模組與資源包（預設，直接按 Enter）" "  [1] Sync mods & resource packs now (Enter default)") -ForegroundColor Green
+        Write-Host (Get-Text "  [2] 重新選擇可選模組（保留狀態，取消勾選將自動移除舊檔）" "  [2] Change optional mods (cleanly removes deselected mods)")
+        Write-Host (Get-Text "  [3] 調整遊戲記憶體 (RAM)" "  [3] Adjust game memory (RAM)")
+        Write-Host (Get-Text "  [4] 切換或新增啟動器設定檔" "  [4] Switch or add launcher profile")
+        Write-Host (Get-Text "  [U] 安全移除本整合包" "  [U] Safely uninstall this modpack")
+        Write-Host (Get-Text "  [L] Switch to English" "  [L] 切換至繁體中文")
+        Write-Host (Get-Text "  [q] 離開" "  [q] Quit")
+        Write-Host ""
+
+        $ch = Read-Host (Get-Text "請選擇操作 [1-4/U/L/q，Enter 預設 1]" "Choose action [1-4/U/L/q, Enter=1]")
+        if ($null -eq $ch) { break }
+        $tr = $ch.Trim()
+        if ($tr -eq "q" -or $tr -eq "Q") { Write-Host (Get-Text "ℹ️  已安全離開。" "ℹ️  Exited safely."); break }
+        if ($tr -eq "" -or $tr -eq "1") { Invoke-PackSync -TargetDir $curTarget -ChangeFlavors $false; continue }
+        if ($tr -eq "2") { Invoke-PackSync -TargetDir $curTarget -ChangeFlavors $true; continue }
+        if ($tr -eq "3") { Invoke-AdjustRam; continue }
+        if ($tr -eq "4") { if (Invoke-MainInstallerHandoff) { break }; continue }
+        if ($tr -eq "u" -or $tr -eq "U") { if (Invoke-SafeUninstall -TargetDir $curTarget) { break }; continue }
+        if ($tr -eq "l" -or $tr -eq "L") { Switch-ManagerLanguage; continue }
+        Write-Host (Get-Text "⚠️  無效選項「$tr」。" "⚠️  Invalid choice '$tr'.") -ForegroundColor Yellow
+    } else {
+        Write-Host (Get-Text "ℹ️  目前目標資料夾尚未安裝本整合包。" "ℹ️  This modpack is not currently installed in the target folder.") -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host (Get-Text "  [1] 一鍵重新下載並安裝本整合包（預設，直接按 Enter）" "  [1] One-click download & reinstall this modpack (Enter default)") -ForegroundColor Green
+        Write-Host (Get-Text "  [L] Switch to English" "  [L] 切換至繁體中文")
+        Write-Host (Get-Text "  [q] 離開" "  [q] Quit")
+        Write-Host ""
+
+        $ch = Read-Host (Get-Text "請選擇操作 [1/L/q，Enter 預設 1]" "Choose action [1/L/q, Enter=1]")
+        if ($null -eq $ch) { break }
+        $tr = $ch.Trim()
+        if ($tr -eq "q" -or $tr -eq "Q") { Write-Host (Get-Text "ℹ️  已安全離開。" "ℹ️  Exited safely."); break }
+        if ($tr -eq "" -or $tr -eq "1") { if (Invoke-MainInstallerHandoff) { break }; continue }
+        if ($tr -eq "l" -or $tr -eq "L") { Switch-ManagerLanguage; continue }
+        Write-Host (Get-Text "⚠️  無效選項「$tr」。" "⚠️  Invalid choice '$tr'.") -ForegroundColor Yellow
+    }
+}
+
+} finally {
+    Unlock-ManagerInstance
 }
 '@
-Write-Utf8NoBom -Path $ManagerPs1 -Content (($ManagerTemplate -replace "`r?`n", "`r`n") + "`r`n")
-
-# 建立桌面捷徑：JustinTse257MTR 管理器.bat
-$DesktopDir = [Environment]::GetFolderPath("Desktop")
-if (-not $DesktopDir) { $DesktopDir = Join-Path $env:USERPROFILE "Desktop" }
-if (-not (Test-Path -LiteralPath $DesktopDir)) { New-Item -ItemType Directory -Force -Path $DesktopDir | Out-Null }
-$DesktopBat = Join-Path $DesktopDir "JustinTse257MTR 管理器.bat"
+Write-Utf8Bom -Path $ManagerPs1 -Content (($ManagerTemplate -replace "`r?`n", "`r`n") + "`r`n")
 
 $BatContent = @"
 @echo off
@@ -770,8 +2180,18 @@ pause
 $BatContent = ($BatContent -replace "`r?`n", "`r`n") + "`r`n"
 Write-Utf8NoBom -Path $DesktopBat -Content $BatContent
 
+if ($FabricWarn) {
+    Write-Host ""
+    Write-Host "⚠️  $FabricWarn" -ForegroundColor Yellow
+    Write-Host "   👉 https://fabricmc.net/use/installer/" -ForegroundColor Cyan
+}
+
 Write-Host ""
-Write-Host "✅ 全部設定完成！" -ForegroundColor Green
-Write-Host "   - 目標遊戲目錄：$DstFull"
-Write-Host "   - 記憶體配置：-Xmx$SelectedRam"
-Write-Host "   - 桌面管理器：雙擊桌面「JustinTse257MTR 管理器.bat」即可同步更新、重選可選模組、調整 RAM 或切換設定檔。"
+Write-Host (Get-Text "✅ 全部設定完成！" "✅ Setup complete!") -ForegroundColor Green
+Write-Host (Get-Text "   - 目標遊戲目錄：$DstFull" "   - Target directory: $DstFull")
+Write-Host (Get-Text "   - 記憶體配置：-Xmx$SelectedRam" "   - Memory allocation: -Xmx$SelectedRam")
+Write-Host (Get-Text "   - 桌面管理器：$DesktopBat" "   - Desktop Manager: $DesktopBat")
+
+} finally {
+    Unlock-InstallerInstance
+}

@@ -1057,13 +1057,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         fabricLoaderMin: "0.18.4",
         mtrVersion: "3.2.2-hotfix-1",
         macInstallCmd: macVisible
-          ? "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-mac.sh | bash"
+          ? "curl -fsSL https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/install-mac.sh | bash"
           : "",
         winInstallCmd: winVisible
-          ? "irm https://justintse257.github.io/JustinTse257MTR/install-win.ps1 | iex"
+          ? "irm https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/install-win.ps1 | iex"
           : "",
         linuxInstallCmd: linuxVisible
-          ? "curl -fsSL https://justintse257.github.io/JustinTse257MTR/install-linux.sh | bash"
+          ? "curl -fsSL https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/install-linux.sh | bash"
           : "",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
         repoUrl: `https://github.com/${owner}/${repo}`,

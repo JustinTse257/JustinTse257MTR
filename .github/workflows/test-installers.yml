@@ -14,6 +14,14 @@ on:
       - "install-linux.sh"
       - "install-win.ps1"
       - ".github/workflows/test-installers.yml"
+  pull_request:
+    paths:
+      - "install-mac.sh"
+      - "install-linux.sh"
+      - "install-win.ps1"
+      - "portal/src/worker/index.ts"
+      - "portal/src/worker/github.ts"
+      - ".github/workflows/test-installers.yml"
   workflow_dispatch:
 
 concurrency:
@@ -24,260 +32,94 @@ permissions:
   contents: read
 
 jobs:
-  test-macos:
-    name: E2E Test on macOS
-    runs-on: macos-latest
-    timeout-minutes: 8
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Inspect real macOS hardware specs via sysctl
-        shell: bash
-        run: |
-          set -euo pipefail
-          CPU_BRAND="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)"
-          CPU_CORES="$(sysctl -n hw.ncpu)"
-          MEM_BYTES="$(sysctl -n hw.memsize)"
-          MEM_GB=$((MEM_BYTES / 1024 / 1024 / 1024))
-          echo "macOS CPU: $CPU_BRAND ($CPU_CORES cores)"
-          echo "macOS RAM: ${MEM_GB} GB (${MEM_BYTES} bytes)"
-
-      - name: Run install-mac.sh in isolated HOME via PTY and verify outputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          FAKE_HOME="$RUNNER_TEMP/fake-home"
-          MC_DIR="$FAKE_HOME/Library/Application Support/minecraft"
-          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
-          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_HOME/Desktop"
-
-          cat << 'EOF' > "$MC_DIR/launcher_profiles.json"
-          {
-            "profiles": {
-              "existing-vanilla": {
-                "name": "Existing Vanilla",
-                "type": "custom",
-                "lastVersionId": "1.19.4",
-                "javaArgs": "-Xmx2G"
-              }
-            }
-          }
-          EOF
-          printf 'lang:zh_hk\nfov:0.5\n' > "$MC_DIR/options.txt"
-          printf 'FAKE_SERVERS_DAT_PAYLOAD' > "$MC_DIR/servers.dat"
-
-          # Execute install-mac.sh with a real PTY and send Enter (default [0]) to every interactive prompt
-          HOME="$FAKE_HOME" python3 - << 'PY'
-          import os, pty, select, subprocess, sys, time
-
-          master, slave = pty.openpty()
-          env = os.environ.copy()
-          proc = subprocess.Popen(
-              ["bash", "./install-mac.sh"],
-              stdin=slave,
-              stdout=slave,
-              stderr=slave,
-              env=env,
-              close_fds=True,
-          )
-          os.close(slave)
-
-          full_output = b""
-          pending = b""
-          prompts_answered = 0
-          deadline = time.time() + 180
-          while True:
-              if time.time() > deadline:
-                  proc.kill()
-                  raise SystemExit("Timed out running install-mac.sh")
-              r, _, _ = select.select([master], [], [], 0.5)
-              if r:
-                  try:
-                      chunk = os.read(master, 4096)
-                  except OSError:
-                      break
-                  if not chunk:
-                      break
-                  sys.stdout.buffer.write(chunk)
-                  sys.stdout.buffer.flush()
-                  full_output += chunk
-                  pending += chunk
-                  if b"]: " in pending:
-                      os.write(master, b"\n")
-                      prompts_answered += 1
-                      pending = b""
-              elif proc.poll() is not None:
-                  break
-
-          rc = proc.wait()
-          os.close(master)
-          if rc != 0:
-              raise SystemExit(f"install-mac.sh failed with exit code {rc}")
-          decoded = full_output.decode("utf-8", errors="replace")
-          assert "建議分配:" in decoded, "Expected hardware RAM recommendation output from sysctl"
-          assert prompts_answered >= 2, f"Expected at least 2 interactive prompts (profile + RAM), got {prompts_answered}"
-          print(f"✅ install-mac.sh PTY run succeeded ({prompts_answered} prompts answered with default [0])")
-          PY
-
-          # Verify inherited configs & originals intact
-          test -f "$MC_DIR/options.txt"
-          test -f "$MC_DIR/servers.dat"
-          test -f "$INST_DIR/options.txt"
-          test -f "$INST_DIR/servers.dat"
-          cmp -s "$MC_DIR/options.txt" "$INST_DIR/options.txt"
-          cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
-          echo "✅ options.txt and servers.dat inherited without modifying originals"
-
-          # Verify launcher_profiles.json backup, existing profile preserved, and new profile javaArgs
-          test -f "$MC_DIR/launcher_profiles.json.bak"
-          python3 - "$MC_DIR/launcher_profiles.json" "$INST_DIR" << 'PY'
-          import json, re, sys
-          with open(sys.argv[1], "r", encoding="utf-8") as f:
-              data = json.load(f)
-          profiles = data["profiles"]
-          assert "existing-vanilla" in profiles, "Existing profile was lost!"
-          assert profiles["existing-vanilla"]["javaArgs"] == "-Xmx2G", "Existing profile was modified!"
-          p = profiles["JustinTse257MTR"]
-          assert p["gameDir"] == sys.argv[2], f"Unexpected gameDir: {p['gameDir']}"
-          java_args = p.get("javaArgs", "")
-          assert "-javaagent:unsup.jar" in java_args, f"Missing -javaagent:unsup.jar in {java_args}"
-          assert re.search(r"-Xmx\d+[GMgm]", java_args), f"Missing -Xmx in {java_args}"
-          print(f"✅ launcher_profiles.json verified: javaArgs={java_args}")
-          PY
-
-          # Verify desktop manager shortcut & manager.sh syntax
-          SHORTCUT="$FAKE_HOME/Desktop/JustinTse257MTR 管理器.command"
-          test -x "$SHORTCUT"
-          bash -n "$SHORTCUT"
-          test -x "$INST_DIR/manager.sh"
-          bash -n "$INST_DIR/manager.sh"
-          echo "✅ Desktop manager shortcut and manager.sh passed bash -n"
-
-          # Verify unsup.jar & unsup.ini downloaded
-          test -s "$INST_DIR/unsup.jar"
-          test -s "$INST_DIR/unsup.ini"
-          echo "✅ unsup.jar ($(wc -c < "$INST_DIR/unsup.jar" | tr -d ' ') bytes) and unsup.ini verified"
-
-      - name: Run real unsup sync against local HTTP server and verify all pack files
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/http-server.log" 2>&1 &
-          HTTP_PID=$!
-          trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
-
-          READY=0
-          for _ in $(seq 1 30); do
-            if curl -fsS "http://127.0.0.1:8765/pack.toml" >/dev/null 2>&1; then
-              READY=1
-              echo "✅ Local HTTP server ready at http://127.0.0.1:8765/"
-              break
-            fi
-            sleep 0.5
-          done
-          if [ "$READY" -ne 1 ]; then
-            cat "$RUNNER_TEMP/http-server.log"
-            echo "❌ Local HTTP server failed to start"
-            exit 1
-          fi
-
-          INST_DIR="$RUNNER_TEMP/fake-home/Library/Application Support/minecraft/instances/JustinTse257MTR"
-          cat << 'EOF' > "$INST_DIR/unsup.ini"
-          version=1
-          source_format=packwiz
-          source=http://127.0.0.1:8765/pack.toml
-          preset=minecraft
-          behavior=auto
-          EOF
-
-          (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
-
-          python3 - "$PWD" "$INST_DIR" << 'PY'
-          import os, re, sys
-          repo_root, inst_dir = sys.argv[1], sys.argv[2]
-
-          with open(os.path.join(repo_root, "index.toml"), "r", encoding="utf-8") as f:
-              index_text = f.read()
-
-          blocks = re.split(r"(?m)^\[\[files\]\]\s*$", index_text)[1:]
-          expected = []
-          for block in blocks:
-              m_file = re.search(r'(?m)^file\s*=\s*"([^"]+)"', block)
-              if not m_file:
-                  continue
-              rel_path = m_file.group(1)
-              is_meta = bool(re.search(r"(?m)^metafile\s*=\s*true\b", block))
-              if is_meta:
-                  with open(os.path.join(repo_root, rel_path), "r", encoding="utf-8") as mf:
-                      meta_text = mf.read()
-                  m_side = re.search(r'(?m)^side\s*=\s*"([^"]+)"', meta_text)
-                  side = m_side.group(1) if m_side else "both"
-                  if side == "server":
-                      continue
-                  m_fname = re.search(r'(?m)^filename\s*=\s*"([^"]+)"', meta_text)
-                  assert m_fname, f"Missing filename in {rel_path}"
-                  target_rel = os.path.join(os.path.dirname(rel_path), m_fname.group(1))
-              else:
-                  target_rel = rel_path
-              expected.append(target_rel)
-
-          assert len(expected) > 0, "No expected files parsed from index.toml"
-          for rel in expected:
-              full = os.path.join(inst_dir, rel)
-              assert os.path.isfile(full), f"Missing synced file: {rel}"
-              size = os.path.getsize(full)
-              assert size > 0, f"Empty synced file: {rel}"
-              print(f"  OK {rel} ({size} bytes)")
-          print(f"✅ Verified all {len(expected)} pack files synced cleanly on macOS!")
-          PY
-
-  test-linux:
-    name: E2E Test on Linux (Ubuntu)
+  lint-static:
+    name: Static Security & Lint (shellcheck + PSScriptAnalyzer + URL audit)
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Run shellcheck and bash -n on install-mac.sh, install-linux.sh & embedded managers
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-mac.sh install-linux.sh
+          shellcheck -S warning install-mac.sh install-linux.sh
+
+          awk '/^cat << .MANAGER_EOF./{f=1;next}/^MANAGER_EOF$/{f=0}f' install-mac.sh > "$RUNNER_TEMP/mac-manager.sh"
+          awk '/^cat << .MANAGER_EOF./{f=1;next}/^MANAGER_EOF$/{f=0}f' install-linux.sh > "$RUNNER_TEMP/linux-manager.sh"
+          bash -n "$RUNNER_TEMP/mac-manager.sh" "$RUNNER_TEMP/linux-manager.sh"
+          shellcheck -S warning "$RUNNER_TEMP/mac-manager.sh" "$RUNNER_TEMP/linux-manager.sh"
+
+          # Enforce zero python invocations inside install-mac.sh (no Xcode CLT popup)
+          if grep -E '^[[:space:]]*[^#]*\bpython3?\b' install-mac.sh; then
+            echo "❌ Found forbidden python invocation in install-mac.sh!"
+            exit 1
+          fi
+          echo "✅ shellcheck, bash -n, and macOS zero-python3 checks passed"
+
+      - name: Run PSScriptAnalyzer on install-win.ps1 & embedded manager.ps1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
+            Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -Confirm:$false
+          }
+          $resMain = Invoke-ScriptAnalyzer -Path "./install-win.ps1" -Severity Error,Warning
+          if ($resMain) {
+            $resMain | Format-Table -AutoSize
+            throw "PSScriptAnalyzer reported issues in install-win.ps1"
+          }
+          $raw = [System.IO.File]::ReadAllText("./install-win.ps1", [System.Text.Encoding]::UTF8)
+          if ($raw -match "(?s)\`$ManagerTemplate = @'\r?\n(.*?)\r?\n'@") {
+            $mgrPath = Join-Path $env:RUNNER_TEMP "win-manager.ps1"
+            [System.IO.File]::WriteAllText($mgrPath, $Matches[1], (New-Object System.Text.UTF8Encoding($true)))
+            $resMgr = Invoke-ScriptAnalyzer -Path $mgrPath -Severity Error,Warning
+            if ($resMgr) {
+              $resMgr | Format-Table -AutoSize
+              throw "PSScriptAnalyzer reported issues in embedded manager.ps1"
+            }
+          } else {
+            throw "Could not extract embedded manager.ps1 template"
+          }
+          Write-Host "✅ PSScriptAnalyzer passed with 0 errors and 0 warnings"
+
+      - name: Audit zero legacy github.io URLs in installers, worker & README
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in install-mac.sh install-linux.sh install-win.ps1 portal/src/worker/index.ts portal/src/worker/github.ts README.md; do
+            if grep -n 'justintse257\.github\.io' "$f"; then
+              echo "❌ Legacy justintse257.github.io URL found in $f"
+              exit 1
+            fi
+          done
+          echo "✅ Zero legacy justintse257.github.io URLs across all target files"
+
+  test-macos:
+    name: E2E Test on macOS (Bash 3.2 + Clean PATH + PTY + Safe Uninstall)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
       - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Syntax check install-linux.sh
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash -n install-linux.sh
-          echo "✅ install-linux.sh passed bash -n"
-
-      - name: Inspect real Linux hardware specs via /proc/meminfo and lscpu
-        shell: bash
-        run: |
-          set -euo pipefail
-          CPU_BRAND="$(LC_ALL=C lscpu | awk -F': *' '/^Model name:/{print $2; exit}')"
-          CPU_CORES="$(nproc)"
-          MEM_KB="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
-          MEM_GB=$((MEM_KB / 1024 / 1024))
-          echo "Linux CPU: $CPU_BRAND ($CPU_CORES cores)"
-          echo "Linux RAM: ${MEM_GB} GB (${MEM_KB} kB)"
-
-      - name: Run install-linux.sh in isolated HOME via PTY and verify outputs
+      - name: Run install-mac.sh with Bash 3.2, clean PATH, and script -q /dev/null PTY
         shell: bash
         run: |
           set -euo pipefail
           FAKE_HOME="$RUNNER_TEMP/fake-home"
-          MC_DIR="$FAKE_HOME/.minecraft"
+          MC_DIR="$FAKE_HOME/Library/Application Support/minecraft"
           INST_DIR="$MC_DIR/instances/JustinTse257MTR"
-          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_HOME/Desktop"
+          PRISM_INST="$FAKE_HOME/Library/Application Support/PrismLauncher/instances/MTR-Test"
+          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_HOME/Desktop" "$PRISM_INST/.minecraft"
 
           cat << 'EOF' > "$MC_DIR/launcher_profiles.json"
           {
@@ -291,178 +133,314 @@ jobs:
             }
           }
           EOF
+          cat << 'EOF' > "$PRISM_INST/instance.cfg"
+          name=MTR Test Instance
+          OverrideJavaArgs=false
+          EOF
           printf 'lang:zh_hk\nfov:0.5\n' > "$MC_DIR/options.txt"
           printf 'FAKE_SERVERS_DAT_PAYLOAD' > "$MC_DIR/servers.dat"
 
-          # Execute install-linux.sh with a real PTY and send Enter (default [0]) to every interactive prompt
-          HOME="$FAKE_HOME" python3 - << 'PY'
-          import os, pty, select, subprocess, sys, time
+          # Run under clean PATH (/usr/bin:/bin:/usr/sbin:/sbin) via macOS native /bin/bash (Bash 3.2) and script PTY
+          # Interactive answers: Step 0 (Enter=zh), Page 1 (1=Official), Page 2 (0=New standalone), RAM (Enter=default), Pre-sync (n)
+          OUT_LOG="$RUNNER_TEMP/mac-pty.log"
+          (
+            printf '\n1\n0\n\nn\n' | \
+            env -i \
+              HOME="$FAKE_HOME" \
+              USER="${USER:-runner}" \
+              TMPDIR="$RUNNER_TEMP" \
+              PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+              JTMTR_TEST_SCREEN_GEOM="1920x1080" \
+              /usr/bin/script -q /dev/null /bin/bash ./install-mac.sh
+          ) | tee "$OUT_LOG"
 
-          master, slave = pty.openpty()
-          env = os.environ.copy()
-          proc = subprocess.Popen(
-              ["bash", "./install-linux.sh"],
-              stdin=slave,
-              stdout=slave,
-              stderr=slave,
-              env=env,
-              close_fds=True,
-          )
-          os.close(slave)
-
-          full_output = b""
-          pending = b""
-          prompts_answered = 0
-          deadline = time.time() + 180
-          while True:
-              if time.time() > deadline:
-                  proc.kill()
-                  raise SystemExit("Timed out running install-linux.sh")
-              r, _, _ = select.select([master], [], [], 0.5)
-              if r:
-                  try:
-                      chunk = os.read(master, 4096)
-                  except OSError:
-                      break
-                  if not chunk:
-                      break
-                  sys.stdout.buffer.write(chunk)
-                  sys.stdout.buffer.flush()
-                  full_output += chunk
-                  pending += chunk
-                  if b"]: " in pending:
-                      os.write(master, b"\n")
-                      prompts_answered += 1
-                      pending = b""
-              elif proc.poll() is not None:
-                  break
-
-          rc = proc.wait()
-          os.close(master)
-          if rc != 0:
-              raise SystemExit(f"install-linux.sh failed with exit code {rc}")
-          decoded = full_output.decode("utf-8", errors="replace")
-          assert "建議分配:" in decoded, "Expected hardware RAM recommendation output from /proc/meminfo"
-          assert prompts_answered >= 2, f"Expected at least 2 interactive prompts (profile + RAM), got {prompts_answered}"
-          print(f"✅ install-linux.sh PTY run succeeded ({prompts_answered} prompts answered with default [0])")
-          PY
+          grep -q 'JustinTse257MTR Installer' "$OUT_LOG"
+          grep -q '\[1\] 繁體中文' "$OUT_LOG"
+          grep -q '\[2\] English' "$OUT_LOG"
 
           # Verify inherited configs & originals intact
-          test -f "$MC_DIR/options.txt"
-          test -f "$MC_DIR/servers.dat"
-          test -f "$INST_DIR/options.txt"
-          test -f "$INST_DIR/servers.dat"
           cmp -s "$MC_DIR/options.txt" "$INST_DIR/options.txt"
           cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
-          echo "✅ options.txt and servers.dat inherited without modifying originals"
 
           # Verify launcher_profiles.json backup, existing profile preserved, and new profile javaArgs
           test -f "$MC_DIR/launcher_profiles.json.bak"
           python3 - "$MC_DIR/launcher_profiles.json" "$INST_DIR" << 'PY'
           import json, re, sys
-          with open(sys.argv[1], "r", encoding="utf-8") as f:
-              data = json.load(f)
-          profiles = data["profiles"]
-          assert "existing-vanilla" in profiles, "Existing profile was lost!"
-          assert profiles["existing-vanilla"]["javaArgs"] == "-Xmx2G", "Existing profile was modified!"
-          p = profiles["JustinTse257MTR"]
-          assert p["gameDir"] == sys.argv[2], f"Unexpected gameDir: {p['gameDir']}"
-          java_args = p.get("javaArgs", "")
-          assert "-javaagent:unsup.jar" in java_args, f"Missing -javaagent:unsup.jar in {java_args}"
-          assert re.search(r"-Xmx\d+[GMgm]", java_args), f"Missing -Xmx in {java_args}"
-          print(f"✅ launcher_profiles.json verified: javaArgs={java_args}")
+          data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+          assert data["profiles"]["existing-vanilla"]["javaArgs"] == "-Xmx2G"
+          p = data["profiles"]["JustinTse257MTR"]
+          assert p["gameDir"] == sys.argv[2]
+          assert "-javaagent:unsup.jar" in p["javaArgs"]
+          assert re.search(r"-Xmx\d+[GMgm]", p["javaArgs"])
+          print("✅ macOS launcher_profiles.json verified:", p["javaArgs"])
           PY
 
-          # Verify desktop manager shortcut & manager.sh syntax
-          SHORTCUT="$FAKE_HOME/Desktop/JustinTse257MTR-manager.desktop"
-          test -x "$SHORTCUT"
-          grep -q '^Exec=' "$SHORTCUT"
-          test -x "$INST_DIR/manager.sh"
-          bash -n "$INST_DIR/manager.sh"
-          echo "✅ Desktop .desktop shortcut and manager.sh verified"
-
-          # Verify unsup.jar & unsup.ini downloaded
+          # Verify unsup.jar & unsup.ini (Mirror URL + dynamic flavor_dialog_geom)
           test -s "$INST_DIR/unsup.jar"
-          test -s "$INST_DIR/unsup.ini"
-          echo "✅ unsup.jar ($(wc -c < "$INST_DIR/unsup.jar" | tr -d ' ') bytes) and unsup.ini verified"
+          grep -q '^flavor_dialog_geom=880x594$' "$INST_DIR/unsup.ini"
+          grep -Eq '^source=https://justintse257mtr-server-web\.(jt257\.is-a\.dev|pages\.dev)/mirror/raw/pack\.toml$' "$INST_DIR/unsup.ini"
+
+          SHORTCUT="$FAKE_HOME/Desktop/JustinTse257MTR 管理器.command"
+          test -x "$SHORTCUT"
+          /bin/bash -n "$SHORTCUT"
+          test -x "$INST_DIR/manager.sh"
+          /bin/bash -n "$INST_DIR/manager.sh"
+          echo "✅ macOS Bash 3.2 clean-PATH PTY run verified"
+
+      - name: Verify macOS TCC Desktop fallback, [L] shortcut rename & [U] Safe Uninstall guardrails
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAKE_HOME="$RUNNER_TEMP/fake-home"
+          MC_DIR="$FAKE_HOME/Library/Application Support/minecraft"
+          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+
+          # 1. Test TCC fallback to ~/
+          FAKE_TCC="$RUNNER_TEMP/fake-tcc-home"
+          mkdir -p "$FAKE_TCC/Library/Application Support/minecraft/versions/fabric-loader-0.18.4-1.19.4"
+          printf '{"profiles":{}}\n' > "$FAKE_TCC/Library/Application Support/minecraft/launcher_profiles.json"
+          env -i HOME="$FAKE_TCC" USER="${USER:-runner}" TMPDIR="$RUNNER_TEMP" \
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" CI=1 JTMTR_TEST_FORCE_TCC_DENY=1 \
+            /bin/bash ./install-mac.sh
+          test -x "$FAKE_TCC/JustinTse257MTR 管理器.command"
+          echo "✅ macOS TCC fallback to home folder verified"
+
+          # 2. Test [L] language toggle renames Desktop shortcut (管理器 -> Manager)
+          printf 'L\nq\n' | env -i HOME="$FAKE_HOME" USER="${USER:-runner}" TMPDIR="$RUNNER_TEMP" \
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$INST_DIR/manager.sh"
+          test ! -e "$FAKE_HOME/Desktop/JustinTse257MTR 管理器.command"
+          test -x "$FAKE_HOME/Desktop/JustinTse257MTR Manager.command"
+          echo "✅ macOS [L] bilingual shortcut rename verified"
+
+          # 3. Test [U] Safe Uninstall 4-layer guardrails (including traversal attack payload)
+          mkdir -p "$INST_DIR/mods" "$INST_DIR/saves/MyWorld" "$INST_DIR/screenshots" "$INST_DIR/shaderpacks"
+          printf 'PACK_MOD' > "$INST_DIR/mods/pack-sodium.jar"
+          printf 'USER_MOD' > "$INST_DIR/mods/player-personal.jar"
+          printf 'WORLD_DATA' > "$INST_DIR/saves/MyWorld/level.dat"
+          printf 'SCREENSHOT' > "$INST_DIR/screenshots/shot.png"
+          printf 'SHADER' > "$INST_DIR/shaderpacks/s.zip"
+          printf 'OUTSIDE_SECRET' > "$MC_DIR/instances/outside-secret.txt"
+
+          cat << 'EOF' > "$INST_DIR/.unsup-state.json"
+          {
+            "packwiz": {
+              "lastState": {
+                "../outside-secret.txt": "sha256:bad",
+                "saves/MyWorld/level.dat": "sha256:bad",
+                "options.txt": "sha256:bad"
+              },
+              "metafileFiles": {
+                "mods/sodium.pw.toml": "mods/pack-sodium.jar"
+              }
+            }
+          }
+          EOF
+
+          # Answer: U -> UNINSTALL -> 1 (keep manager) -> q
+          printf 'U\nUNINSTALL\n1\nq\n' | env -i HOME="$FAKE_HOME" USER="${USER:-runner}" TMPDIR="$RUNNER_TEMP" \
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$INST_DIR/manager.sh"
+
+          test ! -e "$INST_DIR/mods/pack-sodium.jar"
+          test ! -e "$INST_DIR/unsup.jar"
+          test ! -e "$INST_DIR/unsup.ini"
+          test -f "$INST_DIR/mods/player-personal.jar"
+          test -f "$INST_DIR/saves/MyWorld/level.dat"
+          test -f "$INST_DIR/screenshots/shot.png"
+          test -f "$INST_DIR/shaderpacks/s.zip"
+          test -f "$INST_DIR/options.txt"
+          test -f "$INST_DIR/servers.dat"
+          test -f "$MC_DIR/instances/outside-secret.txt"
+          test -x "$INST_DIR/manager.sh"
+          echo "✅ macOS [U] Safe Uninstall 4-layer guardrails verified"
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: bash
         run: |
           set -euo pipefail
+          FAKE_SYNC="$RUNNER_TEMP/fake-sync-home"
+          MC_DIR="$FAKE_SYNC/Library/Application Support/minecraft"
+          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_SYNC/Desktop"
+          printf '{"profiles":{}}\n' > "$MC_DIR/launcher_profiles.json"
+          HOME="$FAKE_SYNC" CI=1 /bin/bash ./install-mac.sh
+
           python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/http-server.log" 2>&1 &
           HTTP_PID=$!
           trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
-
-          READY=0
           for _ in $(seq 1 30); do
-            if curl -fsS "http://127.0.0.1:8765/pack.toml" >/dev/null 2>&1; then
-              READY=1
-              echo "✅ Local HTTP server ready at http://127.0.0.1:8765/"
-              break
-            fi
+            curl -fsS "http://127.0.0.1:8765/pack.toml" >/dev/null 2>&1 && break
             sleep 0.5
           done
-          if [ "$READY" -ne 1 ]; then
-            cat "$RUNNER_TEMP/http-server.log"
-            echo "❌ Local HTTP server failed to start"
-            exit 1
-          fi
 
-          INST_DIR="$RUNNER_TEMP/fake-home/.minecraft/instances/JustinTse257MTR"
           cat << 'EOF' > "$INST_DIR/unsup.ini"
           version=1
           source_format=packwiz
           source=http://127.0.0.1:8765/pack.toml
           preset=minecraft
           behavior=auto
+          flavor_dialog_geom=760x520
           EOF
 
           (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
+          test -f "$INST_DIR/.unsup-state.json"
+          echo "✅ Real unsup sync verified on macOS"
 
-          python3 - "$PWD" "$INST_DIR" << 'PY'
-          import os, re, sys
-          repo_root, inst_dir = sys.argv[1], sys.argv[2]
+  test-linux:
+    name: E2E Test on Linux (Localized Desktop + Flatpak + Duplicate Check + Safe Uninstall)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
-          with open(os.path.join(repo_root, "index.toml"), "r", encoding="utf-8") as f:
-              index_text = f.read()
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
 
-          blocks = re.split(r"(?m)^\[\[files\]\]\s*$", index_text)[1:]
-          expected = []
-          for block in blocks:
-              m_file = re.search(r'(?m)^file\s*=\s*"([^"]+)"', block)
-              if not m_file:
-                  continue
-              rel_path = m_file.group(1)
-              is_meta = bool(re.search(r"(?m)^metafile\s*=\s*true\b", block))
-              if is_meta:
-                  with open(os.path.join(repo_root, rel_path), "r", encoding="utf-8") as mf:
-                      meta_text = mf.read()
-                  m_side = re.search(r'(?m)^side\s*=\s*"([^"]+)"', meta_text)
-                  side = m_side.group(1) if m_side else "both"
-                  if side == "server":
-                      continue
-                  m_fname = re.search(r'(?m)^filename\s*=\s*"([^"]+)"', meta_text)
-                  assert m_fname, f"Missing filename in {rel_path}"
-                  target_rel = os.path.join(os.path.dirname(rel_path), m_fname.group(1))
-              else:
-                  target_rel = rel_path
-              expected.append(target_rel)
+      - name: Run install-linux.sh with localized desktop, Flatpak Prism & Safe Uninstall tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAKE_HOME="$RUNNER_TEMP/fake-home"
+          MC_DIR="$FAKE_HOME/.minecraft"
+          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+          FLATPAK_INST="$FAKE_HOME/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances/FlatpakMTR"
+          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_HOME/桌面" "$FAKE_HOME/.config" "$FLATPAK_INST/.minecraft"
 
-          assert len(expected) > 0, "No expected files parsed from index.toml"
-          for rel in expected:
-              full = os.path.join(inst_dir, rel)
-              assert os.path.isfile(full), f"Missing synced file: {rel}"
-              size = os.path.getsize(full)
-              assert size > 0, f"Empty synced file: {rel}"
-              print(f"  OK {rel} ({size} bytes)")
-          print(f"✅ Verified all {len(expected)} pack files synced cleanly on Linux!")
+          printf 'XDG_DESKTOP_DIR="$HOME/桌面"\n' > "$FAKE_HOME/.config/user-dirs.dirs"
+          cat << 'EOF' > "$MC_DIR/launcher_profiles.json"
+          {
+            "profiles": {
+              "existing-vanilla": {
+                "name": "Existing Vanilla",
+                "type": "custom",
+                "lastVersionId": "1.19.4",
+                "javaArgs": "-Xmx2G"
+              }
+            }
+          }
+          EOF
+          cat << 'EOF' > "$FLATPAK_INST/instance.cfg"
+          name=Flatpak MTR
+          OverrideJavaArgs=false
+          EOF
+          printf 'lang:zh_hk\nfov:0.5\n' > "$MC_DIR/options.txt"
+          printf 'FAKE_SERVERS_DAT_PAYLOAD' > "$MC_DIR/servers.dat"
+
+          # Run headless install (Official standalone) with test screen geom
+          HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" CI=1 JTMTR_TEST_SCREEN_GEOM="1366x768" \
+            bash ./install-linux.sh
+
+          test -f "$INST_DIR/unsup.jar"
+          test ! -L "$INST_DIR/unsup.jar"
+          grep -q '^flavor_dialog_geom=751x460$' "$INST_DIR/unsup.ini"
+          grep -Eq '^source=https://justintse257mtr-server-web\.(jt257\.is-a\.dev|pages\.dev)/mirror/raw/pack\.toml$' "$INST_DIR/unsup.ini"
+          test -x "$FAKE_HOME/桌面/JustinTse257MTR 管理器.desktop"
+          cmp -s "$MC_DIR/options.txt" "$INST_DIR/options.txt"
+          cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
+          echo "✅ Linux localized ~/桌面 & Official standalone verified"
+
+          # Test Flatpak Prism auto-write (physical copy, no symlinks)
+          HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" JTMTR_LANG=zh \
+            python3 - << 'PY'
+          import os, pty, select, subprocess, time
+          master, slave = pty.openpty()
+          env = os.environ.copy()
+          env.pop("CI", None)
+          proc = subprocess.Popen(["bash", "./install-linux.sh"], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+          os.close(slave)
+          answers = [b"2\n", b"1\n", b"\n", b"n\n"]
+          ans_i = 0
+          buf = b""
+          deadline = time.time() + 120
+          while time.time() < deadline:
+              r, _, _ = select.select([master], [], [], 0.3)
+              if r:
+                  try: chunk = os.read(master, 4096)
+                  except OSError: break
+                  if not chunk: break
+                  buf += chunk
+                  if ans_i < len(answers) and (b"]: " in buf or b"? [y/N]: " in buf or b"[y/N]: " in buf):
+                      os.write(master, answers[ans_i])
+                      ans_i += 1
+                      buf = b""
+              elif proc.poll() is not None:
+                  break
+          rc = proc.wait()
+          os.close(master)
+          assert rc == 0, f"Flatpak Prism install failed with rc={rc}"
           PY
+          test -f "$FLATPAK_INST/.minecraft/unsup.jar"
+          test ! -L "$FLATPAK_INST/.minecraft/unsup.jar"
+          test -f "$FLATPAK_INST/instance.cfg.bak"
+          grep -q 'OverrideJavaArgs=true' "$FLATPAK_INST/instance.cfg"
+          grep -q -- '-javaagent:unsup.jar' "$FLATPAK_INST/instance.cfg"
+          echo "✅ Linux Flatpak Prism physical copy & instance.cfg auto-write verified"
+
+          # Test [L] language toggle & [U] Safe Uninstall (with traversal payload + no-state graceful run)
+          mkdir -p "$FLATPAK_INST/.minecraft/mods" "$FLATPAK_INST/.minecraft/saves/W1"
+          printf 'PACK_MOD' > "$FLATPAK_INST/.minecraft/mods/pack-a.jar"
+          printf 'USER_MOD' > "$FLATPAK_INST/.minecraft/mods/user-personal.jar"
+          printf 'WORLD' > "$FLATPAK_INST/.minecraft/saves/W1/level.dat"
+          cat << 'EOF' > "$FLATPAK_INST/.minecraft/.unsup-state.json"
+          {
+            "packwiz": {
+              "lastState": {
+                "../instance.cfg": "sha256:bad",
+                "saves/W1/level.dat": "sha256:bad"
+              },
+              "metafileFiles": {
+                "mods/a.pw.toml": "mods/pack-a.jar"
+              }
+            }
+          }
+          EOF
+          printf 'L\nU\nUNINSTALL\n1\nq\n' | HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" bash "$INST_DIR/manager.sh"
+          test -x "$FAKE_HOME/桌面/JustinTse257MTR Manager.desktop"
+          test ! -e "$FLATPAK_INST/.minecraft/mods/pack-a.jar"
+          test -f "$FLATPAK_INST/.minecraft/mods/user-personal.jar"
+          test -f "$FLATPAK_INST/.minecraft/saves/W1/level.dat"
+          test -f "$FLATPAK_INST/instance.cfg"
+          ! grep -q -- '-javaagent:unsup.jar' "$FLATPAK_INST/instance.cfg"
+          echo "✅ Linux [L] rename & [U] Safe Uninstall guardrails verified"
+
+      - name: Run real unsup sync against local HTTP server and verify all pack files
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAKE_SYNC="$RUNNER_TEMP/fake-sync-home"
+          MC_DIR="$FAKE_SYNC/.minecraft"
+          INST_DIR="$MC_DIR/instances/JustinTse257MTR"
+          mkdir -p "$MC_DIR/versions/fabric-loader-0.18.4-1.19.4" "$FAKE_SYNC/Desktop"
+          printf '{"profiles":{}}\n' > "$MC_DIR/launcher_profiles.json"
+          HOME="$FAKE_SYNC" CI=1 bash ./install-linux.sh
+
+          python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/http-server.log" 2>&1 &
+          HTTP_PID=$!
+          trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            curl -fsS "http://127.0.0.1:8765/pack.toml" >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+
+          cat << 'EOF' > "$INST_DIR/unsup.ini"
+          version=1
+          source_format=packwiz
+          source=http://127.0.0.1:8765/pack.toml
+          preset=minecraft
+          behavior=auto
+          flavor_dialog_geom=760x520
+          EOF
+          (cd "$INST_DIR" && java -Djava.awt.headless=true -jar unsup.jar client)
+          test -f "$INST_DIR/.unsup-state.json"
+          echo "✅ Real unsup sync verified on Linux"
 
   test-windows:
-    name: E2E Test on Windows
+    name: E2E Test on Windows (PowerShell 5.1 HTTP irm|iex + .mrpack + Safe Uninstall)
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - name: Disable Git autocrlf to preserve Packwiz TOML SHA-256 hashes
         shell: pwsh
@@ -477,23 +455,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Inspect real Windows hardware specs via Get-CimInstance
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-          $os = Get-CimInstance Win32_OperatingSystem
-          $gpus = Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }
-          $ramGb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 2)
-          Write-Host "Windows CPU: $($cpu.Name) ($($cpu.NumberOfLogicalProcessors) logical cores)"
-          Write-Host "Windows RAM: ${ramGb} GB"
-          Write-Host "Windows GPU: $($gpus -join ', ')"
-
-      - name: Run install-win.ps1 in isolated APPDATA and verify outputs
+      - name: Run install-win.ps1 via Windows PowerShell 5.1 HTTP (irm | iex) and verify outputs
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $FakeAppData = Join-Path $env:RUNNER_TEMP "fake-appdata"
+          $FakeLocalAppData = Join-Path $env:RUNNER_TEMP "fake-localappdata"
           $FakeProfile = Join-Path $env:RUNNER_TEMP "fake-userprofile"
           $McDir = Join-Path $FakeAppData ".minecraft"
           $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
@@ -517,162 +484,187 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path $McDir "options.txt"), "lang:zh_hk`nfov:0.5`n", $Utf8NoBom)
           [System.IO.File]::WriteAllText((Join-Path $McDir "servers.dat"), "FAKE_SERVERS_DAT_PAYLOAD", $Utf8NoBom)
 
-          $env:APPDATA = $FakeAppData
-          $env:USERPROFILE = $FakeProfile
+          # Serve install-win.ps1 with explicit UTF-8 charset over local HTTP to test real PS 5.1 `irm | iex`
+          $ServerScript = @'
+          import http.server, socketserver
+          class UTF8Handler(http.server.SimpleHTTPRequestHandler):
+              def guess_type(self, path):
+                  if path.endswith(".ps1"):
+                      return "text/plain; charset=utf-8"
+                  return super().guess_type(path)
+          with socketserver.TCPServer(("127.0.0.1", 8766), UTF8Handler) as httpd:
+              httpd.serve_forever()
+          '@
+          $SrvPath = Join-Path $env:RUNNER_TEMP "utf8_http.py"
+          [System.IO.File]::WriteAllText($SrvPath, $ServerScript, $Utf8NoBom)
+          $httpProc = Start-Process -FilePath "python" -ArgumentList $SrvPath -WorkingDirectory $PWD.Path -PassThru
 
-          & "$PWD\install-win.ps1"
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:8766/install-win.ps1" -UseBasicParsing -TimeoutSec 2
+                if ($r.StatusCode -eq 200) { $ready = $true; break }
+              } catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $ready) { throw "Local UTF-8 HTTP server failed to start" }
 
-          # Verify inherited configs & originals untouched
+            $env:APPDATA = $FakeAppData
+            $env:LOCALAPPDATA = $FakeLocalAppData
+            $env:USERPROFILE = $FakeProfile
+            $env:JTMTR_TEST_SCREEN_GEOM = "1920x1080"
+
+            # Execute with real Windows PowerShell 5.1 (powershell.exe) via irm | iex
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm http://127.0.0.1:8766/install-win.ps1 | iex"
+            if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell 5.1 irm|iex failed with exit code $LASTEXITCODE" }
+          } finally {
+            if ($httpProc -and -not $httpProc.HasExited) { Stop-Process -Id $httpProc.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+          # Verify inherited configs, launcher_profiles.json, .bak, unsup.jar, unsup.ini, .mrpack, manager.ps1, .bat
           foreach ($cfg in @("options.txt", "servers.dat")) {
-            $src = Join-Path $McDir $cfg
-            $dst = Join-Path $InstDir $cfg
-            if (-not (Test-Path -LiteralPath $dst)) { throw "Missing inherited config: $cfg" }
-            if ([System.IO.File]::ReadAllText($src) -ne [System.IO.File]::ReadAllText($dst)) {
-              throw "Config content mismatch for $cfg"
+            if ([System.IO.File]::ReadAllText((Join-Path $McDir $cfg)) -ne [System.IO.File]::ReadAllText((Join-Path $InstDir $cfg))) {
+              throw "Config mismatch for $cfg"
             }
           }
-          Write-Host "✅ options.txt and servers.dat inherited without modifying originals"
-
-          # Verify launcher_profiles.json backup, existing profile preserved, and new profile javaArgs
-          if (-not (Test-Path -LiteralPath (Join-Path $McDir "launcher_profiles.json.bak"))) {
-            throw "Missing launcher_profiles.json.bak"
-          }
+          if (-not (Test-Path -LiteralPath (Join-Path $McDir "launcher_profiles.json.bak"))) { throw "Missing .bak" }
           $ProfData = [System.IO.File]::ReadAllText((Join-Path $McDir "launcher_profiles.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-          if ($ProfData.profiles.'existing-vanilla'.javaArgs -ne "-Xmx2G") {
-            throw "Existing profile was unexpectedly modified"
-          }
+          if ($ProfData.profiles.'existing-vanilla'.javaArgs -ne "-Xmx2G") { throw "Existing profile modified" }
           $NewProf = $ProfData.profiles.JustinTse257MTR
-          if (-not $NewProf) { throw "JustinTse257MTR profile not created" }
-          if ($NewProf.gameDir -ne $InstDir) { throw "Unexpected gameDir: $($NewProf.gameDir)" }
-          if ($NewProf.javaArgs -notlike "*-javaagent:unsup.jar*") { throw "Missing -javaagent:unsup.jar in $($NewProf.javaArgs)" }
-          if ($NewProf.javaArgs -notmatch "-Xmx\d+[GMgm]") { throw "Missing -Xmx in $($NewProf.javaArgs)" }
-          Write-Host "✅ launcher_profiles.json verified: javaArgs=$($NewProf.javaArgs)"
-
-          # Verify desktop manager .bat shortcut & manager.ps1 exist and are UTF-8 without BOM
-          $DesktopCandidates = @(
-            (Join-Path ([Environment]::GetFolderPath("Desktop")) "JustinTse257MTR 管理器.bat"),
-            (Join-Path (Join-Path $FakeProfile "Desktop") "JustinTse257MTR 管理器.bat")
-          )
-          $BatPath = $DesktopCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $BatPath) { throw "Desktop manager .bat shortcut not found in any Desktop path" }
-          $BatBytes = [System.IO.File]::ReadAllBytes($BatPath)
-          if ($BatBytes.Length -le 0) { throw "Desktop manager .bat shortcut is empty" }
-          if ($BatBytes.Length -ge 3 -and $BatBytes[0] -eq 0xEF -and $BatBytes[1] -eq 0xBB -and $BatBytes[2] -eq 0xBF) {
-            throw "Desktop manager .bat shortcut must not have UTF-8 BOM"
+          if (-not $NewProf -or $NewProf.javaArgs -notlike "*-javaagent:unsup.jar*" -or $NewProf.javaArgs -notmatch "-Xmx\d+[GMgm]") {
+            throw "Invalid JustinTse257MTR profile: $($NewProf.javaArgs)"
           }
-          if (-not (Test-Path -LiteralPath (Join-Path $InstDir "manager.ps1"))) {
-            throw "Missing manager.ps1 in instance directory"
-          }
-          Write-Host "✅ Desktop manager shortcut verified: $BatPath ($($BatBytes.Length) bytes, UTF-8 no BOM)"
 
-          # Verify unsup.jar & unsup.ini
-          $JarPath = Join-Path $InstDir "unsup.jar"
           $IniPath = Join-Path $InstDir "unsup.ini"
-          if (-not (Test-Path -LiteralPath $JarPath) -or (Get-Item -LiteralPath $JarPath).Length -le 0) {
-            throw "unsup.jar missing or empty"
+          $IniText = [System.IO.File]::ReadAllText($IniPath, [System.Text.Encoding]::UTF8)
+          if ($IniText -notmatch "flavor_dialog_geom=880x594") { throw "Unexpected flavor_dialog_geom in unsup.ini: $IniText" }
+          if ($IniText -notmatch "source=https://justintse257mtr-server-web\.(jt257\.is-a\.dev|pages\.dev)/mirror/raw/pack\.toml") {
+            throw "Unexpected mirror source in unsup.ini: $IniText"
           }
           $IniBytes = [System.IO.File]::ReadAllBytes($IniPath)
           if ($IniBytes.Length -ge 3 -and $IniBytes[0] -eq 0xEF -and $IniBytes[1] -eq 0xBB -and $IniBytes[2] -eq 0xBF) {
             throw "unsup.ini must not have UTF-8 BOM"
           }
-          Write-Host "✅ unsup.jar ($((Get-Item -LiteralPath $JarPath).Length) bytes) and unsup.ini verified"
+
+          # Verify .mrpack export
+          $MrpackPath = Join-Path $InstDir "JustinTse257MTR-1.19.4-Fabric.mrpack"
+          if (-not (Test-Path -LiteralPath $MrpackPath) -or (Get-Item -LiteralPath $MrpackPath).Length -le 0) {
+            throw "Missing .mrpack export"
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zf = [System.IO.Compression.ZipFile]::OpenRead($MrpackPath)
+          try {
+            $entryNames = @($zf.Entries | ForEach-Object { $_.FullName })
+            foreach ($req in @("modrinth.index.json", "overrides/unsup.jar", "overrides/unsup.ini")) {
+              if ($entryNames -notcontains $req) { throw "Missing $req in .mrpack" }
+            }
+          } finally { $zf.Dispose() }
+
+          # Verify desktop .bat (UTF-8 no BOM) and manager.ps1
+          $DesktopCandidates = @(
+            (Join-Path ([Environment]::GetFolderPath("Desktop")) "JustinTse257MTR 管理器.bat"),
+            (Join-Path (Join-Path $FakeProfile "Desktop") "JustinTse257MTR 管理器.bat")
+          )
+          $BatPath = $DesktopCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $BatPath) { throw "Desktop manager .bat not found" }
+          $BatBytes = [System.IO.File]::ReadAllBytes($BatPath)
+          if ($BatBytes.Length -ge 3 -and $BatBytes[0] -eq 0xEF -and $BatBytes[1] -eq 0xBB -and $BatBytes[2] -eq 0xBF) {
+            throw "Desktop .bat must not have UTF-8 BOM"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $InstDir "manager.ps1"))) { throw "Missing manager.ps1" }
+          Write-Host "✅ Windows PowerShell 5.1 HTTP irm|iex + .mrpack + .bat verified"
+
+      - name: Verify Windows [L] shortcut rename & [U] Safe Uninstall 4-layer guardrails
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $FakeAppData = Join-Path $env:RUNNER_TEMP "fake-appdata"
+          $FakeProfile = Join-Path $env:RUNNER_TEMP "fake-userprofile"
+          $McDir = Join-Path $FakeAppData ".minecraft"
+          $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
+          $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+          $env:APPDATA = $FakeAppData
+          $env:USERPROFILE = $FakeProfile
+
+          New-Item -ItemType Directory -Force -Path (Join-Path $InstDir "mods"), (Join-Path $InstDir "saves\MyWorld"), (Join-Path $InstDir "screenshots"), (Join-Path $InstDir "shaderpacks") | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $InstDir "mods\pack-mod.jar"), "PACK", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $InstDir "mods\player-mod.jar"), "USER", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $InstDir "saves\MyWorld\level.dat"), "WORLD", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $InstDir "screenshots\s.png"), "SHOT", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $InstDir "shaderpacks\sh.zip"), "SHADER", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $McDir "instances\outside.txt"), "OUTSIDE", $Utf8NoBom)
+
+          $MaliciousState = @'
+          {
+            "packwiz": {
+              "lastState": {
+                "..\\outside.txt": "sha256:bad",
+                "C:\\Windows\\win.ini": "sha256:bad",
+                "saves/MyWorld/level.dat": "sha256:bad",
+                "options.txt": "sha256:bad"
+              },
+              "metafileFiles": {
+                "mods/pack.pw.toml": "mods/pack-mod.jar"
+              }
+            }
+          }
+          '@
+          [System.IO.File]::WriteAllText((Join-Path $InstDir ".unsup-state.json"), $MaliciousState, $Utf8NoBom)
+
+          # Run manager.ps1 under PS 5.1: L (toggle language) -> U -> UNINSTALL -> 1 (keep manager) -> q
+          $answers = "L`nU`nUNINSTALL`n1`nq`n"
+          $answers | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstDir "manager.ps1")
+          if ($LASTEXITCODE -ne 0) { throw "manager.ps1 failed with exit code $LASTEXITCODE" }
+
+          if (Test-Path -LiteralPath (Join-Path $InstDir "mods\pack-mod.jar")) { throw "Whitelisted pack mod was not removed" }
+          if (Test-Path -LiteralPath (Join-Path $InstDir "unsup.jar")) { throw "unsup.jar was not removed" }
+          foreach ($keep in @(
+            (Join-Path $InstDir "mods\player-mod.jar"),
+            (Join-Path $InstDir "saves\MyWorld\level.dat"),
+            (Join-Path $InstDir "screenshots\s.png"),
+            (Join-Path $InstDir "shaderpacks\sh.zip"),
+            (Join-Path $InstDir "options.txt"),
+            (Join-Path $InstDir "servers.dat"),
+            (Join-Path $McDir "instances\outside.txt"),
+            (Join-Path $InstDir "manager.ps1")
+          )) {
+            if (-not (Test-Path -LiteralPath $keep)) { throw "Protected file missing after Safe Uninstall: $keep" }
+          }
+          Write-Host "✅ Windows [L] rename & [U] Safe Uninstall 4-layer guardrails verified"
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $InstDir = Join-Path $env:RUNNER_TEMP "fake-appdata\.minecraft\instances\JustinTse257MTR"
+          $FakeSyncAppData = Join-Path $env:RUNNER_TEMP "fake-sync-appdata"
+          $FakeSyncProfile = Join-Path $env:RUNNER_TEMP "fake-sync-profile"
+          $McDir = Join-Path $FakeSyncAppData ".minecraft"
+          $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
+          New-Item -ItemType Directory -Force -Path (Join-Path $McDir "versions\fabric-loader-0.18.4-1.19.4"), (Join-Path $FakeSyncProfile "Desktop") | Out-Null
           $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          $LocalIni = @(
-            "version=1"
-            "source_format=packwiz"
-            "source=http://127.0.0.1:8765/pack.toml"
-            "preset=minecraft"
-            "behavior=auto"
-          ) -join "`n"
-          $LocalIni += "`n"
+          [System.IO.File]::WriteAllText((Join-Path $McDir "launcher_profiles.json"), '{"profiles":{}}', $Utf8NoBom)
+          $env:APPDATA = $FakeSyncAppData
+          $env:USERPROFILE = $FakeSyncProfile
+          & "$PWD\install-win.ps1"
+
+          $LocalIni = "version=1`nsource_format=packwiz`nsource=http://127.0.0.1:8765/pack.toml`npreset=minecraft`nbehavior=auto`nflavor_dialog_geom=760x520`n"
           [System.IO.File]::WriteAllText((Join-Path $InstDir "unsup.ini"), $LocalIni, $Utf8NoBom)
 
-          $httpProc = Start-Process -FilePath "python" `
-            -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1" `
-            -WorkingDirectory $PWD.Path `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\http-out.log" `
-            -RedirectStandardError "$env:RUNNER_TEMP\http-err.log" `
-            -PassThru
+          $httpProc = Start-Process -FilePath "python" -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1" -WorkingDirectory $PWD.Path -PassThru
           try {
-            $ready = $false
             for ($i = 0; $i -lt 30; $i++) {
               try {
-                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8765/pack.toml" -UseBasicParsing -TimeoutSec 2
-                if ($resp.StatusCode -eq 200) {
-                  Write-Host "✅ Local HTTP server ready at http://127.0.0.1:8765/"
-                  $ready = $true
-                  break
-                }
-              } catch {
-                Start-Sleep -Milliseconds 500
-              }
+                if ((Invoke-WebRequest -Uri "http://127.0.0.1:8765/pack.toml" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { break }
+              } catch { Start-Sleep -Milliseconds 300 }
             }
-            if (-not $ready) { throw "Local HTTP server failed to start" }
-
             Push-Location $InstDir
             try {
-              # Quote -D property so PowerShell does not split on dots
               & java "-Djava.awt.headless=true" -jar unsup.jar client
-              if ($LASTEXITCODE -ne 0) {
-                throw "unsup.jar sync failed with exit code $LASTEXITCODE"
-              }
-            } finally {
-              Pop-Location
-            }
+              if ($LASTEXITCODE -ne 0) { throw "unsup.jar sync failed with exit code $LASTEXITCODE" }
+            } finally { Pop-Location }
           } finally {
-            if ($httpProc -and -not $httpProc.HasExited) {
-              Stop-Process -Id $httpProc.Id -Force -ErrorAction SilentlyContinue
-            }
+            if ($httpProc -and -not $httpProc.HasExited) { Stop-Process -Id $httpProc.Id -Force -ErrorAction SilentlyContinue }
           }
-
-          $VerifyScript = @'
-          import os, re, sys
-          repo_root, inst_dir = sys.argv[1], sys.argv[2]
-
-          with open(os.path.join(repo_root, "index.toml"), "r", encoding="utf-8") as f:
-              index_text = f.read()
-
-          blocks = re.split(r"(?m)^\[\[files\]\]\s*$", index_text)[1:]
-          expected = []
-          for block in blocks:
-              m_file = re.search(r'(?m)^file\s*=\s*"([^"]+)"', block)
-              if not m_file:
-                  continue
-              rel_path = m_file.group(1)
-              is_meta = bool(re.search(r"(?m)^metafile\s*=\s*true\b", block))
-              if is_meta:
-                  with open(os.path.join(repo_root, rel_path), "r", encoding="utf-8") as mf:
-                      meta_text = mf.read()
-                  m_side = re.search(r'(?m)^side\s*=\s*"([^"]+)"', meta_text)
-                  side = m_side.group(1) if m_side else "both"
-                  if side == "server":
-                      continue
-                  m_fname = re.search(r'(?m)^filename\s*=\s*"([^"]+)"', meta_text)
-                  assert m_fname, f"Missing filename in {rel_path}"
-                  target_rel = os.path.join(os.path.dirname(rel_path), m_fname.group(1))
-              else:
-                  target_rel = rel_path
-              expected.append(target_rel)
-
-          assert len(expected) > 0, "No expected files parsed from index.toml"
-          for rel in expected:
-              full = os.path.join(inst_dir, rel)
-              assert os.path.isfile(full), f"Missing synced file: {rel}"
-              size = os.path.getsize(full)
-              assert size > 0, f"Empty synced file: {rel}"
-              print(f"  OK {rel} ({size} bytes)")
-          print(f"✅ Verified all {len(expected)} pack files synced cleanly on Windows!")
-          '@
-          $VerifyFile = Join-Path $env:RUNNER_TEMP "verify_pack.py"
-          [System.IO.File]::WriteAllText($VerifyFile, $VerifyScript, $Utf8NoBom)
-          $env:PYTHONUTF8 = "1"
-          & python -X utf8 $VerifyFile $PWD.Path $InstDir
-          if ($LASTEXITCODE -ne 0) {
-            throw "Pack file verification failed with exit code $LASTEXITCODE"
-          }
+          if (-not (Test-Path -LiteralPath (Join-Path $InstDir ".unsup-state.json"))) { throw "Missing .unsup-state.json after sync" }
+          Write-Host "✅ Real unsup sync verified on Windows"

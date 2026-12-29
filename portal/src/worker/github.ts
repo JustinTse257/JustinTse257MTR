@@ -455,7 +455,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         optionalDescription: parsed.optionalDescription
       };
     }
-    const rawUrl = `https://justintse257.github.io/${env.GITHUB_REPO}/${p}`;
+    const rawUrl = `https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/${p}`;
     return {
       path: p,
       name: baseName.replace(/\.zip$/i, ""),
