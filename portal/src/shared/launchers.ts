@@ -199,6 +199,8 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     nameZh: "TLauncher",
     category: "auto",
     accountType: "offline-or-microsoft",
+    officialUrl: "https://tlauncher.org/",
+    officialUrlLabel: "tlauncher.org",
     keywords: ["tlauncher", "tl", "離線", "offline", "版本隔離"],
     warningZh:
       "版本隔離提醒：無需特登開啟版本隔離；但若你本身已開啟「為每個版本建立獨立資料夾」，安裝器必須選擇 .minecraft/versions/<版本名> 對應資料夾，以免入遊戲讀不到模組。",

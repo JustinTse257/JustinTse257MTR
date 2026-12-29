@@ -555,7 +555,7 @@ export function PublicHome({
       <span className={`server-status-pill ${node.online ? "status-online" : "status-offline"}`}>
         <span className="server-status-dot" aria-hidden="true" />
         <span>
-          {lang === "zh" ? labelZh : labelEn}：
+          {lang === "zh" ? `${labelZh}：` : `${labelEn}: `}
           {node.online
             ? lang === "zh"
               ? `在線（${node.playersOnline}/${node.playersMax} 人）`
@@ -809,19 +809,44 @@ export function PublicHome({
                 <ol className="install-three-step-list">
                   <li>
                     <span className="install-step-num" aria-hidden="true">1</span>
-                    <span>
-                      {lang === "zh"
-                        ? `建立 MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin}`
-                        : `Set up MC ${config.mcVersion} + Fabric ≥ ${config.fabricLoaderMin}`}
-                    </span>
+                    <div className="install-step-content">
+                      <strong className="install-step-heading">
+                        {lang === "zh"
+                          ? `準備 MC ${config.mcVersion}（Fabric ≥ ${config.fabricLoaderMin}）`
+                          : `Prepare MC ${config.mcVersion} (Fabric ≥ ${config.fabricLoaderMin})`}
+                      </strong>
+                      <span className="install-step-desc">
+                        {lang === "zh"
+                          ? "先於啟動器安裝對應版本並至少開啟一次；未裝啟動器可按下方「各啟動器安裝指南」逐步跟做。"
+                          : "Install the matching version and launch it once; if you need a launcher, follow the Launcher Guides below."}
+                      </span>
+                    </div>
                   </li>
                   <li>
                     <span className="install-step-num" aria-hidden="true">2</span>
-                    <span>{lang === "zh" ? "完全關閉啟動器" : "Fully close launcher"}</span>
+                    <div className="install-step-content">
+                      <strong className="install-step-heading">
+                        {lang === "zh" ? "完全關閉啟動器" : "Fully close your launcher"}
+                      </strong>
+                      <span className="install-step-desc">
+                        {lang === "zh"
+                          ? "避免設定檔被佔用而寫入失敗；安裝程式會自動繼承原有按鍵與伺服器清單，絕不觸碰世界存檔。"
+                          : "Prevents locked config files; the installer preserves your keybinds & server list and never touches worlds."}
+                      </span>
+                    </div>
                   </li>
                   <li>
                     <span className="install-step-num" aria-hidden="true">3</span>
-                    <span>{lang === "zh" ? "執行一行安裝指令" : "Run one-line command"}</span>
+                    <div className="install-step-content">
+                      <strong className="install-step-heading">
+                        {lang === "zh" ? "複製下方指令於終端機執行" : "Copy & run the command below"}
+                      </strong>
+                      <span className="install-step-desc">
+                        {lang === "zh"
+                          ? "依畫面提示選擇啟動器與記憶體即可完成，並會建立桌面管理器（日後啟動自動同步，無需重跑指令）。"
+                          : "Follow the prompts to pick your launcher and RAM. A desktop manager is created and future launches auto-sync."}
+                      </span>
+                    </div>
                   </li>
                 </ol>
               </div>
@@ -1502,20 +1527,41 @@ export function PublicHome({
             </p>
           ) : (
             <ul className="compact-changelog-list">
-              {summaryItems.slice(0, 3).map((entry) => (
-                <li key={entry.id} className="compact-changelog-row">
-                  <span className="compact-changelog-date">
-                    {new Date(entry.createdAt).toLocaleDateString(lang === "zh" ? "zh-HK" : "en-US", {
-                      timeZone: "Asia/Hong_Kong",
-                      month: "short",
-                      day: "numeric"
-                    })}
-                  </span>
-                  <span className="compact-changelog-summary">
-                    {lang === "zh" ? entry.summaryZh : entry.summaryEn}
-                  </span>
-                </li>
-              ))}
+              {summaryItems.slice(0, 3).map((entry) => {
+                const summaryText = lang === "zh" ? entry.summaryZh : entry.summaryEn;
+                const detailsList = lang === "zh" ? entry.changesZh : entry.changesEn;
+                const dateLabel = new Date(entry.createdAt).toLocaleDateString(
+                  lang === "zh" ? "zh-HK" : "en-US",
+                  {
+                    timeZone: "Asia/Hong_Kong",
+                    month: "short",
+                    day: "numeric"
+                  }
+                );
+                return (
+                  <li key={entry.id} className="compact-changelog-row">
+                    <details className="compact-changelog-row-details">
+                      <summary className="compact-changelog-row-summary">
+                        <span className="compact-changelog-row-main">
+                          <span className="compact-changelog-date">{dateLabel}</span>
+                          <span className="compact-changelog-summary">{summaryText}</span>
+                        </span>
+                        <ChevronDownIcon size={15} className="compact-changelog-chevron" aria-hidden="true" />
+                      </summary>
+                      <div className="compact-changelog-body">
+                        <p className="compact-changelog-body-text">{summaryText}</p>
+                        {detailsList && detailsList.length > 0 && (
+                          <ul className="changelog-modal-bullets">
+                            {detailsList.map((line, idx) => (
+                              <li key={idx}>{line}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </details>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -1603,34 +1649,49 @@ export function PublicHome({
           ) : (
             <div className="stack-sm">
               {summaryItems.map((entry) => {
+                const summaryText = lang === "zh" ? entry.summaryZh : entry.summaryEn;
                 const detailsList = lang === "zh" ? entry.changesZh : entry.changesEn;
+                const previewText =
+                  detailsList && detailsList.length > 0
+                    ? detailsList.length > 2
+                      ? lang === "zh"
+                        ? `${detailsList.slice(0, 2).join("、")} 等共 ${detailsList.length} 項變動`
+                        : `${detailsList.slice(0, 2).join(", ")} (${detailsList.length} changes total)`
+                      : detailsList.join(lang === "zh" ? "、" : ", ")
+                    : "";
                 return (
                   <details key={entry.id} className="changelog-modal-details">
                     <summary className="changelog-modal-summary">
                       <span className="changelog-modal-summary-main">
-                        <strong>{lang === "zh" ? entry.summaryZh : entry.summaryEn}</strong>
-                        <span className="muted-xs">
-                          {new Date(entry.createdAt).toLocaleString(lang === "zh" ? "zh-HK" : "en-US", {
-                            timeZone: "Asia/Hong_Kong"
-                          })}
+                        <span className="changelog-modal-summary-top">
+                          <strong className="changelog-modal-title">{summaryText}</strong>
+                          <span className="changelog-modal-date">
+                            {new Date(entry.createdAt).toLocaleString(lang === "zh" ? "zh-HK" : "en-US", {
+                              timeZone: "Asia/Hong_Kong"
+                            })}
+                          </span>
                         </span>
+                        {previewText && <span className="changelog-modal-preview">{previewText}</span>}
                       </span>
-                      {isOwner && !isPreviewing && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-ghost btn-danger-text btn-nowrap"
-                          disabled={isOffline || deletingChangelogId === entry.id}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            void handleDeleteChangelog(entry.id);
-                          }}
-                          title={lang === "zh" ? "刪除此條更新紀錄" : "Delete changelog entry"}
-                        >
-                          <TrashIcon size={12} />
-                          <span>{lang === "zh" ? "刪除" : "Delete"}</span>
-                        </button>
-                      )}
+                      <span className="changelog-modal-summary-actions">
+                        {isOwner && !isPreviewing && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-ghost btn-danger-text btn-nowrap"
+                            disabled={isOffline || deletingChangelogId === entry.id}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void handleDeleteChangelog(entry.id);
+                            }}
+                            title={lang === "zh" ? "刪除此條更新紀錄" : "Delete changelog entry"}
+                          >
+                            <TrashIcon size={12} />
+                            <span>{lang === "zh" ? "刪除" : "Delete"}</span>
+                          </button>
+                        )}
+                        <ChevronDownIcon size={16} className="changelog-modal-chevron" aria-hidden="true" />
+                      </span>
                     </summary>
                     {detailsList && detailsList.length > 0 && (
                       <ul className="changelog-modal-bullets">
