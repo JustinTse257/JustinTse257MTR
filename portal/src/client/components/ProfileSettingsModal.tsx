@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { Lang, PublicUser, UserStatus } from "../../shared/types";
+import type { AdminUserRecord, Lang, PublicUser, UserStatus } from "../../shared/types";
 import { api } from "../api";
 import { loadImageFromFile } from "../avatarCrop";
 import { getDict } from "../i18n";
@@ -36,16 +36,17 @@ export interface ProfileSettingsModalProps {
   open: boolean;
   mode: "self" | "owner-edit";
   lang: Lang;
-  user: PublicUser | null;
+  user: (PublicUser & { adminNote?: string }) | AdminUserRecord | null;
   isOffline?: boolean;
   clearingCache?: boolean;
   onClose: () => void;
-  onUpdated: (updated: PublicUser) => void;
+  onUpdated: (updated: PublicUser & { adminNote?: string }) => void;
   onLogout?: () => void;
   onToggleDevMode?: (next: boolean) => void;
   onClearOfflineCache?: () => void;
   onToast: (msg: string, kind?: "ok" | "err") => void;
   focusPasswordSection?: boolean;
+  focusMcIdSection?: boolean;
 }
 
 export function ProfileSettingsModal({
@@ -61,11 +62,15 @@ export function ProfileSettingsModal({
   onToggleDevMode,
   onClearOfflineCache,
   onToast,
-  focusPasswordSection = false
+  focusPasswordSection = false,
+  focusMcIdSection = false
 }: ProfileSettingsModalProps) {
   const t = getDict(lang);
 
   const [name, setName] = useState("");
+  const [minecraftId, setMinecraftId] = useState("");
+  const [email, setEmail] = useState("");
+  const [adminNote, setAdminNote] = useState("");
   const [color, setColor] = useState(AVATAR_PALETTE[0]);
   const [hexInput, setHexInput] = useState(AVATAR_PALETTE[0]);
   const [avatarPreview, setAvatarPreview] = useState<string | null | undefined>(undefined);
@@ -91,11 +96,15 @@ export function ProfileSettingsModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const curPwdRef = useRef<HTMLInputElement | null>(null);
+  const mcIdRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open || !user) return;
     const initColor = normalizeHexColor(user.avatarColor) || AVATAR_PALETTE[0];
     setName(user.displayName);
+    setMinecraftId(user.minecraftId || "");
+    setEmail(user.email || "");
+    setAdminNote(user.adminNote || "");
     setColor(initColor);
     setHexInput(initColor);
     setAvatarPreview(undefined);
@@ -119,7 +128,13 @@ export function ProfileSettingsModal({
       }, 120);
       return () => window.clearTimeout(timer);
     }
-  }, [open, focusPasswordSection, mode]);
+    if (open && focusMcIdSection && mode === "self") {
+      const timer = window.setTimeout(() => {
+        mcIdRef.current?.focus();
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open, focusPasswordSection, focusMcIdSection, mode]);
 
   const effectiveAvatarSrc = avatarPreview === undefined ? user?.avatarDataUrl : avatarPreview || undefined;
 
@@ -162,6 +177,20 @@ export function ProfileSettingsModal({
       setError(lang === "zh" ? "請輸入有效的 #RRGGBB 色碼" : "Please enter a valid #RRGGBB hex color.");
       return;
     }
+    const cleanMcId = minecraftId.trim();
+    if (cleanMcId && !/^[A-Za-z0-9_]{3,16}$/.test(cleanMcId)) {
+      setError(
+        lang === "zh"
+          ? "Minecraft 遊戲 ID 須為 3–16 位英文字母、數字或底線 (_)"
+          : "Minecraft username must be 3–16 letters, numbers, or underscores (_)."
+      );
+      return;
+    }
+    const cleanEmail = email.trim();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError(lang === "zh" ? "請輸入有效的電郵地址" : "Please enter a valid email address.");
+      return;
+    }
     if (mode === "owner-edit" && ownerNewPwd && ownerNewPwd.length < 6) {
       setError(lang === "zh" ? "新密碼須至少 6 個字元" : "New password must be at least 6 characters.");
       return;
@@ -173,6 +202,8 @@ export function ProfileSettingsModal({
         const res = await api.updateProfile({
           displayName: name.trim(),
           avatarColor: validHex,
+          minecraftId: cleanMcId || null,
+          email: cleanEmail || null,
           ...(avatarPreview !== undefined ? { avatarDataUrl: avatarPreview } : {})
         });
         onUpdated(res.user);
@@ -182,6 +213,9 @@ export function ProfileSettingsModal({
         const res = await api.adminEditUser(user.id, {
           displayName: name.trim(),
           avatarColor: validHex,
+          minecraftId: cleanMcId || null,
+          email: cleanEmail || null,
+          adminNote: adminNote.trim() || null,
           ...(avatarPreview !== undefined ? { avatarDataUrl: avatarPreview } : {}),
           role: editStatus === "approved" ? editRole : "member",
           status: editStatus,
@@ -338,6 +372,42 @@ export function ProfileSettingsModal({
               />
             </div>
 
+            <div className="field-grid-2">
+              <div className="field">
+                <label htmlFor="profile-mc-id">
+                  {lang === "zh" ? "Minecraft 遊戲 ID（選填）" : "Minecraft Username (Optional)"}
+                </label>
+                <input
+                  ref={mcIdRef}
+                  id="profile-mc-id"
+                  type="text"
+                  className="input mono"
+                  maxLength={16}
+                  spellCheck={false}
+                  value={minecraftId}
+                  onChange={(e) => setMinecraftId(e.target.value)}
+                  disabled={isOffline}
+                  placeholder={lang === "zh" ? "例如：Steve_257（供白名單核對）" : "e.g. Steve_257 (for whitelist)"}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="profile-email">
+                  {lang === "zh" ? "電郵地址（選填，可用於登入）" : "Email Address (Optional, for sign-in)"}
+                </label>
+                <input
+                  id="profile-email"
+                  type="email"
+                  className="input"
+                  maxLength={120}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={isOffline}
+                  placeholder="name@example.com"
+                />
+              </div>
+            </div>
+
             <div className="field">
               <span>{t.profileColorLabel}</span>
               <div className="color-swatches" role="radiogroup" aria-label={t.profileColorLabel}>
@@ -386,6 +456,22 @@ export function ProfileSettingsModal({
 
             {mode === "owner-edit" && (
               <>
+                <div className="field">
+                  <label htmlFor="owner-edit-admin-note">
+                    {lang === "zh" ? "管理員備註／稱呼（僅管理員可見）" : "Admin Note / Nickname (Admins only)"}
+                  </label>
+                  <input
+                    id="owner-edit-admin-note"
+                    type="text"
+                    className="input"
+                    maxLength={200}
+                    value={adminNote}
+                    onChange={(e) => setAdminNote(e.target.value)}
+                    disabled={isOffline}
+                    placeholder={lang === "zh" ? "例如：WhatsApp 群組稱呼或白名單備註" : "e.g. group nickname or whitelist note"}
+                  />
+                </div>
+
                 <div className="field-grid-2">
                   <div className="field">
                     <label htmlFor="owner-edit-status">{lang === "zh" ? "帳號狀態" : "Account Status"}</label>

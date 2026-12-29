@@ -9,7 +9,7 @@ import type {
   SuggestionType
 } from "../shared/types";
 import { getCustomDescriptions, putKvWithTtl } from "./kv";
-import { MTR3_LOCKED_SLUGS } from "./modrinth";
+import { detectMtr3Locked } from "./modrinth";
 import type { Env } from "./types";
 
 const GH_API = "https://api.github.com";
@@ -409,7 +409,12 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
         modrinthProjectId: parsed.modrinthProjectId,
         modrinthVersionId: parsed.modrinthVersionId,
         versionLabel: extractVersionFromFilename(filename, slug),
-        mtr3Locked: MTR3_LOCKED_SLUGS.has(slug),
+        mtr3Locked: detectMtr3Locked({
+          slug,
+          name: parsed.name || slug,
+          filename,
+          versionLabel: extractVersionFromFilename(filename, slug)
+        }),
         optional: parsed.side !== "server" && Boolean(parsed.optional),
         optionalDefault: parsed.optionalDefault,
         optionalDescription: parsed.optionalDescription

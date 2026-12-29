@@ -49,8 +49,8 @@ describe("v1.6.2 Strict View As / Offline Read-Only Locking", () => {
   it("disables batch save, fieldsets, and every mutator when isPreviewing or isOffline is true", () => {
     expect(panelSource).toContain("const writeDisabled = isOffline || isPreviewing;");
 
-    // Top & bottom batch save button must be disabled under writeDisabled and show read-only label in preview
-    expect(panelSource).toContain("disabled={writeDisabled || dirtySections.length === 0 || batchSaving}");
+    // Sticky bundle save button must be disabled under writeDisabled and show read-only label in preview
+    expect(panelSource).toContain("disabled={writeDisabled || totalSectionsBundleDirty === 0 || bundleSaving}");
     expect(panelSource).toContain("預覽中（已停用）");
     expect(panelSource).toContain("Preview (Read-Only)");
 

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "vitest run --exclude tests/e2e.spec.ts",
+    "test:e2e": "playwright test",
     "deploy": "npm run build && wrangler pages deploy ./dist",
     "deploy:pages": "npm run build && wrangler pages deploy ./dist",
     "deploy:workers": "npm run build && wrangler deploy -c wrangler.workers.toml",
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250408.0",
+    "@playwright/test": "^1.66.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",

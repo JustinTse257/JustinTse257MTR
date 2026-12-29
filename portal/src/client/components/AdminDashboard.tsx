@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AdminUserRecord,
   AternosTodoItem,
   BatchOperation,
   CustomFileLookupResult,
@@ -16,8 +17,10 @@ import type {
   PublicUser,
   ServerConnectionResponse,
   SuggestionItem,
-  TrashedSuggestionRecord
+  TrashedSuggestionRecord,
+  VisibilityMap
 } from "../../shared/types";
+import { formatUnsupOptionDescription, stripUnsupPrefix } from "../../shared/mtr3";
 import { DEFAULT_PACK_CATEGORIES } from "../../shared/visibilityDefaults";
 import { api } from "../api";
 import {
@@ -37,6 +40,7 @@ import {
   type ResourcePackZipInspectSuccess
 } from "../zipInspect";
 import { AdminDraftsPanel } from "./AdminDraftsPanel";
+import { AdminSiteContentPanel } from "./AdminSiteContentPanel";
 import { AdminVisibilityPanel } from "./AdminVisibilityPanel";
 import { Avatar } from "./Avatar";
 import { generateStrongPassword, ProfileSettingsModal } from "./ProfileSettingsModal";
@@ -89,6 +93,12 @@ interface AdminDashboardProps {
   isOffline?: boolean;
   isPreviewing?: boolean;
   onlineSyncVersion?: number;
+  queue?: BatchOperation[];
+  onQueueChange?: (
+    updater: BatchOperation[] | ((prev: BatchOperation[]) => BatchOperation[]),
+    immediate?: boolean
+  ) => void;
+  onPreviewDraftVisibility?: (role: string, label: string, draftMap: VisibilityMap) => void;
   onRefreshAll: () => void;
   onServerInfoChange: (info: ServerConnectionResponse) => void;
   onToggleDevMode: (next: boolean) => void;
@@ -108,6 +118,9 @@ export function AdminDashboard({
   isOffline = false,
   isPreviewing = false,
   onlineSyncVersion = 0,
+  queue: controlledQueue,
+  onQueueChange,
+  onPreviewDraftVisibility,
   onRefreshAll,
   onServerInfoChange,
   onToggleDevMode,
@@ -225,7 +238,8 @@ export function AdminDashboard({
   const [approveAiLoading, setApproveAiLoading] = useState(false);
   const [approveSubmitting, setApproveSubmitting] = useState(false);
 
-  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [onlyMissingMcId, setOnlyMissingMcId] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [usersLoading, setUsersLoading] = useState(false);
 
@@ -234,7 +248,21 @@ export function AdminDashboard({
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
 
-  const [queue, setQueue] = useState<BatchOperation[]>([]);
+  // Top-level persisted pending queue (falls back to local state if rendered standalone)
+  const [localQueue, setLocalQueue] = useState<BatchOperation[]>([]);
+  const queue = controlledQueue ?? localQueue;
+  const setQueue = (
+    updater: BatchOperation[] | ((prev: BatchOperation[]) => BatchOperation[]),
+    immediate = false
+  ) => {
+    if (onQueueChange) {
+      onQueueChange(updater, immediate);
+    } else {
+      setLocalQueue(updater);
+    }
+  };
+  const [mobileQueueOpen, setMobileQueueOpen] = useState(false);
+  const [backfillingDesc, setBackfillingDesc] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const [mrType, setMrType] = useState<"mod" | "resourcepack">("mod");
@@ -310,31 +338,30 @@ export function AdminDashboard({
   const [dismissedScans, setDismissedScans] = useState<DismissedCustomScanRecord[]>([]);
   const [dismissBusyPath, setDismissBusyPath] = useState<string | null>(null);
 
-  // Optional mod or resource pack (.pw.toml) settings modal
-  const [optTarget, setOptTarget] = useState<{
-    path: string;
-    name: string;
-    kind: "mod" | "resourcepack";
-    side?: "both" | "client" | "server";
-  } | null>(null);
-  const [optEnabled, setOptEnabled] = useState(false);
-  const [optDefault, setOptDefault] = useState(true);
-  const [optDesc, setOptDesc] = useState("");
-
-  // Edit bilingual description modal (+ Workers AI auto-generate)
-  const [descTarget, setDescTarget] = useState<{
+  // Unified full-field item editor modal (bilingual description + AI regenerate + optional settings + RP mode)
+  const [editItemTarget, setEditItemTarget] = useState<{
     path: string;
     name: string;
     filename: string;
     kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+    rpMode?: "auto" | "optional";
     modrinthProjectId?: string;
     modrinthVersionId?: string;
+    initialOptional: boolean;
+    initialOptDefault: boolean;
+    initialOptDesc: string;
+    initialRpMode?: "auto" | "optional";
   } | null>(null);
   const [descZh, setDescZh] = useState("");
   const [descEn, setDescEn] = useState("");
   const [descSaving, setDescSaving] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiNotice, setAiNotice] = useState("");
+  const [optEnabled, setOptEnabled] = useState(false);
+  const [optDefault, setOptDefault] = useState(true);
+  const [optDesc, setOptDesc] = useState("");
+  const [editRpMode, setEditRpMode] = useState<"auto" | "optional">("auto");
 
   const [aternosResult, setAternosResult] = useState<{
     workflowUrl: string;
@@ -346,7 +373,7 @@ export function AdminDashboard({
   const [resetTarget, setResetTarget] = useState<PublicUser | null>(null);
   const [resetPwd, setResetPwd] = useState("");
   const [resetMustChangePwd, setResetMustChangePwd] = useState(false);
-  const [ownerEditUser, setOwnerEditUser] = useState<PublicUser | null>(null);
+  const [ownerEditUser, setOwnerEditUser] = useState<AdminUserRecord | null>(null);
   const [createUserOpen, setCreateUserOpen] = useState(false);
   const [createDisplayName, setCreateDisplayName] = useState("");
   const [createPassword, setCreatePassword] = useState("");
@@ -777,16 +804,53 @@ export function AdminDashboard({
     }
   };
 
+  const findDuplicateMatch = (name?: string, url?: string, projectId?: string): string | null => {
+    const cleanName = (name || "").trim().toLowerCase();
+    const cleanUrl = (url || "").trim().toLowerCase();
+    const cleanPid = (projectId || "").trim().toLowerCase();
+    const slugFromUrl = cleanUrl.match(/modrinth\.com\/(?:mod|resourcepack)\/([^/?#]+)/i)?.[1]?.toLowerCase() || "";
+    const allPack = [...(pack?.mods || []), ...(pack?.resourcePacks || [])];
+    for (const item of allPack) {
+      if (cleanPid && item.modrinthProjectId && item.modrinthProjectId.toLowerCase() === cleanPid) {
+        return lang === "zh" ? `整合包已存在：${item.name}` : `Already in pack: ${item.name}`;
+      }
+      if (slugFromUrl && item.path.toLowerCase().includes(slugFromUrl)) {
+        return lang === "zh" ? `整合包已存在：${item.name}` : `Already in pack: ${item.name}`;
+      }
+      if (cleanName && cleanName.length >= 3 && item.name.trim().toLowerCase() === cleanName) {
+        return lang === "zh" ? `整合包已存在同名項目：${item.name}` : `Duplicate in pack: ${item.name}`;
+      }
+    }
+    for (const op of queue) {
+      if (op.op === "remove") continue;
+      const opUrl = ("url" in op && op.url ? op.url : "").trim().toLowerCase();
+      const opName = ("name" in op && op.name ? op.name : "").trim().toLowerCase();
+      if (cleanUrl && opUrl && opUrl === cleanUrl) {
+        return lang === "zh" ? `已在待發佈隊列：${op.name || opUrl}` : `Already in queue: ${op.name || opUrl}`;
+      }
+      if (cleanName && cleanName.length >= 3 && opName === cleanName) {
+        return lang === "zh" ? `已在待發佈隊列：${op.name}` : `Already in queue: ${op.name}`;
+      }
+    }
+    return null;
+  };
+
   const handleQueueMrForm = (e: React.FormEvent) => {
     e.preventDefault();
     const url = mrFormUrl.trim();
     if (!url) return;
     const name = mrFormName.trim() || undefined;
     const selectedVer = mrFormVersions.find((v) => v.id === mrFormVersionId);
-    const optDescClean = mrFormOptDesc.trim() || undefined;
+    const optDescRaw = mrFormOptDesc.trim();
 
     if (mrType === "mod") {
       const isOpt = mrFormSide !== "server" && mrFormOptional;
+      const optDescFormatted = isOpt
+        ? formatUnsupOptionDescription({
+            kind: "mod",
+            baseDescription: optDescRaw || name || ""
+          })
+        : undefined;
       pushQueue([
         {
           op: "modrinth_add",
@@ -799,12 +863,19 @@ export function AdminDashboard({
             ? {
                 optional: true,
                 optional_default: mrFormOptDefault,
-                optional_description: optDescClean
+                optional_description: optDescFormatted || undefined
               }
             : {})
         }
       ]);
     } else {
+      const optDescFormatted = mrFormRpOptional
+        ? formatUnsupOptionDescription({
+            kind: "resourcepack",
+            rpMode: mrFormRpMode,
+            baseDescription: optDescRaw || name || ""
+          })
+        : undefined;
       pushQueue([
         {
           op: "modrinth_add",
@@ -816,7 +887,7 @@ export function AdminDashboard({
             ? {
                 optional: true,
                 optional_default: mrFormOptDefault,
-                optional_description: optDescClean
+                optional_description: optDescFormatted || undefined
               }
             : {})
         }
@@ -885,7 +956,16 @@ export function AdminDashboard({
         side,
         meta_folder: "mods",
         mtr4Risk: hit.mtr4Risk,
-        ...(isOpt ? { optional: true, optional_default: true } : {})
+        ...(isOpt
+          ? {
+              optional: true,
+              optional_default: true,
+              optional_description: formatUnsupOptionDescription({
+                kind: "mod",
+                baseDescription: hit.description || hit.title
+              })
+            }
+          : {})
       };
     }
     const mode = mrRpModeMap[hit.projectId] || "auto";
@@ -913,11 +993,19 @@ export function AdminDashboard({
     const url = extUrl.trim();
     if (!url) return;
     const name = extName.trim() || undefined;
+    const isRp = extKind === "rp_auto" || extKind === "rp_optional";
+    const formattedOptDesc = extOptional
+      ? formatUnsupOptionDescription({
+          kind: isRp ? "resourcepack" : "mod",
+          rpMode: extKind === "rp_optional" ? "optional" : "auto",
+          baseDescription: extOptDesc.trim() || name || ""
+        })
+      : undefined;
     const optPayload = extOptional
       ? {
           optional: true as const,
           optional_default: extOptDefault,
-          optional_description: extOptDesc.trim() || undefined
+          optional_description: formattedOptDesc || undefined
         }
       : {};
     let op: BatchOperation;
@@ -935,7 +1023,7 @@ export function AdminDashboard({
     } else if (extKind === "mod_server") {
       op = { op: "url_add_mod", url, name, side: "server" };
     } else {
-      op = { op: "url_add_mod", url, name, side: "both" };
+      op = { op: "url_add_mod", url, name, side: "both", ...optPayload };
     }
     pushQueue([op]);
     setExtUrl("");
@@ -983,43 +1071,73 @@ export function AdminDashboard({
     }
   };
 
-  const openDescModal = (item: {
+  const openUnifiedEditor = (item: {
     path: string;
     name: string;
-    filename: string;
+    filename?: string;
     kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+    rpMode?: "auto" | "optional";
     modrinthProjectId?: string;
     modrinthVersionId?: string;
     descriptionZh?: string;
     descriptionEn?: string;
+    optional?: boolean;
+    optionalDefault?: boolean;
+    optionalDescription?: string;
   }) => {
-    setDescTarget({
+    const packMatch =
+      item.kind === "mod"
+        ? pack?.mods.find((m) => m.path === item.path)
+        : pack?.resourcePacks.find((r) => r.path === item.path);
+    const resolvedSide = item.side ?? (packMatch && "side" in packMatch ? packMatch.side : undefined);
+    const resolvedRpMode =
+      item.rpMode ?? (packMatch && "mode" in packMatch ? packMatch.mode : undefined);
+    const resolvedOpt = item.optional ?? Boolean(packMatch?.optional);
+    const resolvedOptDefault = item.optionalDefault ?? (packMatch?.optionalDefault !== false);
+    const resolvedOptDesc = item.optionalDescription ?? packMatch?.optionalDescription ?? "";
+    const resolvedDescZh = item.descriptionZh ?? packMatch?.descriptionZh ?? "";
+    const resolvedDescEn = item.descriptionEn ?? packMatch?.descriptionEn ?? "";
+    const resolvedFilename = item.filename || packMatch?.filename || item.name;
+
+    setEditItemTarget({
       path: item.path,
       name: item.name,
-      filename: item.filename,
+      filename: resolvedFilename,
       kind: item.kind,
-      modrinthProjectId: item.modrinthProjectId,
-      modrinthVersionId: item.modrinthVersionId
+      side: resolvedSide,
+      rpMode: resolvedRpMode,
+      modrinthProjectId: item.modrinthProjectId ?? packMatch?.modrinthProjectId,
+      modrinthVersionId: item.modrinthVersionId ?? packMatch?.modrinthVersionId,
+      initialOptional: resolvedOpt,
+      initialOptDefault: resolvedOptDefault,
+      initialOptDesc: resolvedOptDesc,
+      initialRpMode: resolvedRpMode
     });
-    setDescZh(item.descriptionZh || "");
-    setDescEn(item.descriptionEn || "");
+    setDescZh(resolvedDescZh);
+    setDescEn(resolvedDescEn);
+    setOptEnabled(resolvedOpt);
+    setOptDefault(resolvedOptDefault);
+    setOptDesc(stripUnsupPrefix(resolvedOptDesc));
+    setEditRpMode(resolvedRpMode || "auto");
     setAiNotice("");
   };
 
-  const handleAiGenerateDescription = async () => {
-    if (!descTarget) return;
+  const handleAiGenerateDescription = async (regenerate = false) => {
+    if (!editItemTarget) return;
     setAiGenerating(true);
     setAiNotice("");
     try {
       const res = await api.adminGenerateDescription({
-        path: descTarget.path,
-        name: descTarget.name,
-        filename: descTarget.filename,
-        kind: descTarget.kind,
-        modrinthProjectId: descTarget.modrinthProjectId,
-        modrinthVersionId: descTarget.modrinthVersionId,
-        existingZh: descZh.trim() || undefined,
-        existingEn: descEn.trim() || undefined,
+        path: editItemTarget.path,
+        name: editItemTarget.name,
+        filename: editItemTarget.filename,
+        kind: editItemTarget.kind,
+        modrinthProjectId: editItemTarget.modrinthProjectId,
+        modrinthVersionId: editItemTarget.modrinthVersionId,
+        existingZh: regenerate ? undefined : descZh.trim() || undefined,
+        existingEn: regenerate ? undefined : descEn.trim() || undefined,
+        regenerate,
         save: false
       });
       if (res.zh) setDescZh(res.zh);
@@ -1035,8 +1153,8 @@ export function AdminDashboard({
       } else {
         setAiNotice(
           lang === "zh"
-            ? `已自動生成雙語簡介${depInfo}，請檢查後點擊「儲存描述」。`
-            : `Bilingual summary generated${depInfo} — review and click Save Description.`
+            ? `已${regenerate ? "重新" : "自動"}生成雙語簡介${depInfo}，請檢查後點擊儲存。`
+            : `${regenerate ? "Regenerated" : "Generated"} bilingual summary${depInfo} — review and click Save.`
         );
       }
     } catch (err) {
@@ -1046,49 +1164,130 @@ export function AdminDashboard({
     }
   };
 
-  const handleSaveDescription = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!descTarget) return;
-    setDescSaving(true);
+  const handleBackfillMissingDescriptions = async () => {
+    if (isOffline || isPreviewing || backfillingDesc) return;
+    setBackfillingDesc(true);
     try {
-      await api.adminSaveDescription({
-        path: descTarget.path,
-        zh: descZh.trim(),
-        en: descEn.trim()
-      });
+      const res = await api.adminBackfillMissingDescriptions({ limit: 10 });
       onToast(
-        lang === "zh" ? `已儲存「${descTarget.name}」用途描述` : `Saved description for ${descTarget.name}`,
+        lang === "zh"
+          ? res.processed > 0
+            ? `已補齊 ${res.processed} 項缺少簡介（尚餘 ${res.remaining} 項）`
+            : "所有項目皆已有雙語簡介！"
+          : res.processed > 0
+            ? `Backfilled ${res.processed} missing description(s) (${res.remaining} remaining)`
+            : "All items already have descriptions!",
         "ok"
       );
-      setDescTarget(null);
-      onRefreshAll();
+      if (res.processed > 0) {
+        onRefreshAll();
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Save description failed", "err");
+      onToast(err instanceof Error ? err.message : "Backfill failed", "err");
     } finally {
-      setDescSaving(false);
+      setBackfillingDesc(false);
     }
   };
 
-  const handleQueueOptional = (e: React.FormEvent) => {
+  const handleDirectRemoveItem = (item: {
+    path: string;
+    name: string;
+    kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+  }) => {
+    pushQueue([
+      {
+        op: "remove",
+        path: item.path,
+        name: item.name,
+        kind: item.kind,
+        side: item.side
+      }
+    ]);
+  };
+
+  const handleSaveUnifiedEditor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!optTarget) return;
-    if (optTarget.kind === "mod" && optEnabled && optTarget.side === "server") {
+    if (!editItemTarget) return;
+    if (editItemTarget.kind === "mod" && optEnabled && editItemTarget.side === "server") {
       onToast(t.optionalBothBlocked, "err");
       return;
     }
-    pushQueue([
-      {
-        op: "set_optional",
-        path: optTarget.path,
-        name: optTarget.name,
-        kind: optTarget.kind,
-        side: optTarget.side,
-        optional: optEnabled,
-        default: optDefault,
-        description: optDesc.trim() || undefined
+
+    setDescSaving(true);
+    try {
+      // 1) Save bilingual descriptions directly to KV
+      await api.adminSaveDescription({
+        path: editItemTarget.path,
+        zh: descZh.trim(),
+        en: descEn.trim()
+      });
+
+      // 2) Queue packwiz optional / resource pack mode changes if modified
+      const queuedOps: BatchOperation[] = [];
+      const baseOptDesc = optDesc.trim() || (descZh.trim() && descEn.trim() ? `${descZh.trim()} / ${descEn.trim()}` : descZh.trim() || descEn.trim() || editItemTarget.name);
+      const formattedOptDesc = optEnabled
+        ? formatUnsupOptionDescription({
+            kind: editItemTarget.kind,
+            rpMode: editItemTarget.kind === "resourcepack" ? editRpMode : undefined,
+            baseDescription: baseOptDesc
+          })
+        : "";
+
+      const optChanged =
+        editItemTarget.side !== "server" &&
+        (optEnabled !== editItemTarget.initialOptional ||
+          (optEnabled &&
+            (optDefault !== editItemTarget.initialOptDefault ||
+              formattedOptDesc !== editItemTarget.initialOptDesc)));
+
+      if (optChanged) {
+        queuedOps.push({
+          op: "set_optional",
+          path: editItemTarget.path,
+          name: editItemTarget.name,
+          kind: editItemTarget.kind,
+          side: editItemTarget.side,
+          optional: optEnabled,
+          default: optDefault,
+          description: formattedOptDesc || undefined
+        });
       }
-    ]);
-    setOptTarget(null);
+
+      if (
+        editItemTarget.kind === "resourcepack" &&
+        editItemTarget.initialRpMode &&
+        editRpMode !== editItemTarget.initialRpMode
+      ) {
+        queuedOps.push({
+          op: "move_rp",
+          from: editItemTarget.path,
+          to_mode: editRpMode,
+          name: editItemTarget.name
+        });
+      }
+
+      if (queuedOps.length > 0) {
+        pushQueue(queuedOps);
+      }
+
+      onToast(
+        lang === "zh"
+          ? queuedOps.length > 0
+            ? `已儲存「${editItemTarget.name}」簡介，並將整合包變更加入待發佈隊列`
+            : `已儲存「${editItemTarget.name}」設定與簡介`
+          : queuedOps.length > 0
+            ? `Saved description for ${editItemTarget.name} and queued pack changes`
+            : `Saved settings for ${editItemTarget.name}`,
+        "ok"
+      );
+      setEditItemTarget(null);
+      onRefreshAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Save item settings failed", "err");
+    } finally {
+      setDescSaving(false);
+    }
   };
 
   const uploadLocalFileToDraft = async (file: File, inspectedName?: string) => {
@@ -1308,7 +1507,10 @@ export function AdminDashboard({
           ? {
               optional: true,
               optional_default: row.optDefault,
-              optional_description: row.optDesc.trim() || undefined
+              optional_description: formatUnsupOptionDescription({
+                kind: "mod",
+                baseDescription: row.optDesc.trim() || hit.projectTitle
+              })
             }
           : {};
       pushQueue([
@@ -1328,7 +1530,11 @@ export function AdminDashboard({
           ? {
               optional: true as const,
               optional_default: row.optDefault,
-              optional_description: row.optDesc.trim() || undefined
+              optional_description: formatUnsupOptionDescription({
+                kind: "resourcepack",
+                rpMode: row.rpMode,
+                baseDescription: row.optDesc.trim() || hit.projectTitle
+              })
             }
           : {};
       pushQueue([
@@ -1342,10 +1548,7 @@ export function AdminDashboard({
         }
       ]);
     }
-    patchBatchRow(row.id, {
-      status: "done",
-      statusMsg: lang === "zh" ? "已改用 Modrinth 官方源加入待發佈清單" : "Queued from official Modrinth source"
-    });
+    removeBatchRow(row.id);
   };
 
   const handleStartBatchUpload = async () => {
@@ -1365,6 +1568,7 @@ export function AdminDashboard({
 
     setBatchUploadRunning(true);
     let successCount = 0;
+    const succeededIds = new Set<string>();
     try {
       for (const row of targets) {
         if (row.conflictAction === "skip") {
@@ -1407,14 +1611,11 @@ export function AdminDashboard({
               attachmentReleaseTag: uploaded.releaseTag,
               ownerOnly: isOwner ? row.draftOwnerOnly : false
             });
-            patchBatchRow(row.id, {
-              status: "done",
-              statusMsg: lang === "zh" ? "已暫存至草稿區" : "Saved as draft"
-            });
+            succeededIds.add(row.id);
           } else {
             const uploaded = await api.adminUploadRelease(row.file);
             const displayName = row.inspect.name?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
-            const optDescClean = row.optDesc.trim() || undefined;
+            const optDescClean = row.optDesc.trim();
             const catPayload = row.categoryId ? { categoryId: row.categoryId } : {};
             const op: BatchOperation =
               row.kind === "mod"
@@ -1425,7 +1626,14 @@ export function AdminDashboard({
                     name: displayName,
                     ...catPayload,
                     ...(row.jarSide !== "server" && row.isOptional
-                      ? { optional: true, optional_default: row.optDefault, optional_description: optDescClean }
+                      ? {
+                          optional: true,
+                          optional_default: row.optDefault,
+                          optional_description: formatUnsupOptionDescription({
+                            kind: "mod",
+                            baseDescription: optDescClean || displayName
+                          })
+                        }
                       : {})
                   }
                 : row.rpMode === "auto"
@@ -1435,7 +1643,15 @@ export function AdminDashboard({
                       name: displayName,
                       ...catPayload,
                       ...(row.isOptional
-                        ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
+                        ? {
+                            optional: true as const,
+                            optional_default: row.optDefault,
+                            optional_description: formatUnsupOptionDescription({
+                              kind: "resourcepack",
+                              rpMode: "auto",
+                              baseDescription: optDescClean || displayName
+                            })
+                          }
                         : {})
                     }
                   : {
@@ -1444,14 +1660,19 @@ export function AdminDashboard({
                       name: displayName,
                       ...catPayload,
                       ...(row.isOptional
-                        ? { optional: true as const, optional_default: row.optDefault, optional_description: optDescClean }
+                        ? {
+                            optional: true as const,
+                            optional_default: row.optDefault,
+                            optional_description: formatUnsupOptionDescription({
+                              kind: "resourcepack",
+                              rpMode: "optional",
+                              baseDescription: optDescClean || displayName
+                            })
+                          }
                         : {})
                     };
             pushQueue([op]);
-            patchBatchRow(row.id, {
-              status: "done",
-              statusMsg: lang === "zh" ? "已上傳並加入待發佈清單" : "Uploaded & queued"
-            });
+            succeededIds.add(row.id);
           }
           successCount += 1;
         } catch (err) {
@@ -1462,12 +1683,15 @@ export function AdminDashboard({
         }
       }
 
+      if (succeededIds.size > 0) {
+        setBatchUploadRows((prev) => prev.filter((r) => !succeededIds.has(r.id)));
+      }
       if (successCount > 0) {
         void loadDrafts();
         onToast(
           lang === "zh"
-            ? `批量上傳完成：${successCount} 個項目已成功處理`
-            : `Batch upload complete: ${successCount} item(s) processed`,
+            ? `批量上傳完成：${successCount} 個項目已成功處理並自動移出清單`
+            : `Batch upload complete: ${successCount} item(s) processed and cleared`,
           "ok"
         );
       }
@@ -1862,8 +2086,9 @@ export function AdminDashboard({
     if (queue.length === 0) return;
     setPublishing(true);
     try {
-      const res = await api.adminBatchSync(queue);
-      setQueue([]);
+      const res = await api.adminBatchSync(queue, { clearQueue: true });
+      setQueue([], true);
+      setMobileQueueOpen(false);
       setAternosResult({ workflowUrl: res.workflowUrl, aternosTodos: res.aternosTodos });
       onToast(
         lang === "zh" ? "已送出全部變更，正在背景自動同步！" : "Changes submitted and syncing in the background!",
@@ -1992,14 +2217,24 @@ export function AdminDashboard({
     const decision = s.type === "mod-update" ? "updated" : "approved";
     setApproveSubmitting(true);
     try {
-      const res = await api.adminResolveSuggestion(s.issueNumber, { decision });
-      const formalDesc =
+      const res = await api.adminResolveSuggestion(s.id || s.issueNumber, { decision });
+      const rawFormalDesc =
         approveOptDesc.trim() ||
         (approveDescZh.trim() && approveDescEn.trim()
           ? `${approveDescZh.trim()} / ${approveDescEn.trim()}`
-          : approveDescZh.trim() || approveDescEn.trim() || undefined);
+          : approveDescZh.trim() || approveDescEn.trim() || s.targetName);
       const isOptionalMod = approveSide !== "server" && approveOptional;
       const isOptionalRp = approveRpOptional;
+      const formattedModDesc = isOptionalMod
+        ? formatUnsupOptionDescription({ kind: "mod", baseDescription: rawFormalDesc })
+        : undefined;
+      const formattedRpDesc = isOptionalRp
+        ? formatUnsupOptionDescription({
+            kind: "resourcepack",
+            rpMode: approveRpMode,
+            baseDescription: rawFormalDesc
+          })
+        : undefined;
 
       if (s.targetUrl) {
         if (s.type === "mod-update" && s.modFile && s.targetUrl.includes("modrinth.com/")) {
@@ -2022,7 +2257,7 @@ export function AdminDashboard({
               meta_folder: "mods",
               optional: isOptionalMod || undefined,
               optional_default: isOptionalMod ? approveOptDefault : undefined,
-              optional_description: isOptionalMod ? formalDesc : undefined
+              optional_description: isOptionalMod ? formattedModDesc : undefined
             }
           ]);
         } else if (s.type === "mod" && s.targetUrl.includes("curseforge.com/")) {
@@ -2034,7 +2269,7 @@ export function AdminDashboard({
               side: approveSide,
               optional: isOptionalMod || undefined,
               optional_default: isOptionalMod ? approveOptDefault : undefined,
-              optional_description: isOptionalMod ? formalDesc : undefined
+              optional_description: isOptionalMod ? formattedModDesc : undefined
             }
           ]);
         } else if (s.type === "mod") {
@@ -2046,7 +2281,7 @@ export function AdminDashboard({
               side: approveSide,
               optional: isOptionalMod || undefined,
               optional_default: isOptionalMod ? approveOptDefault : undefined,
-              optional_description: isOptionalMod ? formalDesc : undefined
+              optional_description: isOptionalMod ? formattedModDesc : undefined
             }
           ]);
         } else if (s.type === "resourcepack" && s.targetUrl.includes("modrinth.com/")) {
@@ -2060,7 +2295,7 @@ export function AdminDashboard({
                 ? {
                     optional: true,
                     optional_default: approveOptDefault,
-                    optional_description: formalDesc
+                    optional_description: formattedRpDesc
                   }
                 : {})
             }
@@ -2075,7 +2310,7 @@ export function AdminDashboard({
                 ? {
                     optional: true,
                     optional_default: approveOptDefault,
-                    optional_description: formalDesc
+                    optional_description: formattedRpDesc
                   }
                 : {})
             }
@@ -2099,7 +2334,7 @@ export function AdminDashboard({
     }
     const decision = s.type === "mod-update" ? "updated" : "approved";
     try {
-      const res = await api.adminResolveSuggestion(s.issueNumber, { decision });
+      const res = await api.adminResolveSuggestion(s.id || s.issueNumber, { decision });
       setWhatsappModal(res.whatsappMessage);
       onRefreshAll();
     } catch (err) {
@@ -2143,7 +2378,7 @@ export function AdminDashboard({
         optional
       });
       setImportWorkflowUrl(dispatchRes.workflowUrl);
-      const res = await api.adminResolveSuggestion(s.issueNumber, {
+      const res = await api.adminResolveSuggestion(s.id || s.issueNumber, {
         decision: s.type === "mod-update" ? "updated" : "approved"
       });
       setWhatsappModal(res.whatsappMessage);
@@ -2165,7 +2400,7 @@ export function AdminDashboard({
     e.preventDefault();
     if (!declineTarget || !declineReason.trim()) return;
     try {
-      const res = await api.adminResolveSuggestion(declineTarget.issueNumber, {
+      const res = await api.adminResolveSuggestion(declineTarget.id || declineTarget.issueNumber, {
         decision: "declined",
         reason: declineReason.trim()
       });
@@ -2243,6 +2478,20 @@ export function AdminDashboard({
   const pendingSuggestions = useMemo(() => suggestions.filter((s) => s.status === "pending"), [suggestions]);
   const pendingUsers = useMemo(() => users.filter((u) => u.status === "pending"), [users]);
   const otherUsers = useMemo(() => users.filter((u) => u.status !== "pending"), [users]);
+  const filteredOtherUsers = useMemo(
+    () => (onlyMissingMcId ? otherUsers.filter((u) => !u.minecraftId?.trim()) : otherUsers),
+    [otherUsers, onlyMissingMcId]
+  );
+  const missingMcIdCount = useMemo(
+    () => otherUsers.filter((u) => !u.minecraftId?.trim()).length,
+    [otherUsers]
+  );
+  const showQueueSidebar =
+    subTab === "modrinth" ||
+    subTab === "external" ||
+    subTab === "manage" ||
+    subTab === "drafts" ||
+    subTab === "review";
   const selectedRemoveCount = Object.values(selectedRemovePaths).filter(Boolean).length;
 
   const describeOp = (op: BatchOperation): string => {
@@ -2310,7 +2559,7 @@ export function AdminDashboard({
   };
 
   return (
-    <div className="admin-layout">
+    <div className={`admin-layout ${showQueueSidebar ? "" : "admin-layout-no-queue"}`}>
       <div className="admin-main stack-md">
         {/* Owner-only cross-device Developer Mode toggle bar */}
         {isOwner && (
@@ -2475,8 +2724,30 @@ export function AdminDashboard({
                   <div key={u.id} className="member-row member-row-pending">
                     <div className="member-id">
                       <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
-                      <div>
-                        <strong>{u.displayName}</strong>
+                      <div className="min-w-0">
+                        <div className="row-gap wrap-row">
+                          <strong>{u.displayName}</strong>
+                          {u.minecraftId && (
+                            <span className="mcid-pill">
+                              <span>MC: {u.minecraftId}</span>
+                              <button
+                                type="button"
+                                className="btn-icon-xs"
+                                onClick={() => onCopy(u.minecraftId!, "Minecraft ID")}
+                                aria-label={lang === "zh" ? `複製 ${u.minecraftId}` : `Copy ${u.minecraftId}`}
+                              >
+                                <CopyIcon size={11} />
+                              </button>
+                            </span>
+                          )}
+                          {u.email && <span className="muted-xs mono">{u.email}</span>}
+                        </div>
+                        {u.adminNote && (
+                          <div className="member-admin-note">
+                            <strong>{lang === "zh" ? "管理備註：" : "Admin note: "}</strong>
+                            <span>{u.adminNote}</span>
+                          </div>
+                        )}
                         <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
                       </div>
                     </div>
@@ -2518,18 +2789,41 @@ export function AdminDashboard({
             )}
 
             <hr className="divider" />
-            <h3 className="section-title-sm">
-              {t.activeMembersTitle} ({otherUsers.length})
-            </h3>
-            {otherUsers.length === 0 ? (
-              <p className="muted-note">{lang === "zh" ? "暫無已開通會員。" : "No active members yet."}</p>
+            <div className="section-toolbar">
+              <h3 className="section-title-sm">
+                {t.activeMembersTitle} ({filteredOtherUsers.length}
+                {onlyMissingMcId ? ` / ${otherUsers.length}` : ""})
+              </h3>
+              <label className="check-inline muted-sm">
+                <input
+                  type="checkbox"
+                  checked={onlyMissingMcId}
+                  onChange={(e) => setOnlyMissingMcId(e.target.checked)}
+                />
+                <span>
+                  {lang === "zh"
+                    ? `只顯示未填 MC ID (${missingMcIdCount})`
+                    : `Missing MC ID only (${missingMcIdCount})`}
+                </span>
+              </label>
+            </div>
+            {filteredOtherUsers.length === 0 ? (
+              <p className="muted-note">
+                {onlyMissingMcId
+                  ? lang === "zh"
+                    ? "全部已開通會員均已填寫 Minecraft 遊戲 ID。"
+                    : "All active members have set a Minecraft ID."
+                  : lang === "zh"
+                    ? "暫無已開通會員。"
+                    : "No active members yet."}
+              </p>
             ) : (
               <div className="member-list">
-                {otherUsers.map((u) => (
+                {filteredOtherUsers.map((u) => (
                   <div key={u.id} className="member-row">
                     <div className="member-id">
                       <Avatar name={u.displayName} color={u.avatarColor} initials={u.initials} src={u.avatarDataUrl} />
-                      <div>
+                      <div className="min-w-0">
                         <div className="row-gap wrap-row">
                           <strong>{u.displayName}</strong>
                           <span className={`badge ${u.status === "disabled" ? "badge-danger" : "badge-both"}`}>
@@ -2549,7 +2843,31 @@ export function AdminDashboard({
                               {lang === "zh" ? "須改密碼" : "Must Change Pwd"}
                             </span>
                           )}
+                          {u.minecraftId ? (
+                            <span className="mcid-pill">
+                              <span>MC: {u.minecraftId}</span>
+                              <button
+                                type="button"
+                                className="btn-icon-xs"
+                                onClick={() => onCopy(u.minecraftId!, "Minecraft ID")}
+                                aria-label={lang === "zh" ? `複製 ${u.minecraftId}` : `Copy ${u.minecraftId}`}
+                              >
+                                <CopyIcon size={11} />
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="badge badge-neutral">
+                              {lang === "zh" ? "未填 MC ID" : "No MC ID"}
+                            </span>
+                          )}
                         </div>
+                        {u.email && <div className="muted-xs mono">{u.email}</div>}
+                        {u.adminNote && (
+                          <div className="member-admin-note">
+                            <strong>{lang === "zh" ? "管理備註：" : "Admin note: "}</strong>
+                            <span>{u.adminNote}</span>
+                          </div>
+                        )}
                         <div className="muted-sm">{new Date(u.createdAt).toLocaleString()}</div>
                       </div>
                     </div>
@@ -2786,6 +3104,7 @@ export function AdminDashboard({
                       mrOptMap[h.projectId] !== undefined
                         ? mrOptMap[h.projectId]
                         : effectiveSide === "client";
+                    const dupLabel = findDuplicateMatch(h.title, h.pageUrl, h.projectId);
                     return (
                       <div key={h.projectId} className="mr-hit mr-hit-admin">
                         <input
@@ -2817,6 +3136,11 @@ export function AdminDashboard({
                               <strong>{h.title}</strong>
                             </a>
                             {h.latestVersionNumber && <span className="version-tag">{h.latestVersionNumber}</span>}
+                            {dupLabel && (
+                              <span className="badge badge-warn-subtle" title={dupLabel}>
+                                {lang === "zh" ? "重複項目" : "Duplicate"}
+                              </span>
+                            )}
                             {h.projectType === "mod" && detectModrinthSide(h) === "client" && (
                               <span className="badge badge-client">{t.sideClient}</span>
                             )}
@@ -2831,6 +3155,7 @@ export function AdminDashboard({
                             )}
                           </div>
                           <p className="muted-sm line-clamp-2">{h.description}</p>
+                          {dupLabel && <p className="muted-xs" style={{ color: "#92400e", margin: "0.15rem 0 0" }}>{dupLabel}</p>}
                           {h.mtr4WarningReason && <p className="danger-note">{h.mtr4WarningReason}</p>}
                         </div>
 
@@ -2839,7 +3164,7 @@ export function AdminDashboard({
                             <>
                               <select
                                 className="input input-xs"
-                                aria-label={lang === "zh" ? "端點" : "Side"}
+                                aria-label={lang === "zh" ? "安裝環境" : "Environment"}
                                 value={effectiveSide}
                                 onChange={(e) => {
                                   const nextSide = e.target.value as "both" | "client" | "server";
@@ -2954,6 +3279,16 @@ export function AdminDashboard({
                 )}
               </div>
 
+              {(() => {
+                const mrFormDup = findDuplicateMatch(mrFormName, mrFormUrl);
+                return mrFormDup ? (
+                  <div className="alert alert-warn alert-inline" role="status">
+                    <AlertIcon size={14} />
+                    <span>{mrFormDup}</span>
+                  </div>
+                ) : null;
+              })()}
+
               <form className="stack-sm" onSubmit={handleQueueMrForm}>
                 <div className="field-grid-2">
                   <div className="field">
@@ -3012,7 +3347,7 @@ export function AdminDashboard({
                   <>
                     <div className="field-grid-2">
                       <div className="field">
-                        <label htmlFor="admin-mr-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
+                        <label htmlFor="admin-mr-side">{lang === "zh" ? "模組安裝環境" : "Mod Environment"}</label>
                         <select
                           id="admin-mr-side"
                           className="input"
@@ -3279,7 +3614,7 @@ export function AdminDashboard({
                   <div className="section-toolbar">
                     <strong className="muted-sm">
                       {lang === "zh"
-                        ? "批次預設（按類型隔離：.jar 端點只套 .jar、.zip 套用方式只套 .zip）"
+                        ? "批次預設（按類型隔離：.jar 安裝環境只套 .jar、.zip 套用方式只套 .zip）"
                         : "Batch Defaults (type-isolated: .jar fields → mods only, .zip fields → packs only)"}
                     </strong>
                     <div className="row-gap wrap-row">
@@ -3304,7 +3639,7 @@ export function AdminDashboard({
                   </div>
                   <div className="field-grid-3">
                     <label className="field">
-                      <span className="muted-xs">{lang === "zh" ? ".jar 端點（僅 .jar）" : ".jar Side (mods only)"}</span>
+                      <span className="muted-xs">{lang === "zh" ? ".jar 安裝環境（僅 .jar）" : ".jar Environment (mods only)"}</span>
                       <select
                         className="input input-sm"
                         value={batchDefaults.jarSide}
@@ -3312,8 +3647,8 @@ export function AdminDashboard({
                           setBatchDefaults((d) => ({ ...d, jarSide: e.target.value as "both" | "client" | "server" }))
                         }
                       >
-                        <option value="client">{t.sideClient}</option>
                         <option value="both">{t.sideBoth}</option>
+                        <option value="client">{t.sideClient}</option>
                         <option value="server">{t.sideServer}</option>
                       </select>
                     </label>
@@ -3408,7 +3743,13 @@ export function AdminDashboard({
                               <div className="row-gap wrap-row">
                                 <strong>{row.inspect.name}</strong>
                                 <span className={`badge ${row.kind === "mod" ? "badge-both" : "badge-paxi"}`}>
-                                  {row.kind === "mod" ? ".jar 模組" : ".zip 資源包"}
+                                  {row.kind === "mod"
+                                    ? lang === "zh"
+                                      ? ".jar 模組"
+                                      : ".jar Mod"
+                                    : lang === "zh"
+                                      ? ".zip 資源包"
+                                      : ".zip Resource Pack"}
                                 </span>
                                 {modInspect?.version && <span className="version-tag">{modInspect.version}</span>}
                                 <span className="muted-xs">
@@ -3511,7 +3852,7 @@ export function AdminDashboard({
                                 <select
                                   className="input input-sm"
                                   value={row.jarSide}
-                                  aria-label={lang === "zh" ? "端點" : "Side"}
+                                  aria-label={lang === "zh" ? "安裝環境" : "Environment"}
                                   onChange={(e) =>
                                     patchBatchRow(
                                       row.id,
@@ -3520,8 +3861,8 @@ export function AdminDashboard({
                                     )
                                   }
                                 >
-                                  <option value="client">{t.sideClient}</option>
                                   <option value="both">{t.sideBoth}</option>
+                                  <option value="client">{t.sideClient}</option>
                                   <option value="server">{t.sideServer}</option>
                                 </select>
                                 <select
@@ -3624,7 +3965,7 @@ export function AdminDashboard({
 
                 <div className="field">
                   <label htmlFor="upload-jar-side">
-                    {lang === "zh" ? ".jar 自訂模組端點" : ".jar Custom Mod Side"}
+                    {lang === "zh" ? ".jar 自訂模組安裝環境" : ".jar Custom Mod Environment"}
                   </label>
                   <select
                     id="upload-jar-side"
@@ -3971,6 +4312,15 @@ export function AdminDashboard({
                   ? "支援自動背景拉取超大檔案（>95 MB）：直連網址、GitHub Release、Google Drive 公開連結、Dropbox、Pixeldrain（百度網盤等需登入網盤需手動處理）。"
                   : "Supports background auto-fetch for large files (>95 MB): Direct URL, GitHub Release, public Google Drive, Dropbox, Pixeldrain (login-walled drives require manual handling)."}
               </p>
+              {(() => {
+                const extDup = findDuplicateMatch(extName, extUrl);
+                return extDup ? (
+                  <div className="alert alert-warn alert-inline" role="status">
+                    <AlertIcon size={14} />
+                    <span>{extDup}</span>
+                  </div>
+                ) : null;
+              })()}
               <form className="stack-sm" onSubmit={handleAddExternal}>
                 <div className="field-grid-2">
                   <div className="field">
@@ -3987,9 +4337,9 @@ export function AdminDashboard({
                     >
                       <option value="rp_auto">{t.rpAuto} (.zip URL)</option>
                       <option value="rp_optional">{t.rpOptional} (.zip URL)</option>
-                      <option value="mod_both">{lang === "zh" ? "外部直鏈 Mod（客戶端及伺服器端）" : "Direct Mod URL (Client & Server)"}</option>
-                      <option value="mod_client">{lang === "zh" ? "外部直鏈 Mod（客戶端）" : "Direct Mod URL (Client)"}</option>
-                      <option value="mod_server">{lang === "zh" ? "外部直鏈 Mod（僅伺服器端／免玩家下載）" : "Direct Mod URL (Server Only)"}</option>
+                      <option value="mod_both">{lang === "zh" ? "外部直鏈模組（客戶端及伺服器端）" : "Direct Mod URL (Client & Server)"}</option>
+                      <option value="mod_client">{lang === "zh" ? "外部直鏈模組（客戶端）" : "Direct Mod URL (Client)"}</option>
+                      <option value="mod_server">{lang === "zh" ? "外部直鏈模組（伺服器端／免玩家下載）" : "Direct Mod URL (Server / No Client Download)"}</option>
                       <option value="curseforge">CurseForge Mod URL</option>
                     </select>
                   </div>
@@ -4012,7 +4362,11 @@ export function AdminDashboard({
                     className="input"
                     value={extUrl}
                     onChange={(e) => setExtUrl(e.target.value)}
-                    placeholder="https://drive.google.com/file/d/... 或 https://github.com/..."
+                    placeholder={
+                      lang === "zh"
+                        ? "https://drive.google.com/file/d/... 或 https://github.com/..."
+                        : "https://drive.google.com/file/d/... or https://github.com/..."
+                    }
                     required
                   />
                 </div>
@@ -4156,6 +4510,23 @@ export function AdminDashboard({
                   >
                     <LinkSyncIcon size={13} />
                     <span>{scanningCustom ? t.scanningCustomFiles : t.scanCustomFilesBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-nowrap"
+                    onClick={() => void handleBackfillMissingDescriptions()}
+                    disabled={backfillingDesc || isOffline || isPreviewing}
+                  >
+                    <SparklesIcon size={13} />
+                    <span>
+                      {backfillingDesc
+                        ? lang === "zh"
+                          ? "AI 補齊中…"
+                          : "Backfilling…"
+                        : lang === "zh"
+                          ? "✨ 一鍵補齊缺少簡介"
+                          : "✨ Auto-Fill Missing Descriptions"}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -4391,18 +4762,9 @@ export function AdminDashboard({
                 setSelectedRemovePaths((prev) => ({ ...prev, [itemPath]: checked }))
               }
               onBatchRemove={queueBatchRemovals}
-              onEditDesc={(target) => openDescModal(target)}
-              onEditOptional={(target) => {
-                setOptTarget({
-                  path: target.path,
-                  name: target.name,
-                  kind: target.kind,
-                  side: target.side
-                });
-                setOptEnabled(Boolean(target.optional));
-                setOptDefault(target.optionalDefault !== false);
-                setOptDesc(target.optionalDescription || "");
-              }}
+              onDirectRemoveItem={handleDirectRemoveItem}
+              onEditDesc={(target) => openUnifiedEditor(target)}
+              onEditOptional={(target) => openUnifiedEditor(target)}
               onMoveRpMode={(rp) =>
                 pushQueue([
                   {
@@ -4446,87 +4808,133 @@ export function AdminDashboard({
               <p className="muted-note">{lang === "zh" ? "目前沒有待審核嘅玩家建議。" : "No pending suggestions."}</p>
             ) : (
               <div className="board-list">
-                {pendingSuggestions.map((s) => (
-                  <article key={s.issueNumber} className="board-item">
-                    <div className="board-item-head">
-                      <div className="board-item-title-row">
-                        <span className="badge badge-neutral">
-                          {s.type === "mod" ? t.typeNewMod : s.type === "resourcepack" ? t.typeNewRp : t.typeModUpdate}
-                        </span>
-                        <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
-                          #{s.issueNumber} {s.targetName}
-                        </a>
-                        {s.upvotes > 0 && (
-                          <span className="upvote-pill">
-                            <ArrowUpIcon size={12} />
-                            <span>+{s.upvotes}</span>
+                {pendingSuggestions.map((s) => {
+                  const isFeedback = s.type === "feedback";
+                  const itemKey = s.id || String(s.issueNumber);
+                  return (
+                    <article key={itemKey} className="board-item">
+                      <div className="board-item-head">
+                        <div className="board-item-title-row">
+                          <span className="badge badge-neutral">
+                            {s.type === "mod"
+                              ? t.typeNewMod
+                              : s.type === "resourcepack"
+                                ? t.typeNewRp
+                                : s.type === "mod-update"
+                                  ? t.typeModUpdate
+                                  : t.typeFeedback}
                           </span>
+                          {s.subType && <span className="badge badge-both">{s.subType}</span>}
+                          {s.privateToAdmins && (
+                            <span className="badge badge-warn-subtle">
+                              {lang === "zh" ? "僅管理員可見" : "Admin Only"}
+                            </span>
+                          )}
+                          {s.issueUrl ? (
+                            <a href={s.issueUrl} target="_blank" rel="noreferrer" className="issue-link">
+                              #{s.issueNumber} {s.targetName}
+                            </a>
+                          ) : (
+                            <strong className="issue-link">{s.targetName}</strong>
+                          )}
+                          {s.upvotes > 0 && (
+                            <span className="upvote-pill">
+                              <ArrowUpIcon size={12} />
+                              <span>+{s.upvotes}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="submitter-mini">
+                          <Avatar
+                            name={s.submitterName}
+                            color={s.submitterAvatarColor}
+                            src={s.submitterAvatarUrl}
+                            size={22}
+                          />
+                          <span>{s.submitterName}</span>
+                        </div>
+                      </div>
+                      {s.targetUrl && (
+                        <p className="board-meta">
+                          <a href={s.targetUrl} target="_blank" rel="noreferrer" className="text-link">
+                            <span>{s.targetUrl}</span>
+                            <ExternalLinkIcon size={12} />
+                          </a>
+                        </p>
+                      )}
+                      {s.notes && <p className="board-notes">{s.notes}</p>}
+                      {Array.isArray(s.kvAttachments) && s.kvAttachments.length > 0 && (
+                        <div className="row-gap wrap-row">
+                          {s.kvAttachments.map((att) => (
+                            <a
+                              key={att.id}
+                              href={`/api/suggestions/attachments/${encodeURIComponent(att.id)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="badge badge-category text-link"
+                            >
+                              <span>{att.fileName}</span>
+                              <ExternalLinkIcon size={11} />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      <div className="row-gap wrap-row">
+                        {!isFeedback && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success btn-nowrap"
+                            onClick={() => handleApproveSuggestion(s, true)}
+                          >
+                            <CheckIcon size={13} />
+                            <span>{lang === "zh" ? "批核並加入隊列" : "Approve & Queue"}</span>
+                          </button>
                         )}
-                      </div>
-                      <div className="submitter-mini">
-                        <Avatar
-                          name={s.submitterName}
-                          color={s.submitterAvatarColor}
-                          src={s.submitterAvatarUrl}
-                          size={22}
-                        />
-                        <span>{s.submitterName}</span>
-                      </div>
-                    </div>
-                    {s.targetUrl && (
-                      <p className="board-meta">
-                        <a href={s.targetUrl} target="_blank" rel="noreferrer" className="text-link">
-                          <span>{s.targetUrl}</span>
-                          <ExternalLinkIcon size={12} />
-                        </a>
-                      </p>
-                    )}
-                    {s.notes && <p className="board-notes">{s.notes}</p>}
-                    <div className="row-gap wrap-row">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-success btn-nowrap"
-                        onClick={() => handleApproveSuggestion(s, true)}
-                      >
-                        <CheckIcon size={13} />
-                        <span>{lang === "zh" ? "批核並加入隊列" : "Approve & Queue"}</span>
-                      </button>
-                      {s.targetUrl && s.type !== "mod-update" && (
+                        {!isFeedback && s.targetUrl && s.type !== "mod-update" && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary btn-nowrap"
+                            disabled={importingExternal || isOffline}
+                            onClick={() => void handleApproveAndBackgroundImport(s)}
+                          >
+                            <RocketIcon size={13} />
+                            <span>
+                              {lang === "zh"
+                                ? "批准並背景拉取（GitHub Actions）"
+                                : "Approve & Background Import (Actions)"}
+                            </span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary btn-nowrap"
-                          disabled={importingExternal || isOffline}
-                          onClick={() => void handleApproveAndBackgroundImport(s)}
+                          className="btn btn-sm btn-secondary btn-nowrap"
+                          onClick={() => handleApproveSuggestion(s, false)}
                         >
-                          <RocketIcon size={13} />
+                          <CheckIcon size={13} />
                           <span>
-                            {lang === "zh"
-                              ? "批准並背景拉取（GitHub Actions）"
-                              : "Approve & Background Import (Actions)"}
+                            {isFeedback
+                              ? lang === "zh"
+                                ? "標記已處理"
+                                : "Mark Resolved"
+                              : lang === "zh"
+                                ? "僅標記通過／已更新"
+                                : "Mark Resolved Only"}
                           </span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary btn-nowrap"
-                        onClick={() => handleApproveSuggestion(s, false)}
-                      >
-                        <CheckIcon size={13} />
-                        <span>{lang === "zh" ? "僅標記通過／已更新" : "Mark Resolved Only"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger btn-nowrap"
-                        onClick={() => {
-                          setDeclineTarget(s);
-                          setDeclineReason(DECLINE_PRESETS[0].bilingual);
-                        }}
-                      >
-                        {lang === "zh" ? "拒絕（移入回收桶）" : "Decline (Move to Trash)"}
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger btn-nowrap"
+                          onClick={() => {
+                            setDeclineTarget(s);
+                            setDeclineReason(DECLINE_PRESETS[0].bilingual);
+                          }}
+                        >
+                          {lang === "zh" ? "拒絕（移入回收桶）" : "Decline (Move to Trash)"}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
 
@@ -4640,7 +5048,7 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* 5b. Server Connection Settings */}
+        {/* 5b. Server Connection Settings & Site Content (Announcements / Map / FAQ / Launcher Statuses) */}
         {subTab === "server" && (() => {
           const isServerInfoDirty =
             srvAddress.trim() !== (serverInfo?.address ?? "").trim() ||
@@ -4649,6 +5057,7 @@ export function AdminDashboard({
             srvNoteEn.trim() !== (serverInfo?.noteEn ?? "").trim() ||
             srvHelperUrl.trim() !== (serverInfo?.helperUrl ?? "").trim();
           return (
+          <div className="stack-md">
           <section className={`card stack-md ${isServerInfoDirty ? "vis-admin-card-dirty" : ""}`}>
             <div className="section-toolbar">
               <div className="row-gap wrap-row">
@@ -4746,7 +5155,11 @@ export function AdminDashboard({
                     maxLength={400}
                     value={srvNoteZh}
                     onChange={(e) => setSrvNoteZh(e.target.value)}
-                    placeholder="伺服器按需開啟，如顯示離線請於 Discord 通知管理員開服"
+                    placeholder={
+                      lang === "zh"
+                        ? "伺服器按需開啟，如顯示離線請於 Discord 通知管理員開服"
+                        : "Optional Traditional Chinese note shown in Chinese mode"
+                    }
                   />
                 </label>
 
@@ -4807,6 +5220,16 @@ export function AdminDashboard({
               </div>
             </form>
           </section>
+
+          <AdminSiteContentPanel
+            lang={lang}
+            config={config}
+            isOffline={isOffline}
+            isPreviewing={isPreviewing}
+            onSaved={onRefreshAll}
+            onToast={onToast}
+          />
+          </div>
           );
         })()}
 
@@ -4815,6 +5238,7 @@ export function AdminDashboard({
           <AdminVisibilityPanel
             mode="sections_only"
             onGoManageItems={() => setSubTab("manage")}
+            onPreviewDraftVisibility={onPreviewDraftVisibility}
             lang={lang}
             isOwner={isOwner}
             users={users}
@@ -4893,16 +5317,97 @@ export function AdminDashboard({
         )}
       </div>
 
-      {/* Persistent Batch Publish Queue Sidebar */}
-      <aside className="card queue-sidebar">
-        <div className="section-toolbar">
-          <h3 className="section-title-sm icon-heading">
+      {/* Persistent Batch Publish Queue Sidebar (Desktop sticky, only on pack-related tabs) */}
+      {showQueueSidebar && (
+        <aside className="card queue-sidebar queue-sidebar-sticky">
+          <div className="section-toolbar">
+            <h3 className="section-title-sm icon-heading">
+              <ListIcon size={15} />
+              <span>
+                {t.queueTitle} ({queue.length})
+              </span>
+            </h3>
+            <div className="row-gap wrap-row">
+              {queueUndoSnapshot && (
+                <button type="button" className="btn btn-xs btn-secondary btn-nowrap" onClick={undoQueueRemoval}>
+                  <RefreshIcon size={12} />
+                  <span>{lang === "zh" ? "撤銷移除" : "Undo"}</span>
+                </button>
+              )}
+              {queue.length > 0 && (
+                <button type="button" className="btn btn-xs btn-ghost btn-nowrap" onClick={clearQueueWithUndo}>
+                  {t.clearQueue}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {queue.length === 0 ? (
+            <p className="muted-note">{t.queueEmpty}</p>
+          ) : (
+            <ul className="queue-list">
+              {queue.map((op, i) => (
+                <li key={i} className="queue-item">
+                  <span className="queue-label">{describeOp(op)}</span>
+                  <button
+                    type="button"
+                    className="btn-icon-sm"
+                    onClick={() => removeQueueAt(i)}
+                    aria-label={lang === "zh" ? "從隊列移除" : "Remove from queue"}
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            disabled={queue.length === 0 || publishing || isOffline || isPreviewing}
+            onClick={handlePublishBatch}
+          >
+            <RocketIcon size={15} />
+            <span>{publishing ? t.publishing : t.publishAllBtn}</span>
+          </button>
+        </aside>
+      )}
+
+      {/* Mobile Bottom Floating Queue Bar (<768px, only shown when queue has items on pack tabs) */}
+      {showQueueSidebar && queue.length > 0 && (
+        <div className="mobile-queue-bar" role="region" aria-label={t.queueTitle}>
+          <button
+            type="button"
+            className="mobile-queue-summary"
+            onClick={() => setMobileQueueOpen(true)}
+          >
             <ListIcon size={15} />
             <span>
               {t.queueTitle} ({queue.length})
             </span>
-          </h3>
-          <div className="row-gap wrap-row">
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm btn-nowrap"
+            disabled={publishing || isOffline || isPreviewing}
+            onClick={handlePublishBatch}
+          >
+            <RocketIcon size={14} />
+            <span>{publishing ? t.publishing : lang === "zh" ? "立即發佈" : "Publish"}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Queue Detail Modal */}
+      <ModalDialog
+        open={mobileQueueOpen}
+        title={`${t.queueTitle} (${queue.length})`}
+        onClose={() => setMobileQueueOpen(false)}
+        closeLabel={t.close}
+      >
+        <div className="stack-md">
+          <div className="row-gap wrap-row" style={{ justifyContent: "flex-end" }}>
             {queueUndoSnapshot && (
               <button type="button" className="btn btn-xs btn-secondary btn-nowrap" onClick={undoQueueRemoval}>
                 <RefreshIcon size={12} />
@@ -4915,38 +5420,36 @@ export function AdminDashboard({
               </button>
             )}
           </div>
+          {queue.length === 0 ? (
+            <p className="muted-note">{t.queueEmpty}</p>
+          ) : (
+            <ul className="queue-list">
+              {queue.map((op, i) => (
+                <li key={i} className="queue-item">
+                  <span className="queue-label">{describeOp(op)}</span>
+                  <button
+                    type="button"
+                    className="btn-icon-sm"
+                    onClick={() => removeQueueAt(i)}
+                    aria-label={lang === "zh" ? "從隊列移除" : "Remove from queue"}
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            disabled={queue.length === 0 || publishing || isOffline || isPreviewing}
+            onClick={handlePublishBatch}
+          >
+            <RocketIcon size={15} />
+            <span>{publishing ? t.publishing : t.publishAllBtn}</span>
+          </button>
         </div>
-
-        {queue.length === 0 ? (
-          <p className="muted-note">{t.queueEmpty}</p>
-        ) : (
-          <ul className="queue-list">
-            {queue.map((op, i) => (
-              <li key={i} className="queue-item">
-                <span className="queue-label">{describeOp(op)}</span>
-                <button
-                  type="button"
-                  className="btn-icon-sm"
-                  onClick={() => removeQueueAt(i)}
-                  aria-label="Remove from queue"
-                >
-                  <CloseIcon size={13} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <button
-          type="button"
-          className="btn btn-primary btn-full"
-          disabled={queue.length === 0 || publishing || isOffline || isPreviewing}
-          onClick={handlePublishBatch}
-        >
-          <RocketIcon size={15} />
-          <span>{publishing ? t.publishing : t.publishAllBtn}</span>
-        </button>
-      </aside>
+      </ModalDialog>
 
       {/* Aternos Sync Checklist Modal */}
       <ModalDialog
@@ -4999,15 +5502,17 @@ export function AdminDashboard({
               </>
             )}
             <div className="row-gap wrap-row">
-              <a
-                href={config.aternosModsUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="btn btn-primary btn-sm btn-nowrap"
-              >
-                <span>{t.openAternos}</span>
-                <ExternalLinkIcon size={12} />
-              </a>
+              {isOwner && (
+                <a
+                  href={config.aternosModsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-primary btn-sm btn-nowrap"
+                >
+                  <span>{t.openAternos}</span>
+                  <ExternalLinkIcon size={12} />
+                </a>
+              )}
               <a
                 href={aternosResult.workflowUrl}
                 target="_blank"
@@ -5059,7 +5564,8 @@ export function AdminDashboard({
         {declineTarget && (
           <form className="stack-md" onSubmit={handleConfirmDecline}>
             <p>
-              #{declineTarget.issueNumber} <strong>{declineTarget.targetName}</strong>
+              {declineTarget.issueNumber ? `#${declineTarget.issueNumber} ` : ""}
+              <strong>{declineTarget.targetName}</strong>
             </p>
             <div className="preset-chips">
               {DECLINE_PRESETS.map((p) => (
@@ -5322,33 +5828,58 @@ export function AdminDashboard({
         onToast={onToast}
       />
 
-      {/* Edit Bilingual Description Modal (+ Workers AI Auto-Generate) */}
+      {/* Unified Full-Field Item Editor Modal (Bilingual Desc + AI Regenerate + Optional / unsup Prefix + RP Mode) */}
       <ModalDialog
-        open={Boolean(descTarget)}
-        title={t.editDescModalTitle}
-        onClose={() => setDescTarget(null)}
+        open={Boolean(editItemTarget)}
+        title={lang === "zh" ? "編輯項目設定與簡介" : "Edit Item Settings & Description"}
+        onClose={() => setEditItemTarget(null)}
         closeLabel={t.close}
       >
-        {descTarget && (
-          <form className="stack-md" onSubmit={handleSaveDescription}>
+        {editItemTarget && (() => {
+          const previewBase =
+            optDesc.trim() ||
+            (descZh.trim() && descEn.trim()
+              ? `${descZh.trim()} / ${descEn.trim()}`
+              : descZh.trim() || descEn.trim() || editItemTarget.name);
+          const unsupPreview = optEnabled
+            ? formatUnsupOptionDescription({
+                kind: editItemTarget.kind,
+                rpMode: editItemTarget.kind === "resourcepack" ? editRpMode : undefined,
+                baseDescription: previewBase
+              })
+            : "";
+          return (
+          <form className="stack-md" onSubmit={handleSaveUnifiedEditor}>
             <div className="section-toolbar">
               <div className="min-w-0">
-                <strong>{descTarget.name}</strong>
+                <strong>{editItemTarget.name}</strong>
                 {isDevMode && (
                   <div className="dev-meta-line mono break-word">
-                    {descTarget.path} · {descTarget.filename}
+                    {editItemTarget.path} · {editItemTarget.filename}
+                    {editItemTarget.side ? ` · side="${editItemTarget.side}"` : ""}
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary btn-nowrap"
-                onClick={handleAiGenerateDescription}
-                disabled={aiGenerating || isOffline}
-              >
-                <SparklesIcon size={14} />
-                <span>{aiGenerating ? t.aiGenerating : t.aiGenerateBtn}</span>
-              </button>
+              <div className="row-gap wrap-row">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary btn-nowrap"
+                  onClick={() => void handleAiGenerateDescription(false)}
+                  disabled={aiGenerating || isOffline}
+                >
+                  <SparklesIcon size={14} />
+                  <span>{aiGenerating ? t.aiGenerating : t.aiGenerateBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-nowrap"
+                  onClick={() => void handleAiGenerateDescription(true)}
+                  disabled={aiGenerating || isOffline}
+                >
+                  <RefreshIcon size={13} />
+                  <span>{lang === "zh" ? "AI 重生" : "AI Regenerate"}</span>
+                </button>
+              </div>
             </div>
 
             {aiNotice && <div className="alert alert-ok">{aiNotice}</div>}
@@ -5379,77 +5910,90 @@ export function AdminDashboard({
               />
             </div>
 
-            <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap" disabled={descSaving || isOffline}>
-                {descSaving ? "..." : t.saveDescBtn}
-              </button>
-              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setDescTarget(null)}>
-                {t.cancel}
-              </button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
+            {editItemTarget.kind === "resourcepack" && (
+              <div className="field">
+                <label htmlFor="edit-rp-mode">
+                  {lang === "zh" ? "資源包套用模式（變更將加入待發佈隊列）" : "Resource Pack Mode (queued on change)"}
+                </label>
+                <select
+                  id="edit-rp-mode"
+                  className="input"
+                  value={editRpMode}
+                  onChange={(e) => setEditRpMode(e.target.value as "auto" | "optional")}
+                >
+                  <option value="auto">{t.rpAuto}</option>
+                  <option value="optional">{t.rpOptional}</option>
+                </select>
+              </div>
+            )}
 
-      {/* Client-Only Optional Mod Settings Modal */}
-      <ModalDialog
-        open={Boolean(optTarget)}
-        title={t.optionalModalTitle}
-        onClose={() => setOptTarget(null)}
-        closeLabel={t.close}
-      >
-        {optTarget && (
-          <form className="stack-md" onSubmit={handleQueueOptional}>
-            <div>
-              <strong>{optTarget.name}</strong>
-              {isDevMode && (
-                <div className="dev-meta-line mono break-word">
-                  {optTarget.path} · Packwiz [option]: optional={String(optEnabled)}, default={String(optDefault)}, side=&quot;{optTarget.side}&quot;
-                </div>
-              )}
-            </div>
-            <label className="check-inline">
-              <input
-                type="checkbox"
-                checked={optEnabled}
-                onChange={(e) => setOptEnabled(e.target.checked)}
-              />
-              <span>{t.optionalEnableLabel}</span>
-            </label>
-            {optEnabled && (
-              <>
+            {editItemTarget.side === "server" ? (
+              <p className="muted-sm">{serverOnlyInstallNote(lang)}</p>
+            ) : (
+              <div className="optional-box stack-sm">
                 <label className="check-inline">
                   <input
                     type="checkbox"
-                    checked={optDefault}
-                    onChange={(e) => setOptDefault(e.target.checked)}
+                    checked={optEnabled}
+                    onChange={(e) => setOptEnabled(e.target.checked)}
                   />
-                  <span>{t.optionalDefaultLabel}</span>
+                  <span>{t.optionalEnableLabel}</span>
                 </label>
-                <div className="field">
-                  <label htmlFor="opt-mod-desc">{t.optionalDescLabel}</label>
-                  <input
-                    id="opt-mod-desc"
-                    type="text"
-                    className="input"
-                    maxLength={200}
-                    value={optDesc}
-                    onChange={(e) => setOptDesc(e.target.value)}
-                  />
-                </div>
-              </>
+                {editItemTarget.side === "both" && optEnabled && (
+                  <p className="muted-xs" style={{ margin: 0 }}>{bothOptionalWarning(lang)}</p>
+                )}
+                {optEnabled && (
+                  <>
+                    <label className="check-inline">
+                      <input
+                        type="checkbox"
+                        checked={optDefault}
+                        onChange={(e) => setOptDefault(e.target.checked)}
+                      />
+                      <span>{t.optionalDefaultLabel}</span>
+                    </label>
+                    <div className="field">
+                      <label htmlFor="opt-mod-desc">{t.optionalDescLabel}</label>
+                      <input
+                        id="opt-mod-desc"
+                        type="text"
+                        className="input input-sm"
+                        maxLength={200}
+                        value={optDesc}
+                        onChange={(e) => setOptDesc(e.target.value)}
+                        placeholder={
+                          lang === "zh"
+                            ? "留空將自動套用上方雙語簡介並加上前綴"
+                            : "Leave empty to use bilingual description with prefix"
+                        }
+                      />
+                    </div>
+                    {unsupPreview && (
+                      <div className="unsup-preview-box">
+                        <span className="muted-xs">
+                          {lang === "zh" ? "更新器選項說明預覽：" : "Updater option preview:"}
+                        </span>
+                        <div className="mono muted-xs break-word">{unsupPreview}</div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
+
             <div className="row-gap wrap-row">
-              <button type="submit" className="btn btn-primary btn-nowrap">
-                + {t.addToQueue}
+              <button type="submit" className="btn btn-primary btn-nowrap" disabled={descSaving || isOffline}>
+                {descSaving ? "..." : lang === "zh" ? "儲存設定與簡介" : "Save Settings & Description"}
               </button>
-              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setOptTarget(null)}>
+              <button type="button" className="btn btn-ghost btn-nowrap" onClick={() => setEditItemTarget(null)}>
                 {t.cancel}
               </button>
             </div>
           </form>
-        )}
+          );
+        })()}
       </ModalDialog>
+
       {/* Pre-Approval Tweak Modal: configure side / optional / RP mode & formal bilingual description */}
       <ModalDialog
         open={Boolean(approveTarget)}
@@ -5474,7 +6018,7 @@ export function AdminDashboard({
             {approveTarget.type !== "resourcepack" ? (
               <>
                 <div className="field">
-                  <label htmlFor="approve-side">{lang === "zh" ? "模組安裝端點" : "Mod Side"}</label>
+                  <label htmlFor="approve-side">{lang === "zh" ? "模組安裝環境" : "Mod Environment"}</label>
                   <select
                     id="approve-side"
                     className="input"

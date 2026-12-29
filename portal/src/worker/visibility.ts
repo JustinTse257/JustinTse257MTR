@@ -27,6 +27,7 @@ import {
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 } from "../shared/visibilityDefaults";
+import { detectMtr3Locked } from "../shared/mtr3";
 import type { StoredUserRecord } from "./types";
 
 export {
@@ -1213,6 +1214,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
   type InternalEntry = {
     isLocked: boolean;
     isOptional: boolean;
+    isServerOnly: boolean;
     sortName: string;
     customIdx: number;
     pathKey: string;
@@ -1235,6 +1237,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
       bucket.push({
         isLocked: true,
         isOptional: false,
+        isServerOnly: false,
         sortName: "\uffff",
         customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
         pathKey: item.path,
@@ -1251,9 +1254,11 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     }
     const activeHighlight = resolveActiveItemHighlight(rule?.highlight);
     const enrichedItem: T = activeHighlight ? { ...item, highlight: activeHighlight } : item;
+    const isServerOnly = kind === "mod" && "side" in item && item.side === "server";
     bucket.push({
       isLocked: false,
-      isOptional: Boolean(item.optional),
+      isOptional: !isServerOnly && Boolean(item.optional),
+      isServerOnly,
       sortName: item.name.toLowerCase(),
       customIdx: orderIndex.has(item.path) ? orderIndex.get(item.path)! : Number.MAX_SAFE_INTEGER,
       pathKey: item.path,
@@ -1268,6 +1273,7 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     bucket.push({
       isLocked: true,
       isOptional: false,
+      isServerOnly: false,
       sortName: "\uffff",
       customIdx: Number.MAX_SAFE_INTEGER,
       pathKey: `teaser:${t.id}`,
@@ -1281,8 +1287,9 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
     });
   }
 
+  // 4-layer default sort: 0 Required -> 1 Optional -> 2 Server-only -> 3 Locked
   const cmpDefault = (a: InternalEntry, b: InternalEntry) => {
-    const rank = (e: InternalEntry) => (e.isLocked ? 2 : e.isOptional ? 1 : 0);
+    const rank = (e: InternalEntry) => (e.isLocked ? 3 : e.isServerOnly ? 2 : e.isOptional ? 1 : 0);
     const ra = rank(a);
     const rb = rank(b);
     if (ra !== rb) return ra - rb;
@@ -1314,7 +1321,21 @@ export function buildOrderedDisplayEntries<T extends PackModItem | PackResourceP
   for (const b of bucket) {
     if (b.rawItem) {
       const catId = itemCategories[b.rawItem.path];
-      const enriched = catId && validCatIds.has(catId) ? ({ ...b.rawItem, categoryId: catId } as T) : b.rawItem;
+      let enriched = catId && validCatIds.has(catId) ? ({ ...b.rawItem, categoryId: catId } as T) : b.rawItem;
+      if (kind === "mod" && "mtr3Locked" in enriched) {
+        const modObj = enriched as unknown as PackModItem;
+        const dynamicMtr3 = detectMtr3Locked({
+          slug: modObj.slug,
+          name: modObj.name,
+          filename: modObj.filename,
+          versionLabel: modObj.versionLabel,
+          categoryId: modObj.categoryId,
+          mtr3Locked: modObj.mtr3Locked
+        });
+        if (dynamicMtr3 !== modObj.mtr3Locked) {
+          enriched = { ...modObj, mtr3Locked: dynamicMtr3 } as unknown as T;
+        }
+      }
       visibleItems.push(enriched);
       b.entry = { kind: "item", item: enriched };
       b.rawItem = enriched;

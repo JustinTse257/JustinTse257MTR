@@ -350,6 +350,40 @@ export interface ServerStatusResponse {
   backup?: ServerStatusNode;
 }
 
+export type AnnouncementTone = "notice" | "maintenance" | "important";
+
+export interface SiteAnnouncementItem {
+  id: string;
+  tone: AnnouncementTone;
+  textZh: string;
+  textEn: string;
+  url?: string;
+}
+
+export interface SiteMapLinkConfig {
+  enabled: boolean;
+  url: string;
+  labelZh?: string;
+  labelEn?: string;
+}
+
+export interface SiteFaqItem {
+  id: string;
+  questionZh: string;
+  questionEn: string;
+  answerZh: string;
+  answerEn: string;
+  builtin?: boolean;
+}
+
+export interface SiteContentConfig {
+  announcementsEnabled: boolean;
+  announcements: SiteAnnouncementItem[];
+  mapLink: SiteMapLinkConfig;
+  faqEnabled: boolean;
+  faqItems: SiteFaqItem[];
+}
+
 export interface PortalConfig {
   siteNameZh: string;
   siteNameEn: string;
@@ -366,6 +400,8 @@ export interface PortalConfig {
   installTerminalMerge?: InstallTerminalMergeSettings;
   suggestionBoard?: SuggestionBoardSettings;
   launcherVerifiedStatus?: LauncherVerifiedMap;
+  siteContent?: SiteContentConfig;
+  commitSha?: string;
 }
 
 export interface ServerConnectionRecord {

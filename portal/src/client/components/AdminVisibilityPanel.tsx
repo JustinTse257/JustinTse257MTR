@@ -14,6 +14,7 @@ import type {
   PublicUser,
   SuggestionBoardSettings,
   VisibilityDisplayMode,
+  VisibilityMap,
   VisibilityRole,
   VisibilityRoleMessages,
   VisibilitySectionKey
@@ -53,20 +54,32 @@ interface AdminVisibilityPanelProps {
   onlineSyncVersion?: number;
   mode?: "all" | "sections_only" | "items_only";
   onGoManageItems?: () => void;
+  onPreviewDraftVisibility?: (role: string, label: string, draftMap: VisibilityMap) => void;
   pack?: PackInventory | null;
   isDevMode?: boolean;
   selectedRemovePaths?: Record<string, boolean>;
   onToggleRemovePath?: (path: string, checked: boolean) => void;
   onBatchRemove?: () => void;
+  onDirectRemoveItem?: (item: {
+    path: string;
+    name: string;
+    kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+  }) => void;
   onEditDesc?: (target: {
     path: string;
     name: string;
     filename: string;
     kind: "mod" | "resourcepack";
+    side?: "both" | "client" | "server";
+    rpMode?: "auto" | "optional";
     modrinthProjectId?: string;
     modrinthVersionId?: string;
     descriptionZh?: string;
     descriptionEn?: string;
+    optional?: boolean;
+    optionalDefault?: boolean;
+    optionalDescription?: string;
   }) => void;
   onEditOptional?: (target: {
     path: string;
@@ -89,64 +102,64 @@ const SECTION_META: Record<
   site_maintenance: {
     zh: "全站維護模式",
     en: "Site-Wide Maintenance",
-    descZh: "保留登入／註冊入口，其餘所有受控頁面與 API 同步遮蓋",
+    descZh: "保留登入／註冊入口，其餘受控頁面與資料同步啟用遮蓋",
     descEn: "Keeps sign-in / registration available while masking all controlled pages & APIs"
   },
   server_connection: {
     zh: "首頁伺服器連線位址卡",
     en: "Server Connection Card",
-    descZh: "控制首頁伺服器 IP／備用位址卡片與 /api/server-info 回傳",
-    descEn: "Controls the Server Connection card on Home and /api/server-info"
+    descZh: "控制首頁伺服器位址卡與即時連線資料顯示權限",
+    descEn: "Controls the Server Connection card on Home and server connection info"
   },
   install_sync: {
     zh: "首頁一鍵同步指令卡（整體）",
     en: "One-Line Sync Card (Whole)",
-    descZh: "控制整個一鍵同步區塊（包含版本標籤與安裝指南）",
-    descEn: "Controls the entire One-Line Sync section including version header and guide"
-  },
-  install_sync_macos: {
-    zh: "macOS 終端機指令框",
-    en: "macOS Terminal Command Box",
-    descZh: "獨立控制 macOS 終端機安裝指令框（保留啟動器指南與 Windows 框）",
-    descEn: "Independently masks the macOS terminal box while keeping the guide and Windows box"
+    descZh: "控制整個一鍵同步區塊（含版本標籤與安裝指令）",
+    descEn: "Controls the entire One-Line Sync section including version header and commands"
   },
   install_sync_windows: {
     zh: "Windows PowerShell 指令框",
     en: "Windows PowerShell Command Box",
-    descZh: "獨立控制 Windows PowerShell 安裝指令框（保留啟動器指南與 macOS 框）",
-    descEn: "Independently masks the Windows box while keeping the guide and macOS box"
+    descZh: "獨立控制 Windows PowerShell 安裝指令框（保留 macOS／Linux 框）",
+    descEn: "Independently masks the Windows box while keeping macOS and Linux boxes"
+  },
+  install_sync_macos: {
+    zh: "macOS 終端機指令框",
+    en: "macOS Terminal Command Box",
+    descZh: "獨立控制 macOS 終端機安裝指令框（保留 Windows／Linux 框）",
+    descEn: "Independently masks the macOS terminal box while keeping Windows and Linux boxes"
   },
   install_sync_linux: {
     zh: "Linux 終端機指令框",
     en: "Linux Terminal Command Box",
-    descZh: "獨立控制 Linux 終端機安裝指令框（保留啟動器指南與 macOS／Windows 框）",
-    descEn: "Independently masks the Linux terminal box while keeping the guide and the macOS/Windows boxes"
+    descZh: "獨立控制 Linux 終端機安裝指令框（保留 Windows／macOS 框）",
+    descEn: "Independently masks the Linux terminal box while keeping Windows and macOS boxes"
   },
   mods: {
     zh: "模組清單頁",
     en: "Mods Inventory",
-    descZh: "控制模組清單分頁與 /api/pack 模組資料回傳",
-    descEn: "Controls the Mods inventory tab and /api/pack mods payload"
+    descZh: "控制模組清單分頁與模組資料回傳",
+    descEn: "Controls the Mods inventory tab and mods payload"
   },
   resourcepacks: {
     zh: "資源包清單頁",
     en: "Resource Packs Inventory",
-    descZh: "控制資源包清單分頁與 /api/pack 資源包資料回傳",
-    descEn: "Controls the Resource Packs tab and /api/pack resourcePacks payload"
+    descZh: "控制資源包清單分頁與資源包資料回傳",
+    descEn: "Controls the Resource Packs tab and resource packs payload"
   },
   suggestions: {
     zh: "建議板頁",
     en: "Suggestions Board",
-    descZh: "控制建議板導覽列入口、頁面與 /api/suggestions 讀寫",
-    descEn: "Controls the Suggestions navigation tab, page, and /api/suggestions endpoints"
+    descZh: "控制建議板導覽列入口、頁面與提交功能",
+    descEn: "Controls the Suggestions navigation tab, page, and submissions"
   }
 };
 
 const ROLE_LABELS: Record<VisibilityRole, { zh: string; en: string; shortZh: string; shortEn: string }> = {
-  admin: { zh: "管理員 (Admin)", en: "Admin", shortZh: "Admin", shortEn: "Admin" },
+  admin: { zh: "管理員", en: "Admin", shortZh: "管理員", shortEn: "Admin" },
   approved: { zh: "已批核會員", en: "Approved Member", shortZh: "已批核", shortEn: "Approved" },
   pending: { zh: "待批核會員", en: "Pending Member", shortZh: "待批核", shortEn: "Pending" },
-  guest: { zh: "訪客 (未登入)", en: "Guest (Signed Out)", shortZh: "訪客", shortEn: "Guest" }
+  guest: { zh: "未登入訪客", en: "Guest", shortZh: "訪客", shortEn: "Guest" }
 };
 
 const DEFAULT_ITEM_ZH = "籌備中，敬請期待";
@@ -359,11 +372,13 @@ export function AdminVisibilityPanel({
   onlineSyncVersion = 0,
   mode = "all",
   onGoManageItems,
+  onPreviewDraftVisibility,
   pack,
   isDevMode = false,
   selectedRemovePaths,
   onToggleRemovePath,
   onBatchRemove,
+  onDirectRemoveItem,
   onEditDesc,
   onEditOptional,
   onMoveRpMode,
@@ -379,6 +394,9 @@ export function AdminVisibilityPanel({
   const [loading, setLoading] = useState(false);
   const [savingKey, setSavingKey] = useState<VisibilitySectionKey | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
+  const [silentSave, setSilentSave] = useState(false);
+  const [bundleSaving, setBundleSaving] = useState(false);
+  const [draftPreviewRole, setDraftPreviewRole] = useState<VisibilityRole>("guest");
   const [memberPicker, setMemberPicker] = useState<Record<string, string>>({});
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [resetPendingMap, setResetPendingMap] = useState<Record<string, boolean>>({});
@@ -395,7 +413,7 @@ export function AdminVisibilityPanel({
   const [mergeHideMessage, setMergeHideMessage] = useState(false);
   const [mergeShowAuth, setMergeShowAuth] = useState(false);
   const [mergeRoleMessages, setMergeRoleMessages] = useState<VisibilityRoleMessages>({});
-  const [activeOsTab, setActiveOsTab] = useState<VisibilitySectionKey>("install_sync_macos");
+  const [activeOsTab, setActiveOsTab] = useState<VisibilitySectionKey>("install_sync_windows");
   const [copyTarget, setCopyTarget] = useState<string>("all_others");
   const [savingTerminalMerge, setSavingTerminalMerge] = useState(false);
   const [customOrderMods, setCustomOrderMods] = useState<string[]>([]);
@@ -1559,6 +1577,128 @@ export function AdminVisibilityPanel({
     }
   };
 
+  const totalSectionsBundleDirty =
+    dirtySections.length + (isTerminalMergeDirty ? 1 : 0) + (isSugSettingsDirty ? 1 : 0);
+
+  const handleSaveVisibilityBundle = async () => {
+    if (writeDisabled || totalSectionsBundleDirty === 0) return;
+    setBundleSaving(true);
+    try {
+      const sectionItems = dirtySections.map((item) => ({
+        section: item.section,
+        enabled: item.enabled,
+        displayMode: item.displayMode,
+        hideMessage: Boolean(item.hideMessage),
+        showAuthButtons: Boolean(item.showAuthButtons),
+        messageZh: item.messageZh,
+        messageEn: item.messageEn,
+        roleMessages: buildRoleMessagesPatch(
+          item.roleMessages,
+          availableRoles,
+          isOwner,
+          Boolean(resetPendingMap[item.section])
+        ),
+        allowedRoles: item.allowedRoles || [],
+        allowUserIds: item.allowUserIds || [],
+        denyUserIds: item.denyUserIds || []
+      }));
+
+      const payload: Parameters<typeof api.adminSaveVisibilityBundle>[0] = {
+        silent: silentSave,
+        ...(sectionItems.length > 0 ? { sections: sectionItems } : {}),
+        ...(isSugSettingsDirty ? { suggestionBoard: sugSettings } : {}),
+        ...(isTerminalMergeDirty
+          ? {
+              packDisplay: {
+                settings: {
+                  mergeInstallTerminalLocks,
+                  mergedInstallTerminalMessageZh:
+                    mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
+                  mergedInstallTerminalMessageEn:
+                    mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN,
+                  mergeInstallTerminalRoles: mergeRoles,
+                  mergedInstallTerminalHideMessage: mergeHideMessage,
+                  mergedInstallTerminalShowAuthButtons: mergeShowAuth,
+                  mergedInstallTerminalRoleMessages: buildMergeRoleMessagesPatch()
+                }
+              }
+            }
+          : {})
+      };
+
+      const res = await api.adminSaveVisibilityBundle(payload);
+      if (Array.isArray(res.sections)) {
+        setSections(res.sections);
+        setSavedSnapshots(snapshotAll(res.sections));
+        setResetPendingMap({});
+      }
+      if (res.suggestionBoard) {
+        setSugSettings(res.suggestionBoard);
+        setSavedSugSnap(serializeSugSnap(res.suggestionBoard));
+      }
+      if (isTerminalMergeDirty) {
+        const nextZh = mergedInstallTerminalZh.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_ZH;
+        const nextEn = mergedInstallTerminalEn.trim() || DEFAULT_MERGED_INSTALL_TERMINAL_EN;
+        setSavedTerminalMergeSnap(
+          serializeTerminalMergeSnap(mergeInstallTerminalLocks, nextZh, nextEn, {
+            roles: mergeRoles,
+            hide: mergeHideMessage,
+            auth: mergeShowAuth,
+            msgs: mergeRoleMessages
+          })
+        );
+      }
+      onVisibilityChanged();
+      onToast(
+        lang === "zh"
+          ? silentSave
+            ? "已靜默儲存全部可見度設定！"
+            : "已儲存全部可見度設定！"
+          : silentSave
+            ? "Silently saved all visibility settings!"
+            : "Saved all visibility settings!",
+        "ok"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save visibility bundle", "err");
+    } finally {
+      setBundleSaving(false);
+    }
+  };
+
+  const handleRevertVisibilityDraft = () => {
+    void loadVisibility();
+    onToast(lang === "zh" ? "已還原未儲存的可見度更改" : "Reverted unsaved visibility changes", "ok");
+  };
+
+  const handlePreviewDraftRole = () => {
+    if (!onPreviewDraftVisibility) return;
+    const role = draftPreviewRole;
+    const draftMap = {} as VisibilityMap;
+    for (const s of sections) {
+      const visible = !s.enabled || (s.allowedRoles || []).includes(role);
+      if (visible) {
+        draftMap[s.section] = { visible: true };
+      } else if (s.displayMode === "hidden") {
+        draftMap[s.section] = { visible: false, displayMode: "hidden" };
+      } else {
+        const ov = s.roleMessages?.[role];
+        const msgZh = ov?.messageZh?.trim() || s.messageZh;
+        const msgEn = ov?.messageEn?.trim() || s.messageEn;
+        draftMap[s.section] = {
+          visible: false,
+          displayMode: "notice",
+          hideMessage: Boolean(s.hideMessage),
+          showAuthButtons: Boolean(s.showAuthButtons),
+          messageZh: msgZh,
+          messageEn: msgEn
+        };
+      }
+    }
+    const roleLabel = lang === "zh" ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en;
+    onPreviewDraftVisibility(role, roleLabel, draftMap);
+  };
+
   const saveAllItemsButton = (
     <button
       type="button"
@@ -1595,15 +1735,15 @@ export function AdminVisibilityPanel({
     <button
       type="button"
       className="btn btn-sm btn-primary btn-nowrap"
-      disabled={writeDisabled || dirtySections.length === 0 || batchSaving}
-      onClick={() => void handleBatchSaveAll()}
+      disabled={writeDisabled || totalSectionsBundleDirty === 0 || bundleSaving}
+      onClick={() => void handleSaveVisibilityBundle()}
     >
       <CheckIcon size={13} />
       <span>
-        {batchSaving
+        {bundleSaving
           ? lang === "zh"
-            ? "批次儲存中..."
-            : "Saving all..."
+            ? "儲存中..."
+            : "Saving..."
           : isOffline
             ? lang === "zh"
               ? "離線中（已暫停）"
@@ -1613,8 +1753,8 @@ export function AdminVisibilityPanel({
                 ? "預覽中（已停用）"
                 : "Preview (Read-Only)"
               : lang === "zh"
-                ? `一次儲存全部已修改版塊 (${dirtySections.length})`
-                : `Save All Modified (${dirtySections.length})`}
+                ? `儲存全部變更 (${totalSectionsBundleDirty})`
+                : `Save All Changes (${totalSectionsBundleDirty})`}
       </span>
     </button>
   );
@@ -1730,7 +1870,7 @@ export function AdminVisibilityPanel({
                       <div className="row-gap wrap-row">
                         <strong>{lang === "zh" ? meta.zh : meta.en}</strong>
                         <span className={`badge ${item.enabled ? "badge-danger" : "badge-neutral"}`}>
-                          {item.enabled ? (lang === "zh" ? "已開啟" : "Enabled") : lang === "zh" ? "已關閉" : "Off"}
+                          {item.enabled ? (lang === "zh" ? "已啟用遮蓋" : "Masking On") : lang === "zh" ? "正常公開" : "Public"}
                         </span>
                         {isDirty && (
                           <span className="badge badge-warn-subtle">
@@ -1757,7 +1897,7 @@ export function AdminVisibilityPanel({
                         <fieldset className="vis-fieldset" disabled={writeDisabled}>
                         <div className="vis-enable-row vis-enable-row-stack">
                           <label className="vis-switch-label">
-                            <span className="muted-sm">{lang === "zh" ? "開啟遮蓋" : "Enable Mask"}</span>
+                            <span className="muted-sm">{lang === "zh" ? "啟用權限遮蓋" : "Enable Access Mask"}</span>
                             <input
                               type="checkbox"
                               className="switch-input"
@@ -1830,7 +1970,7 @@ export function AdminVisibilityPanel({
                             <div className="field-grid-2">
                               <div className="field">
                                 <label htmlFor={`vis-zh-${item.section}`}>
-                                  {lang === "zh" ? "預設中文鎖定提示字" : "Default Chinese Notice"}
+                                  {lang === "zh" ? "預設中文提示文字" : "Default Chinese Notice"}
                                 </label>
                                 <input
                                   id={`vis-zh-${item.section}`}
@@ -1846,7 +1986,7 @@ export function AdminVisibilityPanel({
                               </div>
                               <div className="field">
                                 <label htmlFor={`vis-en-${item.section}`}>
-                                  {lang === "zh" ? "預設英文鎖定提示字" : "Default English Notice"}
+                                  {lang === "zh" ? "預設英文提示文字" : "Default English Notice"}
                                 </label>
                                 <input
                                   id={`vis-en-${item.section}`}
@@ -2002,12 +2142,12 @@ export function AdminVisibilityPanel({
                             </div>
                             {!item.hideMessage && (
                               <div className="field">
-                                <span>{lang === "zh" ? "按身份組覆寫提示詞" : "Per-Role Notice Overrides"}</span>
+                                <span>{lang === "zh" ? "按身份組覆寫提示文字" : "Per-Role Notice Overrides"}</span>
 
                                 <div className="vis-override-head">
                                   <span className="muted-xs">
                                     {lang === "zh"
-                                      ? "留空即自動繼承預設提示字；系統絕不向其他身份組洩漏設定。"
+                                      ? "留空即自動繼承預設提示文字；系統絕不向其他身份組洩漏設定。"
                                       : "Leave blank to inherit the default notice. Other roles never receive these overrides."}
                                   </span>
                                   <button
@@ -2016,7 +2156,7 @@ export function AdminVisibilityPanel({
                                     onClick={() => handleResetMessages(item.section)}
                                   >
                                     <RefreshIcon size={12} />
-                                    <span>{lang === "zh" ? "一鍵重設為預設提示詞（Reset）" : "Reset to Default Notices"}</span>
+                                    <span>{lang === "zh" ? "重設預設文字" : "Reset Default Text"}</span>
                                   </button>
                                 </div>
 
@@ -2048,31 +2188,6 @@ export function AdminVisibilityPanel({
                             ? "預設設定"
                             : "Default settings"}
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary btn-nowrap"
-                        disabled={savingKey === item.section || writeDisabled}
-                        onClick={() => void handleSaveSection(item)}
-                      >
-                        <CheckIcon size={13} />
-                        <span>
-                          {savingKey === item.section
-                            ? lang === "zh"
-                              ? "儲存中..."
-                              : "Saving..."
-                            : isOffline
-                              ? lang === "zh"
-                                ? "離線中（已暫停）"
-                                : "Offline (Paused)"
-                              : isPreviewing
-                                ? lang === "zh"
-                                  ? "預覽中（已停用）"
-                                  : "Preview (Paused)"
-                                : lang === "zh"
-                                  ? "儲存此版塊設定"
-                                  : "Save Section"}
-                        </span>
-                      </button>
                     </div>
                   </div>
                 </details>
@@ -2098,8 +2213,8 @@ export function AdminVisibilityPanel({
               </div>
               <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
                 {lang === "zh"
-                  ? "當 macOS、Windows 與 Linux 三個終端機指令框同時處於「提示鎖定」狀態時，按所勾選身份組合併為單張磨砂鎖定卡；未勾選的身份組維持各系統獨立鎖定卡。"
-                  : "When macOS, Windows and Linux terminal boxes are all Notice-Locked, merge them into one frosted card for the checked roles. Unchecked roles keep one lock card per OS."}
+                  ? "當 Windows、macOS 與 Linux 三個終端機指令框同時處於「提示鎖定」狀態時，按所勾選身份組合併為單張磨砂鎖定卡；未勾選的身份組維持各系統獨立鎖定卡。"
+                  : "When Windows, macOS and Linux terminal boxes are all Notice-Locked, merge them into one frosted card for the checked roles. Unchecked roles keep one lock card per OS."}
               </p>
             </div>
             <label className="checkbox-row btn-nowrap">
@@ -2163,7 +2278,7 @@ export function AdminVisibilityPanel({
                   <div className="field-grid-2">
                     <div className="field">
                       <label htmlFor="vis-merged-term-zh">
-                        {lang === "zh" ? "合併鎖定中文提示詞" : "Merged Lock Notice (ZH)"}
+                        {lang === "zh" ? "合併鎖定中文提示文字" : "Merged Lock Notice (ZH)"}
                       </label>
                       <input
                         id="vis-merged-term-zh"
@@ -2176,7 +2291,7 @@ export function AdminVisibilityPanel({
                     </div>
                     <div className="field">
                       <label htmlFor="vis-merged-term-en">
-                        {lang === "zh" ? "合併鎖定英文提示詞" : "Merged Lock Notice (EN)"}
+                        {lang === "zh" ? "合併鎖定英文提示文字" : "Merged Lock Notice (EN)"}
                       </label>
                       <input
                         id="vis-merged-term-en"
@@ -2192,7 +2307,7 @@ export function AdminVisibilityPanel({
                   <details className="vis-sub-accordion vis-advanced-accordion">
                     <summary className="vis-sub-summary">
                       <ChevronDownIcon size={14} className="vis-accordion-chevron" />
-                      <span>{lang === "zh" ? "進階：按身份組覆寫合併提示詞" : "Advanced: Per-Role Merged Notice Overrides"}</span>
+                      <span>{lang === "zh" ? "進階：按身份組覆寫提示文字" : "Advanced: Per-Role Notice Overrides"}</span>
                     </summary>
                     <div className="vis-sub-body stack-sm">
                       <RoleMessageTabs
@@ -2223,24 +2338,7 @@ export function AdminVisibilityPanel({
               }}
             >
               <RefreshIcon size={12} />
-              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Copy"}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary btn-nowrap"
-              disabled={savingTerminalMerge || writeDisabled}
-              onClick={() => void handleSaveTerminalMerge()}
-            >
-              <CheckIcon size={13} />
-              <span>
-                {savingTerminalMerge
-                  ? lang === "zh"
-                    ? "儲存中..."
-                    : "Saving..."
-                  : lang === "zh"
-                    ? "儲存合併設定"
-                    : "Save Merge Settings"}
-              </span>
+              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Text"}</span>
             </button>
           </div>
         </div>
@@ -2255,7 +2353,7 @@ export function AdminVisibilityPanel({
             <div className="min-w-0">
               <div className="row-gap wrap-row">
                 <strong id="vis-sug-settings-heading">
-                  {lang === "zh" ? "建議板自訂規則（提交權限／提示字／自動匿名）" : "Suggestions Board Custom Rules"}
+                  {lang === "zh" ? "建議板互動規則" : "Suggestions Board Interaction Rules"}
                 </strong>
                 {isSugSettingsDirty && (
                   <span className="badge badge-warn-subtle vis-dirty-badge">
@@ -2265,8 +2363,8 @@ export function AdminVisibilityPanel({
               </div>
               <p className="muted-xs" style={{ margin: "0.2rem 0 0" }}>
                 {lang === "zh"
-                  ? "管理員與擁有者永遠允許提交與查看實名；絕不開放未登入訪客提交以防洗版。"
-                  : "Admins and Owners can always submit and view identities. Guests are never allowed to submit."}
+                  ? "控制哪些角色可提交建議，以及向哪些角色隱藏提交人名稱（未登入訪客不可提交）。"
+                  : "Control who can submit suggestions and which roles see anonymized submitter names (guests cannot submit)."}
               </p>
             </div>
           </div>
@@ -2274,7 +2372,7 @@ export function AdminVisibilityPanel({
           <fieldset className="vis-fieldset" disabled={writeDisabled}>
             <div className="field-grid-2">
               <div className="field">
-                <span>{lang === "zh" ? "允許提交建議的身份組" : "Roles Allowed to Submit"}</span>
+                <span>{lang === "zh" ? "允許提交建議" : "Allowed to Submit"}</span>
                 <div className="vis-role-chips">
                   {(["approved", "pending"] as const).map((role) => {
                     const checked = sugSettings.allowSubmitRoles.includes(role);
@@ -2300,7 +2398,7 @@ export function AdminVisibilityPanel({
               </div>
 
               <div className="field">
-                <span>{lang === "zh" ? "自動匿名對象（隱藏提交人名稱）" : "Auto-Anonymize Submitter For"}</span>
+                <span>{lang === "zh" ? "隱藏提交人名稱（匿名顯示）" : "Hide Submitter Names For"}</span>
                 <div className="vis-role-chips">
                   {(["guest", "pending", "approved"] as const).map((role) => {
                     const checked = sugSettings.anonymizeRoles.includes(role);
@@ -2329,7 +2427,7 @@ export function AdminVisibilityPanel({
             <div className="field-grid-2">
               <div className="field">
                 <label htmlFor="sug-blocked-zh" className="muted-xs">
-                  {lang === "zh" ? "未達提交權限提示文字（中文）" : "Blocked Prompt (ZH)"}
+                  {lang === "zh" ? "不可提交時提示文字（中文）" : "Blocked Prompt (ZH)"}
                 </label>
                 <input
                   id="sug-blocked-zh"
@@ -2342,7 +2440,7 @@ export function AdminVisibilityPanel({
               </div>
               <div className="field">
                 <label htmlFor="sug-blocked-en" className="muted-xs">
-                  {lang === "zh" ? "未達提交權限提示文字（英文）" : "Blocked Prompt (EN)"}
+                  {lang === "zh" ? "不可提交時提示文字（英文）" : "Blocked Prompt (EN)"}
                 </label>
                 <input
                   id="sug-blocked-en"
@@ -2385,34 +2483,17 @@ export function AdminVisibilityPanel({
               }
             >
               <RefreshIcon size={12} />
-              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Copy"}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary btn-nowrap"
-              disabled={savingSugSettings || writeDisabled}
-              onClick={() => void handleSaveSuggestionSettings()}
-            >
-              <CheckIcon size={13} />
-              <span>
-                {savingSugSettings
-                  ? lang === "zh"
-                    ? "儲存中..."
-                    : "Saving..."
-                  : lang === "zh"
-                    ? "儲存建議板設定"
-                    : "Save Board Settings"}
-              </span>
+              <span>{lang === "zh" ? "重設預設文字" : "Reset Default Text"}</span>
             </button>
           </div>
         </div>
         );
 
         const byKey = (k: VisibilitySectionKey) => sections.find((s) => s.section === k);
-        const osKeys = ["install_sync_macos", "install_sync_windows", "install_sync_linux"] as const;
+        const osKeys = ["install_sync_windows", "install_sync_macos", "install_sync_linux"] as const;
         const osNames: Record<(typeof osKeys)[number], string> = {
-          install_sync_macos: "macOS",
           install_sync_windows: "Windows",
+          install_sync_macos: "macOS",
           install_sync_linux: "Linux"
         };
         const osItems = osKeys.map((k) => byKey(k)).filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -2516,18 +2597,66 @@ export function AdminVisibilityPanel({
           </div>
         )}
 
+        {/* Single Sticky Bottom Action Bar: Save Bundle + Revert + Silent Save + Unsaved Draft Preview */}
         {editableSections.length > 0 && (
-          <div className="vis-batch-footer">
-            <span className="muted-sm">
-              {dirtySections.length > 0
-                ? lang === "zh"
-                  ? `尚有 ${dirtySections.length} 個版塊未儲存`
-                  : `${dirtySections.length} section(s) have unsaved changes`
-                : lang === "zh"
-                  ? "所有版塊設定均已同步"
-                  : "All sections are saved"}
-            </span>
-            {batchButton}
+          <div className="vis-sticky-action-bar" role="region" aria-label={lang === "zh" ? "可見度儲存列" : "Visibility save bar"}>
+            <div className="vis-sticky-left">
+              <span className="muted-sm">
+                {totalSectionsBundleDirty > 0
+                  ? lang === "zh"
+                    ? `尚有 ${totalSectionsBundleDirty} 項未儲存變更`
+                    : `${totalSectionsBundleDirty} unsaved change(s)`
+                  : lang === "zh"
+                    ? "所有可見度設定已同步"
+                    : "All visibility settings saved"}
+              </span>
+              <label className="check-inline muted-xs">
+                <input
+                  type="checkbox"
+                  checked={silentSave}
+                  disabled={writeDisabled}
+                  onChange={(e) => setSilentSave(e.target.checked)}
+                />
+                <span>{lang === "zh" ? "靜默儲存（不發送通知）" : "Silent save (no notification)"}</span>
+              </label>
+            </div>
+            <div className="row-gap wrap-row">
+              {isOwner && onPreviewDraftVisibility && (
+                <div className="row-gap">
+                  <select
+                    className="input input-xs"
+                    aria-label={lang === "zh" ? "草稿預覽角色" : "Draft preview role"}
+                    value={draftPreviewRole}
+                    onChange={(e) => setDraftPreviewRole(e.target.value as VisibilityRole)}
+                  >
+                    {availableRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {lang === "zh" ? ROLE_LABELS[r].zh : ROLE_LABELS[r].en}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-nowrap"
+                    onClick={handlePreviewDraftRole}
+                  >
+                    <span>{lang === "zh" ? "預覽草稿" : "Preview Draft"}</span>
+                  </button>
+                </div>
+              )}
+              {totalSectionsBundleDirty > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-nowrap"
+                  disabled={bundleSaving}
+                  onClick={handleRevertVisibilityDraft}
+                >
+                  <RefreshIcon size={13} />
+                  <span>{lang === "zh" ? "還原變更" : "Revert"}</span>
+                </button>
+              )}
+              {batchButton}
+            </div>
           </div>
         )}
 
@@ -2623,7 +2752,7 @@ export function AdminVisibilityPanel({
               onChange={(e) => setSortMode(e.target.value as PackSortMode)}
             >
               <option value="default">
-                {lang === "zh" ? "預設（必定優先 → 可選 → 鎖定）" : "Default (Required → Optional → Locked)"}
+                {lang === "zh" ? "預設（必裝 → 可選 → 伺服器端 → 鎖定）" : "Default (Required → Optional → Server → Locked)"}
               </option>
               <option value="category">
                 {lang === "zh" ? "按類別分組排列（未分類歸尾）" : "Group by Category (Uncategorized last)"}
@@ -2684,7 +2813,7 @@ export function AdminVisibilityPanel({
                     maxLength={120}
                     value={mergedTemplateZh}
                     onChange={(e) => setMergedTemplateZh(e.target.value)}
-                    placeholder="{count} 個籌備中項目"
+                    placeholder={lang === "zh" ? "{count} 個籌備中項目" : "Chinese template"}
                   />
                   <button
                     type="button"
@@ -2693,11 +2822,12 @@ export function AdminVisibilityPanel({
                       setMergedTemplateZh((prev) => (prev.includes("{count}") ? prev : `${prev}{count}`))
                     }
                   >
-                    + 插入數量
+                    + {lang === "zh" ? "插入數量" : "Insert Count"}
                   </button>
                 </div>
                 <p className="tpl-preview-line">
-                  預覽：{(mergedTemplateZh.trim() || "{count} 個籌備中項目").replaceAll("{count}", "3")}
+                  {lang === "zh" ? "預覽：" : "Preview: "}
+                  {(mergedTemplateZh.trim() || "{count} 個籌備中項目").replaceAll("{count}", "3")}
                 </p>
               </div>
               <div className="field">
@@ -2990,19 +3120,37 @@ export function AdminVisibilityPanel({
                       <div className="row-gap wrap-row">
                         <strong>{entry.name}</strong>
                         {entry.kind === "mod" && entry.side && (
-                          <span className={`badge ${entry.side === "client" ? "badge-client" : "badge-both"}`}>
+                          <span
+                            className={`badge ${
+                              entry.side === "client"
+                                ? "badge-client"
+                                : entry.side === "server"
+                                  ? "badge-server"
+                                  : "badge-both"
+                            }`}
+                          >
                             {entry.side === "client"
                               ? lang === "zh"
                                 ? "客戶端"
                                 : "Client"
-                              : lang === "zh"
-                                ? "客戶端及伺服器端"
-                                : "Client & Server"}
+                              : entry.side === "server"
+                                ? lang === "zh"
+                                  ? "伺服器端"
+                                  : "Server"
+                                : lang === "zh"
+                                  ? "客戶端及伺服器端"
+                                  : "Client & Server"}
                           </span>
                         )}
                         {rpMeta && (
                           <span className={`badge ${rpMeta.mode === "auto" ? "badge-paxi" : "badge-optional"}`}>
-                            {rpMeta.mode === "auto" ? (lang === "zh" ? "自動套用" : "Auto") : lang === "zh" ? "可選包" : "Optional"}
+                            {rpMeta.mode === "auto"
+                              ? lang === "zh"
+                                ? "自動套用"
+                                : "Auto-Apply"
+                              : lang === "zh"
+                                ? "手動啟用"
+                                : "Manual"}
                           </span>
                         )}
                         {entry.optional && (
@@ -3014,7 +3162,7 @@ export function AdminVisibilityPanel({
                           </span>
                         )}
                         <span className={`badge ${entry.enabled ? "badge-danger" : "badge-neutral"}`}>
-                          {entry.enabled ? (lang === "zh" ? "已遮蓋" : "Masked") : lang === "zh" ? "正常顯示" : "Open"}
+                          {entry.enabled ? (lang === "zh" ? "已啟用遮蓋" : "Masking On") : lang === "zh" ? "正常公開" : "Public"}
                         </span>
                         {isItemDirty && (
                           <span className="badge badge-warn-subtle">
@@ -3074,7 +3222,7 @@ export function AdminVisibilityPanel({
                         {onEditDesc && (modMeta || rpMeta) && (
                           <button
                             type="button"
-                            className="btn btn-xs btn-ghost btn-nowrap"
+                            className="btn btn-xs btn-secondary btn-nowrap"
                             disabled={writeDisabled}
                             onClick={() => {
                               const m = modMeta || rpMeta!;
@@ -3083,55 +3231,54 @@ export function AdminVisibilityPanel({
                                 name: m.name,
                                 filename: m.filename,
                                 kind: entry.kind,
+                                side: modMeta?.side,
+                                rpMode: rpMeta?.mode,
                                 modrinthProjectId: m.modrinthProjectId,
                                 modrinthVersionId: m.modrinthVersionId,
                                 descriptionZh: m.descriptionZh,
-                                descriptionEn: m.descriptionEn
+                                descriptionEn: m.descriptionEn,
+                                optional: m.optional,
+                                optionalDefault: m.optionalDefault,
+                                optionalDescription: m.optionalDescription
                               });
                             }}
                           >
                             <EditIcon size={12} />
-                            <span>{lang === "zh" ? "編輯用途描述" : "Edit Description"}</span>
+                            <span>{lang === "zh" ? "編輯設定與簡介" : "Edit Item"}</span>
                           </button>
                         )}
-                        {onEditOptional &&
-                          ((entry.kind === "mod" && modMeta?.side === "client") ||
-                            (entry.kind === "resourcepack" && rpMeta?.isMetafile)) && (
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-secondary btn-nowrap"
-                              disabled={writeDisabled}
-                              onClick={() => {
-                                const m = modMeta || rpMeta!;
-                                onEditOptional({
-                                  path: m.path,
-                                  name: m.name,
-                                  kind: entry.kind,
-                                  side: modMeta?.side,
-                                  optional: m.optional,
-                                  optionalDefault: m.optionalDefault,
-                                  optionalDescription: m.optionalDescription
-                                });
-                              }}
-                            >
-                              <SlidersIcon size={12} />
-                              <span>{lang === "zh" ? "必定／可選設定" : "Optional Settings"}</span>
-                            </button>
-                          )}
                         {onMoveRpMode && rpMeta && (
                           <button
                             type="button"
-                            className="btn btn-xs btn-secondary btn-nowrap"
+                            className="btn btn-xs btn-ghost btn-nowrap"
                             disabled={writeDisabled}
                             onClick={() => onMoveRpMode(rpMeta)}
                           >
                             ⇄ {rpMeta.mode === "auto"
                               ? lang === "zh"
-                                ? "改為可選包"
-                                : "Move to Optional"
+                                ? "改為手動啟用"
+                                : "Switch to Manual"
                               : lang === "zh"
                                 ? "改為自動套用"
-                                : "Move to Auto"}
+                                : "Switch to Auto-Apply"}
+                          </button>
+                        )}
+                        {onDirectRemoveItem && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-danger btn-nowrap"
+                            disabled={writeDisabled}
+                            onClick={() =>
+                              onDirectRemoveItem({
+                                path: entry.path,
+                                name: entry.name,
+                                kind: entry.kind,
+                                side: modMeta?.side
+                              })
+                            }
+                          >
+                            <TrashIcon size={12} />
+                            <span>{lang === "zh" ? "移除" : "Remove"}</span>
                           </button>
                         )}
                       </div>
@@ -3174,7 +3321,7 @@ export function AdminVisibilityPanel({
 
                     <div className="vis-enable-row">
                       <label className="vis-switch-label">
-                        <span className="muted-sm">{lang === "zh" ? "開啟個別遮蓋" : "Enable Item Mask"}</span>
+                        <span className="muted-sm">{lang === "zh" ? "啟用權限遮蓋" : "Enable Access Mask"}</span>
                         <input
                           type="checkbox"
                           className="switch-input"
@@ -3696,7 +3843,7 @@ function RoleMessageTabs({
   };
   return (
     <div className="vis-role-tabs">
-      <div className="vis-pill-tabs" role="tablist" aria-label={lang === "zh" ? "身份組" : "Roles"}>
+      <div className="vis-pill-tabs vis-role-pills-grid" role="tablist" aria-label={lang === "zh" ? "身份組" : "Roles"}>
         {tabs.map((role) => (
           <button
             key={role}

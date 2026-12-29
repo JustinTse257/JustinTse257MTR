@@ -1,0 +1,872 @@
+import { expect, test, type Page } from "@playwright/test";
+
+type MockPersona = "guest" | "pending" | "member_no_mcid" | "owner";
+
+interface MockOptions {
+  persona?: MockPersona;
+  announcementsEnabled?: boolean;
+  modsLocked?: boolean;
+}
+
+const CJK_REGEX = /[\u4E00-\u9FFF]/;
+
+async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
+  const persona: MockPersona = opts.persona ?? "guest";
+  const announcementsEnabled = opts.announcementsEnabled ?? true;
+  const modsLocked = opts.modsLocked ?? false;
+
+  const ownerUser = {
+    id: "owner-1",
+    displayName: "AdminOwner",
+    role: "owner",
+    status: "approved",
+    avatarColor: "#0b3c5d",
+    initials: "AO",
+    minecraftId: "JustinTse257",
+    devMode: true,
+    createdAt: "2026-01-01T00:00:00.000Z"
+  };
+
+  const pendingUser = {
+    id: "u-pending",
+    displayName: "PendingPlayer",
+    role: "member",
+    status: "pending",
+    avatarColor: "#b45309",
+    initials: "PP",
+    createdAt: "2026-02-01T00:00:00.000Z"
+  };
+
+  const memberNoMcId = {
+    id: "u-member-1",
+    displayName: "RailMember",
+    role: "member",
+    status: "approved",
+    avatarColor: "#0f7650",
+    initials: "RM",
+    createdAt: "2026-02-02T00:00:00.000Z"
+  };
+
+  const activeUser =
+    persona === "owner"
+      ? ownerUser
+      : persona === "pending"
+        ? pendingUser
+        : persona === "member_no_mcid"
+          ? memberNoMcId
+          : null;
+
+  let savedPendingQueue: unknown[] = [];
+
+  const mockVisibility = {
+    site_maintenance: { visible: true },
+    server_connection: { visible: true },
+    install_sync: { visible: true },
+    install_sync_windows: { visible: true },
+    install_sync_macos: { visible: true },
+    install_sync_linux: { visible: true },
+    mods: modsLocked
+      ? {
+          visible: false,
+          displayMode: "notice",
+          messageZh: "模組清單目前僅限已批核會員查看",
+          messageEn: "Mods list is currently limited to approved members."
+        }
+      : { visible: true },
+    resourcepacks: { visible: true },
+    suggestions: { visible: true }
+  };
+
+  const mockConfig = {
+    siteNameZh: "JustinTse257MTR 伺服器",
+    siteNameEn: "JustinTse257MTR Server",
+    mcVersion: "1.19.4",
+    fabricLoaderMin: "0.18.4",
+    mtrVersion: "3.2.2-hotfix-1",
+    macInstallCmd: "curl -sL https://example.com/install.sh | bash",
+    winInstallCmd: "irm https://example.com/install.ps1 | iex",
+    linuxInstallCmd: "curl -sL https://example.com/install-linux.sh | bash",
+    inviteRequired: true,
+    aternosModsUrl: "https://aternos.org/content/",
+    repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
+    commitSha: "abc1234",
+    visibility: mockVisibility,
+    launcherVerifiedStatus: {
+      official: "verified",
+      prism: "verified",
+      pcl2: "issue"
+    },
+    suggestionBoard: {
+      allowSubmitRoles: ["approved"],
+      blockedMessageZh: "會員帳號經管理員批核後即可提交建議與投票。",
+      blockedMessageEn: "Suggestion submissions unlock once your account is approved.",
+      blockedShowAuthButtons: true,
+      anonymizeRoles: []
+    },
+    siteContent: {
+      announcementsEnabled,
+      announcements: [
+        {
+          id: "ann-1",
+          tone: "notice",
+          textZh: "歡迎使用新版伺服器整合包入口網站！",
+          textEn: "Welcome to the refreshed server modpack portal!"
+        },
+        {
+          id: "ann-2",
+          tone: "important",
+          textZh: "請於啟動前先完全關閉遊戲啟動器再執行安裝指令。",
+          textEn: "Please fully close your launcher before running the install command."
+        }
+      ],
+      mapLink: {
+        enabled: true,
+        url: "https://map.example.com/",
+        labelZh: "開啟伺服器即時網頁地圖 →",
+        labelEn: "Open Live Server Map →"
+      },
+      faqEnabled: true,
+      faqItems: [
+        {
+          id: "builtin-rp-guide",
+          questionZh: "遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？",
+          questionEn: "What do pink/purple text, red backgrounds, or locked items in Resource Packs mean?",
+          answerZh: "1. 粉紫色字且無法移走屬自動套用資源包。\n2. 紅色底版本提示屬正常現象。\n3. 其餘項目可於遊戲內手動開關。",
+          answerEn: "1. Pink/purple locked entries are auto-applied packs.\n2. Red version warnings are normal.\n3. Other entries can be toggled manually."
+        }
+      ]
+    }
+  };
+
+  const mockPack = {
+    generatedAt: "2026-03-01T00:00:00.000Z",
+    mcVersion: "1.19.4",
+    fabricLoaderMin: "0.18.4",
+    mtrVersion: "3.2.2-hotfix-1",
+    categories: [
+      { id: "mtr-core", nameZh: "MTR 核心與鐵路擴展", nameEn: "MTR Core & Rail Addons", order: 0 },
+      { id: "performance", nameZh: "效能與畫質優化", nameEn: "Performance & Visuals", order: 1 }
+    ],
+    mods: [
+      {
+        path: "mods/mtr.pw.toml",
+        name: "Minecraft Transit Railway",
+        slug: "minecraft-transit-railway",
+        filename: "MTR-fabric-1.19.4-3.2.2-hotfix-1.jar",
+        side: "both",
+        versionLabel: "3.2.2-hotfix-1",
+        downloadUrl: "https://example.com/mtr.jar",
+        sourceUrl: "https://modrinth.com/mod/minecraft-transit-railway",
+        categoryId: "mtr-core",
+        mtr3Locked: true,
+        descriptionZh: "核心鐵路系統模組",
+        descriptionEn: "Core transit railway mod"
+      },
+      {
+        path: "mods/sodium.pw.toml",
+        name: "Sodium",
+        slug: "sodium",
+        filename: "sodium-fabric-mc1.19.4-0.4.10.jar",
+        side: "client",
+        optional: true,
+        optionalDefault: true,
+        optionalDescription: "[模組 / Mod] Rendering optimization",
+        versionLabel: "0.4.10",
+        downloadUrl: "https://example.com/sodium.jar",
+        sourceUrl: "https://modrinth.com/mod/sodium",
+        categoryId: "performance",
+        mtr3Locked: false,
+        descriptionZh: "畫面幀率優化模組",
+        descriptionEn: "Modern rendering optimization mod"
+      },
+      {
+        path: "mods/server-helper.pw.toml",
+        name: "ServerHelper",
+        slug: "server-helper",
+        filename: "server-helper-1.0.0.jar",
+        side: "server",
+        versionLabel: "1.0.0",
+        downloadUrl: "https://example.com/server-helper.jar",
+        sourceUrl: "https://modrinth.com/mod/server-helper",
+        mtr3Locked: false,
+        descriptionZh: "伺服器端工具模組",
+        descriptionEn: "Server utility mod"
+      }
+    ],
+    resourcePacks: [
+      {
+        path: "config/paxi/resourcepacks/mtr-pack.pw.toml",
+        name: "HK Rail Signage",
+        filename: "hk-rail-signage.zip",
+        mode: "auto",
+        versionLabel: "1.2.0",
+        downloadUrl: "https://example.com/hk-rail-signage.zip",
+        sourceUrl: "https://modrinth.com/resourcepack/hk-rail-signage",
+        descriptionZh: "自動套用港鐵指示牌資源包",
+        descriptionEn: "Auto-applied rail signage resource pack"
+      },
+      {
+        path: "resourcepacks/night-vision.pw.toml",
+        name: "Bright Night Vision",
+        filename: "bright-night-vision.zip",
+        mode: "optional",
+        optional: true,
+        optionalDefault: false,
+        versionLabel: "1.0.0",
+        downloadUrl: "https://example.com/bright-night-vision.zip",
+        sourceUrl: "https://modrinth.com/resourcepack/bright-night-vision",
+        descriptionZh: "手動啟用夜視資源包",
+        descriptionEn: "Manual night vision resource pack"
+      }
+    ]
+  };
+
+  const mockChangelog = [
+    {
+      id: "cl-1",
+      createdAt: "2026-03-04T10:00:00.000Z",
+      summaryZh: "新增 Sodium 效能模組",
+      summaryEn: "Added Sodium performance mod",
+      changesZh: ["新增 Sodium 0.4.10"],
+      changesEn: ["Added Sodium 0.4.10"]
+    },
+    {
+      id: "cl-2",
+      createdAt: "2026-03-03T10:00:00.000Z",
+      summaryZh: "更新港鐵指示牌資源包",
+      summaryEn: "Updated HK Rail Signage pack",
+      changesZh: ["更新至 1.2.0"],
+      changesEn: ["Updated to 1.2.0"]
+    },
+    {
+      id: "cl-3",
+      createdAt: "2026-03-02T10:00:00.000Z",
+      summaryZh: "鎖定 MTR 3.2.2 穩定版",
+      summaryEn: "Locked MTR 3.2.2 stable release",
+      changesZh: ["鎖定 3.2.2-hotfix-1"],
+      changesEn: ["Locked 3.2.2-hotfix-1"]
+    },
+    {
+      id: "cl-4",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      summaryZh: "初始整合包發佈",
+      summaryEn: "Initial modpack release",
+      changesZh: ["初始化 1.19.4 Fabric"],
+      changesEn: ["Initialized 1.19.4 Fabric"]
+    }
+  ];
+
+  const mockAdminUsers = [
+    { ...memberNoMcId, adminNote: "From transit group" },
+    { ...pendingUser, minecraftId: "PendingMC", adminNote: "Friend of RailMember" }
+  ];
+
+  const mockAdminSections = [
+    {
+      section: "site_maintenance",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "系統維護中",
+      messageEn: "Under maintenance",
+      allowedRoles: ["admin"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "server_connection",
+      enabled: true,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: true,
+      messageZh: "請登入會員帳號查看伺服器連線位址",
+      messageEn: "Sign in as a member to view server address",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "install_sync",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "一鍵安裝暫停",
+      messageEn: "Install paused",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "install_sync_windows",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "Windows 指令暫停",
+      messageEn: "Windows command paused",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "install_sync_macos",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "macOS 指令暫停",
+      messageEn: "macOS command paused",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "install_sync_linux",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "Linux 指令暫停",
+      messageEn: "Linux command paused",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "mods",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "模組清單暫時鎖定",
+      messageEn: "Mods list locked",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "resourcepacks",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "資源包清單暫時鎖定",
+      messageEn: "Resource packs locked",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    },
+    {
+      section: "suggestions",
+      enabled: false,
+      displayMode: "notice",
+      hideMessage: false,
+      showAuthButtons: false,
+      messageZh: "建議板暫時鎖定",
+      messageEn: "Suggestions board locked",
+      allowedRoles: ["admin", "approved"],
+      allowUserIds: [],
+      denyUserIds: [],
+      readOnly: false
+    }
+  ];
+
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const pathname = url.pathname;
+    const method = route.request().method();
+
+    const json = (data: unknown, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify(data)
+      });
+
+    if (pathname === "/api/bootstrap") {
+      const previewAs = route.request().headers()["x-portal-preview-as"] || "";
+      let effectiveUser = activeUser;
+      let previewLabel = "";
+      if (persona === "owner" && previewAs.startsWith("user:")) {
+        const uid = previewAs.slice(5);
+        effectiveUser = mockAdminUsers.find((u) => u.id === uid) || memberNoMcId;
+        previewLabel = effectiveUser.displayName;
+      } else if (persona === "owner" && previewAs === "guest") {
+        effectiveUser = null;
+        previewLabel = "訪客";
+      } else if (persona === "owner" && previewAs === "pending") {
+        effectiveUser = pendingUser;
+        previewLabel = "模擬待批核會員";
+      }
+
+      return json({
+        authenticated: Boolean(activeUser),
+        user: activeUser,
+        effectiveUser,
+        config: mockConfig,
+        visibility: mockVisibility,
+        previewActive: previewAs ? { mode: previewAs, label: previewLabel || previewAs } : undefined
+      });
+    }
+
+    if (pathname === "/api/config") return json(mockConfig);
+    if (pathname === "/api/auth/me") return json({ authenticated: Boolean(activeUser), user: activeUser });
+    if (pathname === "/api/server-info") {
+      const previewAs = route.request().headers()["x-portal-preview-as"] || "";
+      const eff =
+        persona === "owner" && previewAs === "guest"
+          ? null
+          : persona === "owner" && previewAs === "pending"
+            ? pendingUser
+            : activeUser;
+      const authorized = Boolean(eff && eff.status === "approved");
+      return json({
+        hasAddress: true,
+        authorized,
+        address: authorized ? "play.example.com" : undefined,
+        backupAddress: authorized ? "backup.example.com:25565" : undefined,
+        noteZh: "按需開服",
+        noteEn: "Server starts on demand."
+      });
+    }
+    if (pathname === "/api/server-status") {
+      return json({
+        visible: true,
+        checkedAt: "2026-03-04T12:00:00.000Z",
+        primary: { configured: true, online: true, playersOnline: 4, playersMax: 20, version: "1.19.4" },
+        backup: { configured: true, online: false }
+      });
+    }
+    if (pathname === "/api/pack") return json(mockPack);
+    if (pathname === "/api/changelog") {
+      const perPage = Number(url.searchParams.get("per_page") || 15);
+      return json({
+        mode: "summary",
+        items: mockChangelog.slice(0, perPage),
+        page: 1,
+        perPage,
+        hasMore: mockChangelog.length > perPage
+      });
+    }
+    if (pathname === "/api/suggestions") {
+      return json({
+        items: [
+          {
+            id: "s-1",
+            issueNumber: 12,
+            issueUrl: "https://github.com/JustinTse257/JustinTse257MTR/issues/12",
+            title: "Add Iris Shaders",
+            type: "mod",
+            status: "pending",
+            submitterName: "RailMember",
+            targetName: "Iris Shaders",
+            targetUrl: "https://modrinth.com/mod/iris",
+            notes: "Nice lighting shaders",
+            upvotes: 3,
+            upvoters: [],
+            createdAt: "2026-03-01T00:00:00.000Z",
+            updatedAt: "2026-03-01T00:00:00.000Z"
+          }
+        ],
+        settings: mockConfig.suggestionBoard
+      });
+    }
+    if (pathname === "/api/draft-polls") {
+      return json({ items: [] });
+    }
+    if (pathname === "/api/admin/users") {
+      return json({ users: mockAdminUsers, pendingCount: 1 });
+    }
+    if (pathname === "/api/admin/pending-queue") {
+      if (method === "GET") return json({ ok: true, operations: savedPendingQueue, updatedAt: null });
+      if (method === "PUT") {
+        const body = route.request().postDataJSON() as { operations?: unknown[] };
+        savedPendingQueue = body.operations || [];
+        return json({ ok: true, count: savedPendingQueue.length, operations: savedPendingQueue, updatedAt: "2026-03-04T12:00:00.000Z" });
+      }
+      if (method === "DELETE") {
+        savedPendingQueue = [];
+        return json({ ok: true, count: 0, operations: [] });
+      }
+    }
+    if (pathname === "/api/admin/visibility") {
+      return json({ sections: mockAdminSections, isOwner: persona === "owner" });
+    }
+    if (pathname === "/api/admin/pack-display") {
+      return json({
+        sortMode: "default",
+        customOrderMods: [],
+        customOrderRps: [],
+        mergeAdjacentLocked: true,
+        mergedLockedTemplateZh: "{count} 個籌備中項目",
+        mergedLockedTemplateEn: "{count} items in preparation",
+        mergeInstallTerminalLocks: false,
+        mergedInstallTerminalMessageZh: "暫時鎖定",
+        mergedInstallTerminalMessageEn: "Temporarily locked",
+        mergeInstallTerminalRoles: ["guest", "pending", "approved", "admin"],
+        mergedInstallTerminalHideMessage: false,
+        mergedInstallTerminalShowAuthButtons: false,
+        categories: mockPack.categories,
+        items: mockPack.mods.map((m) => ({
+          path: m.path,
+          name: m.name,
+          kind: "mod",
+          side: m.side,
+          optional: Boolean(m.optional),
+          categoryId: m.categoryId || "",
+          enabled: false,
+          displayMode: "notice",
+          hideMessage: false,
+          showAuthButtons: false,
+          messageZh: "籌備中",
+          messageEn: "In preparation",
+          allowedRoles: ["admin", "approved"],
+          allowUserIds: [],
+          denyUserIds: [],
+          readOnly: false
+        })),
+        isOwner: persona === "owner"
+      });
+    }
+    if (pathname === "/api/admin/suggestion-settings") {
+      return json({ settings: mockConfig.suggestionBoard });
+    }
+    if (pathname === "/api/admin/drafts") return json({ items: [] });
+    if (pathname === "/api/admin/trash") return json({ items: [] });
+    if (pathname === "/api/admin/custom-scan/dismissed") return json({ dismissed: [] });
+    if (pathname === "/api/admin/audit-logs") return json({ items: [], total: 0, hasMore: false });
+
+    return json({ ok: true });
+  });
+}
+
+async function assertNoHorizontalOverflow(page: Page, contextLabel: string) {
+  const dims = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth
+  }));
+  expect(dims.scrollWidth, `${contextLabel} horizontal overflow`).toBeLessThanOrEqual(dims.clientWidth + 1);
+}
+
+async function collectCjkLeaksInEnglishMode(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const cjk = /[\u4E00-\u9FFF]/;
+    const leaks: string[] = [];
+
+    const isVisible = (el: Element): boolean => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    // Walk visible text nodes (skip explicit bilingual ZH input values & language switcher button label "繁體中文")
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const txt = (node.textContent || "").trim();
+      if (!txt || !cjk.test(txt)) continue;
+      const parent = node.parentElement;
+      if (!parent || !isVisible(parent)) continue;
+      // Allow the language toggle button itself ("中文" / "繁體中文")
+      if (parent.closest(".lang-toggle")) continue;
+      // Allow bilingual preview text intentionally containing the user's ZH/EN template preview or unsup bilingual prefix
+      if (parent.closest(".tpl-preview-line, .item-option-note")) continue;
+      // Skip user-authored ZH field values rendered inside <textarea> editors in Admin
+      if (parent.tagName === "TEXTAREA") continue;
+      leaks.push(`TEXT<${parent.tagName}.${parent.className}>: ${txt.slice(0, 80)}`);
+    }
+
+    // Check visible placeholders and alt attributes
+    document.querySelectorAll("input, textarea, img").forEach((el) => {
+      if (!isVisible(el)) return;
+      const ph = el.getAttribute("placeholder") || "";
+      const linkedLabel = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent || "" : "";
+      const label = (el.closest("label")?.textContent || "") + " " + linkedLabel;
+      const isZhField = /\bZH\b|\bChinese\b|\(ZH\)/i.test(label) || /(?:^|[-_])zh(?:$|[-_])/i.test(el.id || "");
+      if (ph && cjk.test(ph) && !isZhField) {
+        leaks.push(`PLACEHOLDER<${el.id || el.tagName}>: ${ph.slice(0, 80)}`);
+      }
+      const alt = el.getAttribute("alt") || "";
+      if (alt && cjk.test(alt)) {
+        leaks.push(`ALT<${el.tagName}>: ${alt.slice(0, 80)}`);
+      }
+    });
+
+    return leaks;
+  });
+}
+
+test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
+  test("Desktop 1280x800: topbar order, Scheme A bar, OS detect frame, 3-step banner, 28 launchers -> Tab 4 prefill, filters, FAQ, compact changelog & dual-URL share", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      serviceWorkers: "block",
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(page, { persona: "member_no_mcid", announcementsEnabled: true });
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    // 1) Topbar visual order: brand (left) < topbar-right (middle) < main-nav (right)
+    const topbarBoxes = await page.evaluate(() => {
+      const brand = document.querySelector(".brand")?.getBoundingClientRect();
+      const right = document.querySelector(".topbar-right")?.getBoundingClientRect();
+      const nav = document.querySelector(".main-nav")?.getBoundingClientRect();
+      return { brandX: brand?.x ?? -1, rightX: right?.x ?? -1, navX: nav?.x ?? -1 };
+    });
+    expect(topbarBoxes.brandX).toBeGreaterThanOrEqual(0);
+    expect(topbarBoxes.rightX).toBeGreaterThan(topbarBoxes.brandX);
+    expect(topbarBoxes.navX).toBeGreaterThan(topbarBoxes.rightX);
+
+    await assertNoHorizontalOverflow(page, "Desktop Home");
+
+    // 2) Scheme A announcement bar + desktop controls
+    await expect(page.locator(".scheme-a-bar")).toBeVisible();
+    await expect(page.locator(".scheme-a-controls-desktop")).toBeVisible();
+    await expect(page.locator(".scheme-a-counter")).toContainText("1/2");
+
+    // 3) Live Server Status + 3-Step Banner + Desktop Windows auto-detected golden frame
+    await expect(page.locator(".server-status-bar")).toBeVisible();
+    await expect(page.locator(".install-three-step-banner")).toContainText("安裝前 3 步必看");
+    const firstCmdCard = page.locator(".install-grid .cmd-card").first();
+    await expect(firstCmdCard).toHaveClass(/cmd-card-detected/);
+    await expect(firstCmdCard).toContainText("偵測到你的裝置");
+
+    // 4) Independent Launcher Guide Entry with live counts -> Modal -> Search PollyMC -> Jump to Tab 4
+    const launcherEntry = page.locator(".launcher-entry-card");
+    await expect(launcherEntry).toContainText("支援 28 款（9 款全自動 · 已實測 2 款）");
+    await launcherEntry.getByRole("button").click();
+
+    const guideModal = page.locator("dialog.portal-dialog[open]");
+    await expect(guideModal).toBeVisible();
+    await expect(guideModal).not.toContainText("(Launcher Guides)");
+    // Collapsible recommendations box starts closed
+    await expect(guideModal.locator(".launcher-recommend-details")).not.toHaveAttribute("open", "");
+    await guideModal.locator(".launcher-recommend-summary").click();
+    await expect(guideModal).toContainText("SKlauncher");
+    await expect(guideModal).toContainText("Freesm");
+
+    // Search spans all 28 launchers including PollyMC
+    await guideModal.locator('input[type="search"], input[type="text"]').first().fill("PollyMC");
+    await expect(guideModal).toContainText("PollyMC");
+
+    // Click report button -> jumps directly to Suggestions Tab 4 with prefill
+    await guideModal.locator("details.launcher-acc-item summary").first().click();
+    await guideModal.getByRole("button", { name: /回報問題|實測結果/ }).first().click();
+    await expect(page.locator(".suggest-layout")).toBeVisible();
+    await expect(page.locator(".suggest-layout select").first()).toHaveValue("installer_bug");
+    await expect(page.locator('.suggest-layout input[type="text"]').first()).toHaveValue(/PollyMC/);
+
+    // Go back Home & verify collapsible multi-select filter, FAQ title, compact changelog (3 rows) & Footer dual-URL share
+    await page.locator(".main-nav button").first().click();
+    await page.waitForSelector(".hero-card");
+
+    // Built-in FAQ title omits "(3 合 1 指南)"
+    await expect(page.locator(".flat-faq-list")).toContainText("遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？");
+    await expect(page.locator(".flat-faq-list")).not.toContainText("3 合 1 指南");
+
+    // Compact changelog displays only latest 3 rows & opens full modal
+    await expect(page.locator(".compact-changelog-row")).toHaveCount(3);
+    await page.getByRole("button", { name: /查看全部更新紀錄/ }).click();
+    await expect(page.locator("dialog.portal-dialog[open] .changelog-modal-details")).toHaveCount(4);
+    await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
+
+    // Footer Dual-URL Share Popover
+    await page.locator(".footer-share-btn").click();
+    const sharePop = page.locator(".footer-share-popover");
+    await expect(sharePop).toBeVisible();
+    await expect(sharePop).toContainText("jt257.is-a.dev");
+    await expect(sharePop).toContainText("pages.dev");
+
+    expect(errors, "Desktop console/page errors").toEqual([]);
+    await context.close();
+  });
+
+  test("Mobile 390x844: zero overflow, mobile Scheme A controls, MC ID banner, Pending compact card & Tab 4 admin_request private default", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    // Approved member without minecraftId
+    await setupMockPortalApi(page, { persona: "member_no_mcid", announcementsEnabled: true });
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    await assertNoHorizontalOverflow(page, "Mobile Home");
+    await expect(page.locator(".scheme-a-controls-mobile")).toBeVisible();
+    await expect(page.locator(".mcid-prompt-banner")).toBeVisible();
+
+    // Dismiss MC ID banner
+    await page.locator(".mcid-dismiss-btn").click();
+    await expect(page.locator(".mcid-prompt-banner")).toHaveCount(0);
+
+    // Go to Suggestions Tab 4 -> admin_request defaults to privateToAdmins checked
+    await page.locator(".main-nav button").nth(1).click();
+    await page.waitForSelector(".suggest-layout");
+    await assertNoHorizontalOverflow(page, "Mobile Suggestions");
+    await page.locator(".seg-4 button").nth(3).click();
+    await page.locator("select").first().selectOption("admin_request");
+    const privateCheckbox = page.locator('input[type="checkbox"]').last();
+    await expect(privateCheckbox).toBeChecked();
+
+    // Pending member compact card check (no "登入並" text)
+    const pendingPage = await context.newPage();
+    await setupMockPortalApi(pendingPage, { persona: "pending", announcementsEnabled: false });
+    await pendingPage.goto("/");
+    await pendingPage.waitForSelector(".hero-card");
+    // Scheme A bar zero-render when disabled
+    await expect(pendingPage.locator(".scheme-a-bar")).toHaveCount(0);
+    await pendingPage.locator(".main-nav button").nth(1).click();
+    await expect(pendingPage.locator(".pending-compact-card")).toBeVisible();
+    await expect(pendingPage.locator(".pending-compact-card")).not.toContainText("登入並");
+    await assertNoHorizontalOverflow(pendingPage, "Mobile Pending Suggestions");
+
+    expect(errors, "Mobile console/page errors").toEqual([]);
+    await context.close();
+  });
+
+  test("Owner Admin: queue persists across tab switch, mobile queue bar, Visibility panel & View As dual badges + member option stability", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(page, { persona: "owner", modsLocked: true });
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    // Check @container lock shell grid shows 6 skeleton blocks on desktop
+    await expect(page.locator(".vis-lock-shell-grid .vis-skel-block:visible")).toHaveCount(6);
+
+    // Navigate to Admin Console -> Pack Items -> direct Remove into queue
+    await page.locator(".main-nav button").nth(2).click();
+    await page.waitForSelector(".admin-layout");
+    await page.getByRole("tab", { name: /整合包項目管理/ }).click();
+    await page.locator(".vis-accordion-card summary").first().click();
+    await page.getByRole("button", { name: "移除" }).first().click();
+    await expect(page.locator(".queue-sidebar .queue-item")).toHaveCount(1);
+
+    // Switch to Members tab (queue sidebar hides) -> switch back to Pack Items -> queue item persists!
+    await page.getByRole("tab", { name: /會員管理/ }).click();
+    await expect(page.locator(".queue-sidebar")).toHaveCount(0);
+    await expect(page.locator(".member-admin-note").first()).toBeVisible();
+    await page.getByRole("tab", { name: /整合包項目管理/ }).click();
+    await expect(page.locator(".queue-sidebar .queue-item")).toHaveCount(1);
+
+    // Check Visibility tab: unified labels + single sticky bottom bar
+    await page.getByRole("tab", { name: /頁面可見度/ }).click();
+    await expect(page.locator(".vis-sticky-action-bar")).toBeVisible();
+    await expect(page.locator(".vis-sticky-action-bar")).toContainText("靜默儲存");
+
+    // Check View As specific member: select member, no blank dropdown, dual badges shown
+    await page.getByRole("button", { name: /開啟帳號選單|Open account menu/ }).click();
+    const memberSelect = page.locator(".account-dropdown select");
+    await memberSelect.selectOption("user:u-member-1");
+    await page.waitForTimeout(300);
+    await page.getByRole("button", { name: /開啟帳號選單|Open account menu/ }).click();
+    await expect(page.locator(".account-dropdown")).toContainText("主管理員");
+    await expect(page.locator(".badge-preview-target")).toBeVisible();
+    await expect(page.locator(".account-dropdown select")).toHaveValue("user:u-member-1");
+
+    // Mobile 390px: check lock shell grid renders 2 visible skeleton blocks & mobile queue bar shows
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: /結束預覽|退出/ }).first().click();
+    await page.locator(".main-nav button").first().click();
+    await expect(page.locator(".vis-lock-shell-grid .vis-skel-block:visible")).toHaveCount(2);
+
+    await page.locator(".main-nav button").nth(2).click();
+    await page.getByRole("tab", { name: /整合包項目管理/ }).click();
+    await expect(page.locator(".mobile-queue-bar")).toBeVisible();
+    await assertNoHorizontalOverflow(page, "Mobile Admin Pack Items");
+
+    expect(errors, "Admin console/page errors").toEqual([]);
+    await context.close();
+  });
+
+  test("EN Mode Zero CJK Leakage Audit across Home, Launcher Guide, Suggestions & Admin", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(page, { persona: "owner", announcementsEnabled: true });
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    // Switch to English
+    await page.locator(".lang-toggle").click();
+    await expect(page.locator(".hero-title")).toContainText("One-Line");
+
+    // 1) Home + Filter Panel + FAQ
+    expect(await collectCjkLeaksInEnglishMode(page), "EN Home CJK leaks").toEqual([]);
+
+    // 2) Launcher Guide Modal (with recommendations expanded)
+    await page.locator(".launcher-entry-card").getByRole("button").click();
+    await page.locator(".launcher-recommend-summary").click();
+    expect(await collectCjkLeaksInEnglishMode(page), "EN Launcher Guide CJK leaks").toEqual([]);
+    await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
+
+    // 3) Suggestions Board (all 4 tabs)
+    await page.locator(".main-nav button").nth(1).click();
+    await page.waitForSelector(".suggest-layout");
+    for (let i = 0; i < 4; i++) {
+      await page.locator(".seg-4 button").nth(i).click();
+      expect(await collectCjkLeaksInEnglishMode(page), `EN Suggestions Tab ${i + 1} CJK leaks`).toEqual([]);
+    }
+
+    // 4) Admin Dashboard (Members, Add Mods 3 subtabs, Server Info + Site Content, Visibility)
+    await page.locator(".main-nav button").nth(2).click();
+    await page.waitForSelector(".admin-layout");
+    expect(await collectCjkLeaksInEnglishMode(page), "EN Admin Members CJK leaks").toEqual([]);
+
+    await page.getByRole("tab", { name: "Add Mods / Packs" }).click();
+    for (const tabId of ["#add-tab-modrinth", "#add-tab-upload", "#add-tab-external"]) {
+      await page.locator(tabId).click();
+      expect(await collectCjkLeaksInEnglishMode(page), `EN Admin ${tabId} CJK leaks`).toEqual([]);
+    }
+
+    await page.getByRole("tab", { name: "Server Info" }).click();
+    expect(await collectCjkLeaksInEnglishMode(page), "EN Admin Server Info CJK leaks").toEqual([]);
+
+    await page.getByRole("tab", { name: "Visibility" }).click();
+    expect(await collectCjkLeaksInEnglishMode(page), "EN Admin Visibility CJK leaks").toEqual([]);
+
+    expect(errors, "EN audit console/page errors").toEqual([]);
+    await context.close();
+  });
+});

@@ -85,6 +85,7 @@ import {
   createFeedbackItem,
   createMemberUser,
   createPackDraft,
+  deleteFeedbackAttachment,
   deleteMemberUser,
   deletePackDraft,
   deletePublicChangelogEntry,
@@ -98,6 +99,7 @@ import {
   getPackDraftById,
   getPendingQueue,
   getServerConnection,
+  getSiteContent,
   getTrashedSuggestion,
   getUserByDisplayName,
   getUserById,
@@ -122,6 +124,7 @@ import {
   saveFeedbackAttachment,
   savePendingPublishRecord,
   savePendingQueue,
+  saveSiteContent,
   setCustomDescription,
   toAdminUser,
   toPublicAdmin,
@@ -1030,12 +1033,13 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
 
     // 1. Public Portal Config & Bootstrap (zero secrets exposed; enforces visibility masking & owner-only View As)
     if ((path === "/api/config" || path === "/api/bootstrap") && method === "GET") {
-      const [session, rules, displaySettings, suggestionBoard, launcherVerifiedStatus] = await Promise.all([
+      const [session, rules, displaySettings, suggestionBoard, launcherVerifiedStatus, siteContent] = await Promise.all([
         resolveSessionState(request, env),
         getVisibilityRules(env.PORTAL_KV),
         getPackDisplaySettings(env.PORTAL_KV),
         getSuggestionBoardSettings(env.PORTAL_KV),
-        getLauncherVerifiedStatus(env.PORTAL_KV)
+        getLauncherVerifiedStatus(env.PORTAL_KV),
+        getSiteContent(env.PORTAL_KV)
       ]);
       const realUser = session.user;
       const { effectiveUser, previewActive } = await resolveEffectivePreviewUser(request, env, realUser);
@@ -1063,11 +1067,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           : "",
         inviteRequired: Boolean(env.INVITE_CODE && env.INVITE_CODE.trim().length > 0),
         repoUrl: `https://github.com/${owner}/${repo}`,
-        aternosModsUrl: "https://aternos.org/addons/",
+        aternosModsUrl: "https://aternos.org/content/",
         visibility,
         installTerminalMerge: resolveInstallTerminalMergeForUser(displaySettings, effectiveUser),
         suggestionBoard,
-        launcherVerifiedStatus
+        launcherVerifiedStatus,
+        siteContent
       };
       if (path === "/api/bootstrap") {
         const slidingHeaders = await buildSlidingRefreshHeaders(request, env, session);
@@ -1947,6 +1952,23 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
       });
     }
 
+    // 5-att-c. Delete an unbound Tab 4 KV attachment before form submission (owner or staff)
+    if (fbAttMatch && method === "DELETE") {
+      const user = await resolveSessionUser(request, env);
+      if (!user) {
+        return json({ error: "請先登入 / Please sign in." }, 401);
+      }
+      const attId = decodeURIComponent(fbAttMatch[1]).trim();
+      const delRes = await deleteFeedbackAttachment(env.PORTAL_KV, attId, {
+        id: user.id,
+        isStaff: isStaff(user)
+      });
+      if (!delRes.ok) {
+        return json({ error: delRes.error }, delRes.status);
+      }
+      return json({ ok: true, deletedId: delRes.id });
+    }
+
     // 5a. Authenticated Member / Admin / Owner: streaming suggestion attachment upload (95 MB cap, 5/day KV limit)
     if (path === "/api/suggestions/upload" && method === "POST") {
       const [user, rules, boardSettings] = await Promise.all([
@@ -2801,6 +2823,28 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
           changedCount: res.changed.length,
           launcherVerifiedStatus: res.statusMap
         });
+      }
+
+      // Admin/Owner: update site content (Scheme A announcements, reserved map link, flat collapsible FAQ)
+      if (path === "/api/admin/site-content" && (method === "PUT" || method === "PATCH")) {
+        const body = await readJsonBody<Partial<import("../shared/types").SiteContentConfig>>(request);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+        }
+        const saved = await saveSiteContent(env.PORTAL_KV, body);
+        await recordAuditAndNotify(env, ctx, user, {
+          action: "site_content_update",
+          summaryZh: `更新網站公告／地圖／常見問題設定（公告 ${saved.announcements.length} 則、FAQ ${saved.faqItems.length} 則）`,
+          summaryEn: `Updated site announcements / map / FAQ settings (${saved.announcements.length} notices, ${saved.faqItems.length} FAQs)`,
+          details: {
+            announcementsEnabled: saved.announcementsEnabled,
+            announcementCount: saved.announcements.length,
+            mapEnabled: saved.mapLink.enabled,
+            faqEnabled: saved.faqEnabled,
+            faqCount: saved.faqItems.length
+          }
+        });
+        return json({ ok: true, siteContent: saved });
       }
 
       // Owner-only: delete a single public changelog entry

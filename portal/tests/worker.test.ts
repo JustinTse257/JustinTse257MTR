@@ -2593,21 +2593,35 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
 });
 
 describe("Launcher Guide Dataset & Instant Search", () => {
-  it("contains all 12 launchers split into 4 auto-integrated and 8 multi-instance entries with bilingual steps", () => {
-    expect(LAUNCHER_GUIDES.length).toBe(12);
+  it("contains all 28 launchers split into 9 auto-integrated and 19 multi-instance (7 popular + 12 expandable) with bilingual steps", () => {
+    expect(LAUNCHER_GUIDES.length).toBe(28);
     const autoIds = LAUNCHER_GUIDES.filter((l) => l.category === "auto").map((l) => l.id);
     const multiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance").map((l) => l.id);
-    expect(autoIds).toEqual(["official", "prism", "sklauncher", "tlauncher"]);
-    expect(multiIds).toEqual([
-      "modrinth",
+    const popularMultiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance" && l.popular).map((l) => l.id);
+    const extraMultiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance" && !l.popular).map((l) => l.id);
+    expect(autoIds).toEqual([
+      "official",
+      "prism",
+      "freesm",
+      "sklauncher",
       "multimc",
-      "atlauncher",
+      "polymc",
+      "elyprism",
+      "ultimmc",
+      "tlauncher"
+    ]);
+    expect(multiIds.length).toBe(19);
+    expect(popularMultiIds).toEqual([
+      "modrinth",
       "hmcl",
       "pcl2",
       "bakaxl",
+      "atlauncher",
       "curseforge",
       "gdlauncher"
     ]);
+    expect(extraMultiIds.length).toBe(12);
+    expect(extraMultiIds).toContain("pollymc");
 
     for (const item of LAUNCHER_GUIDES) {
       expect(item.name.trim().length).toBeGreaterThan(0);
@@ -2625,19 +2639,26 @@ describe("Launcher Guide Dataset & Instant Search", () => {
     expect(sk.warningZh).toContain("https://skmedix.pl/");
     expect(sk.warningZh).toContain("-javaagent:unsup.jar");
 
+    const pcl2 = LAUNCHER_GUIDES.find((l) => l.id === "pcl2")!;
+    expect(pcl2.officialUrl).toBe("https://github.com/Hex-Dragon/PCL2");
+
     const tl = LAUNCHER_GUIDES.find((l) => l.id === "tlauncher")!;
     expect(tl.accountType).toBe("offline-or-microsoft");
     expect(tl.warningZh).toContain(".minecraft/versions/");
   });
 
-  it("filters launchers locally by name, alias, or account keyword", () => {
-    expect(filterLaunchers("").length).toBe(12);
-    expect(filterLaunchers("prism").map((l) => l.id)).toEqual(["prism"]);
+  it("filters launchers locally by name, alias, or account filter", () => {
+    expect(filterLaunchers("").length).toBe(28);
+    expect(filterLaunchers("prism").map((l) => l.id)).toEqual(expect.arrayContaining(["prism", "freesm", "elyprism"]));
     expect(filterLaunchers("skmedix").map((l) => l.id)).toEqual(["sklauncher"]);
-    expect(filterLaunchers("PCL2").map((l) => l.id)).toEqual(["pcl2"]);
+    expect(filterLaunchers("PCL2").map((l) => l.id)).toEqual(expect.arrayContaining(["pcl2", "pcl2_ce"]));
     expect(filterLaunchers("hmcl").map((l) => l.id)).toEqual(["hmcl"]);
-    const offlineMatches = filterLaunchers("離線").map((l) => l.id);
-    expect(offlineMatches).toEqual(expect.arrayContaining(["sklauncher", "tlauncher", "hmcl", "pcl2", "bakaxl"]));
+    const msOnly = filterLaunchers("", "microsoft");
+    const offlineOnly = filterLaunchers("", "offline");
+    expect(msOnly.length + offlineOnly.length).toBe(28);
+    expect(offlineOnly.map((l) => l.id)).toEqual(
+      expect.arrayContaining(["freesm", "sklauncher", "elyprism", "tlauncher", "hmcl", "pcl2", "bakaxl", "pollymc"])
+    );
     expect(filterLaunchers("nonexistent-launcher-xyz")).toEqual([]);
   });
 });

@@ -97,8 +97,8 @@ describe("Frontend UX & Android File Input Static Checks", () => {
     expect(publicHomeSource).toContain("hero-pre-bar");
     expect(publicHomeSource).not.toContain("launcher-links-groups");
     expect(launcherGuideSource).toContain("https://fabricmc.net/use/installer/");
-    expect(launcherGuideSource).toContain("Sodium");
     expect(launcherGuideSource).toContain("unsup");
+    expect(launcherGuideSource).not.toContain("launcher-conflict-box");
     expect(appSource).toContain("account-dropdown");
     expect(appSource).toContain("footer-version-btn");
     expect(CURRENT_PORTAL_VERSION).toBe("v1.7.1");

@@ -489,11 +489,12 @@ describe("v1.6.3 UI Integration & Compliance", () => {
 
     expect(panelSource).toContain("對未登入訪客顯示登入／註冊按鈕");
     expect(panelSource).toContain("一次儲存全部設定與已修改項目");
-    expect(panelSource).toContain("+ 插入數量");
+    expect(panelSource).toContain('"插入數量"');
+    expect(panelSource).toContain('"Insert Count"');
     expect(panelSource).toContain('replaceAll("{count}", "3")');
     expect(panelSource).toContain("同步最新發佈摘要");
-    expect(panelSource).toContain("建議板自訂規則");
-    expect(panelSource).toContain("自動匿名對象");
+    expect(panelSource).toContain("建議板互動規則");
+    expect(panelSource).toContain("隱藏提交人名稱（匿名顯示）");
 
     expect(publicHomeSource).toContain("pinned-notice-banner");
     expect(publicHomeSource).toContain("item-highlight-strip");

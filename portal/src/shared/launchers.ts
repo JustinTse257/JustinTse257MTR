@@ -1,5 +1,6 @@
 export type LauncherCategory = "auto" | "multi-instance";
 export type LauncherAccountType = "microsoft" | "offline-or-microsoft";
+export type LauncherAccountFilter = "all" | "microsoft" | "offline";
 
 export interface LauncherGuideEntry {
   id: string;
@@ -7,6 +8,10 @@ export interface LauncherGuideEntry {
   nameZh: string;
   category: LauncherCategory;
   accountType: LauncherAccountType;
+  /** Group B popular launchers shown by default (top 7); false = shown under "+12 more" */
+  popular?: boolean;
+  /** Highlighted in the collapsible "Need a Launcher?" recommendation card */
+  recommended?: boolean;
   officialUrl?: string;
   officialUrlLabel?: string;
   keywords: string[];
@@ -17,13 +22,14 @@ export interface LauncherGuideEntry {
 }
 
 export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
-  // A. 一鍵自動整合類（安裝器自動偵測／寫入設定）
+  // ─── Group A: 全自動偵測與設定（9 款）────────────────────────────────────────
   {
     id: "official",
     name: "Official Minecraft Launcher",
     nameZh: "官方 Minecraft Launcher",
     category: "auto",
     accountType: "microsoft",
+    recommended: true,
     officialUrl: "https://www.minecraft.net/",
     officialUrlLabel: "minecraft.net",
     keywords: ["official", "vanilla", "mojang", "microsoft", "官方", "正版", "原版"],
@@ -44,6 +50,7 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     nameZh: "Prism Launcher",
     category: "auto",
     accountType: "microsoft",
+    recommended: true,
     officialUrl: "https://prismlauncher.org/",
     officialUrlLabel: "prismlauncher.org",
     keywords: ["prism", "prismlauncher", "開源", "推薦", "多實例"],
@@ -59,14 +66,36 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     ]
   },
   {
+    id: "freesm",
+    name: "Freesm Launcher",
+    nameZh: "Freesm Launcher",
+    category: "auto",
+    accountType: "offline-or-microsoft",
+    recommended: true,
+    officialUrl: "https://freesmlauncher.org/",
+    officialUrlLabel: "freesmlauncher.org",
+    keywords: ["freesm", "prism", "離線", "offline", "開源", "推薦", "多實例"],
+    stepsZh: [
+      "在 Freesm Launcher 建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例（與 Prism 同架構，支援離線與 Microsoft 帳號），隨後完全關閉啟動器。",
+      "執行網站上方的一行安裝指令，安裝器會自動偵測 Freesm 實例，直接選取目標實例即可自動寫入 unsup.jar 與 JVM 參數。",
+      "重新開啟 Freesm 啟動該實例，即會自動同步本服模組與資源包。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance in Freesm Launcher (Prism-based, supports offline & Microsoft accounts), then close it completely.",
+      "Run the one-line installer above — it auto-detects Freesm instances and writes unsup.jar and JVM arguments automatically.",
+      "Reopen Freesm and launch the instance to auto-sync mods and resource packs."
+    ]
+  },
+  {
     id: "sklauncher",
     name: "SKlauncher",
     nameZh: "SKlauncher",
     category: "auto",
     accountType: "offline-or-microsoft",
+    recommended: true,
     officialUrl: "https://skmedix.pl/",
     officialUrlLabel: "skmedix.pl",
-    keywords: ["sklauncher", "sk", "skmedix", "離線", "offline", "4.0"],
+    keywords: ["sklauncher", "sk", "skmedix", "離線", "offline", "4.0", "推薦"],
     warningZh:
       "安全提醒：執行外部安裝器前必先完全關閉 SKlauncher，且僅從唯一官網 https://skmedix.pl/ 下載（切勿從山寨網下載以防木馬）。若已勾選「使用獨立實例資料夾」或使用 SKlauncher 4.0，請於安裝器選擇該實例資料夾並確認 JVM 參數含 -javaagent:unsup.jar。",
     warningEn:
@@ -80,6 +109,88 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
       "Create an MC 1.19.4 + Fabric ≥ 0.18.4 installation in SKlauncher (standard .minecraft or custom instance folder), then close SKlauncher completely.",
       "Run the one-line installer above; if using an isolated instance directory (including SKlauncher 4.0), pick that exact instance folder.",
       "Reopen SKlauncher, confirm JVM arguments include -javaagent:unsup.jar, and launch."
+    ]
+  },
+  {
+    id: "multimc",
+    name: "MultiMC",
+    nameZh: "MultiMC",
+    category: "auto",
+    accountType: "microsoft",
+    officialUrl: "https://multimc.org/",
+    officialUrlLabel: "multimc.org",
+    keywords: ["multimc", "mmc", "多實例", "開源"],
+    warningZh: "註：MultiMC 不支援 component JSON，安裝器會直接於實例的 instance.cfg 寫入 JVM arguments（-javaagent:unsup.jar）。",
+    warningEn: "Note: MultiMC does not support component JSON; the installer writes -javaagent:unsup.jar directly into the instance's instance.cfg JVM arguments.",
+    stepsZh: [
+      "在 MultiMC 建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例，然後完全關閉 MultiMC。",
+      "執行網站上方的一行安裝指令，安裝器會自動偵測 MultiMC 實例並寫入 unsup.jar 與 JVM 參數。",
+      "重新開啟 MultiMC 啟動該實例即可自動同步最新模組與資源包。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance in MultiMC, then close MultiMC completely.",
+      "Run the one-line installer above — it auto-detects MultiMC instances and configures unsup.jar and JVM arguments.",
+      "Reopen MultiMC and launch the instance to auto-sync."
+    ]
+  },
+  {
+    id: "polymc",
+    name: "PolyMC",
+    nameZh: "PolyMC",
+    category: "auto",
+    accountType: "microsoft",
+    officialUrl: "https://polymc.org/",
+    officialUrlLabel: "polymc.org",
+    keywords: ["polymc", "poly", "多實例", "multimc"],
+    stepsZh: [
+      "在 PolyMC 建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例，完成後完全關閉 PolyMC。",
+      "執行網站上方的一行安裝指令，選擇安裝器自動偵測到的 PolyMC 實例。",
+      "重新開啟 PolyMC 啟動該實例即會自動同步。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance in PolyMC, then close PolyMC completely.",
+      "Run the one-line installer above and pick the auto-detected PolyMC instance.",
+      "Reopen PolyMC and launch the instance to auto-sync."
+    ]
+  },
+  {
+    id: "elyprism",
+    name: "ElyPrismLauncher",
+    nameZh: "ElyPrismLauncher",
+    category: "auto",
+    accountType: "offline-or-microsoft",
+    officialUrl: "https://github.com/ElyPrismLauncher/ElyPrismLauncher",
+    officialUrlLabel: "github.com/ElyPrismLauncher",
+    keywords: ["elyprism", "ely.by", "prism", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 ElyPrismLauncher 建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例，完成後完全關閉啟動器。",
+      "執行網站上方的一行安裝指令，安裝器會自動偵測 ElyPrismLauncher 實例並寫入 unsup.jar 與 JVM 參數。",
+      "重新開啟 ElyPrismLauncher 並啟動該實例，即可自動同步最新整合包。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance in ElyPrismLauncher, then close the launcher completely.",
+      "Run the one-line installer above — it auto-detects ElyPrismLauncher instances and sets up unsup.jar and JVM arguments.",
+      "Reopen ElyPrismLauncher and launch the instance to auto-sync."
+    ]
+  },
+  {
+    id: "ultimmc",
+    name: "UltimMC",
+    nameZh: "UltimMC",
+    category: "auto",
+    accountType: "offline-or-microsoft",
+    officialUrl: "https://github.com/UltimMC/Launcher",
+    officialUrlLabel: "github.com/UltimMC",
+    keywords: ["ultimmc", "multimc", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 UltimMC 建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例，然後完全關閉 UltimMC。",
+      "執行網站上方的一行安裝指令，安裝器會自動偵測 UltimMC 實例並寫入 unsup.jar 與 JVM 參數。",
+      "重新開啟 UltimMC 啟動該實例即可自動同步更新。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance in UltimMC, then close UltimMC completely.",
+      "Run the one-line installer above — it auto-detects UltimMC instances and configures unsup.jar and JVM arguments.",
+      "Reopen UltimMC and launch the instance to auto-sync."
     ]
   },
   {
@@ -105,13 +216,14 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     ]
   },
 
-  // B. 多實例隔離類（建好 MC 1.19.4 + Fabric ≥ 0.18.4 實例 → 手動選該實例資料夾 → 加 -javaagent:unsup.jar）
+  // ─── Group B (熱門 7 款): 多實例隔離／手動加 -javaagent:unsup.jar ───────────
   {
     id: "modrinth",
     name: "Modrinth App",
     nameZh: "Modrinth App",
     category: "multi-instance",
     accountType: "microsoft",
+    popular: true,
     officialUrl: "https://modrinth.com/app",
     officialUrlLabel: "modrinth.com/app",
     keywords: ["modrinth", "theseus", "mr", "多實例"],
@@ -127,53 +239,13 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     ]
   },
   {
-    id: "multimc",
-    name: "MultiMC",
-    nameZh: "MultiMC",
-    category: "multi-instance",
-    accountType: "microsoft",
-    officialUrl: "https://multimc.org/",
-    officialUrlLabel: "multimc.org",
-    keywords: ["multimc", "mmc", "多實例"],
-    warningZh: "註：MultiMC 不支援 component JSON，請直接透過實例的 JVM arguments 加入 -javaagent:unsup.jar。",
-    warningEn: "Note: MultiMC does not support component JSON; add -javaagent:unsup.jar directly in instance JVM arguments.",
-    stepsZh: [
-      "建立 MC 1.19.4 + Fabric Loader ≥ 0.18.4 實例並關閉 MultiMC。",
-      "執行網站上方的一行安裝指令，選擇 [m] 手動指向該實例的 .minecraft（或 minecraft）資料夾。",
-      "開啟該實例 Settings → Java → JVM arguments，加入 -javaagent:unsup.jar 後啟動。"
-    ],
-    stepsEn: [
-      "Create an MC 1.19.4 + Fabric Loader ≥ 0.18.4 instance and close MultiMC.",
-      "Run the one-line installer above and choose [m] to point to the instance's .minecraft (or minecraft) folder.",
-      "Open instance Settings → Java → JVM arguments, add -javaagent:unsup.jar, and launch."
-    ]
-  },
-  {
-    id: "atlauncher",
-    name: "ATLauncher",
-    nameZh: "ATLauncher",
-    category: "multi-instance",
-    accountType: "microsoft",
-    officialUrl: "https://atlauncher.com/",
-    officialUrlLabel: "atlauncher.com",
-    keywords: ["atlauncher", "atl", "多實例"],
-    stepsZh: [
-      "建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例並記下實例資料夾位置，然後關閉 ATLauncher。",
-      "執行網站上方的一行安裝指令，選擇 [m] 手動指向該實例資料夾。",
-      "於實例 Edit Instance → Settings → Java/Minecraft 的 Java Parameters 加入 -javaagent:unsup.jar。"
-    ],
-    stepsEn: [
-      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance, note its folder path, and close ATLauncher.",
-      "Run the one-line installer above and select [m] to point to that instance directory.",
-      "Go to Edit Instance → Settings → Java/Minecraft and add -javaagent:unsup.jar to Java Parameters."
-    ]
-  },
-  {
     id: "hmcl",
     name: "HMCL",
     nameZh: "HMCL (Hello Minecraft! Launcher)",
     category: "multi-instance",
     accountType: "offline-or-microsoft",
+    popular: true,
+    recommended: true,
     officialUrl: "https://hmcl.huangyuhui.net/",
     officialUrlLabel: "hmcl.huangyuhui.net",
     keywords: ["hmcl", "hello minecraft", "離線", "offline", "推薦"],
@@ -194,6 +266,10 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     nameZh: "PCL2 (Plain Craft Launcher 2)",
     category: "multi-instance",
     accountType: "offline-or-microsoft",
+    popular: true,
+    recommended: true,
+    officialUrl: "https://github.com/Hex-Dragon/PCL2",
+    officialUrlLabel: "github.com/Hex-Dragon/PCL2",
     keywords: ["pcl", "pcl2", "plain craft launcher", "龍騰貓躍", "離線", "offline", "推薦"],
     stepsZh: [
       "在 PCL2 下載 MC 1.19.4 + Fabric ≥ 0.18.4（建議開啟版本隔離），完成後關閉 PCL2。",
@@ -212,6 +288,7 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     nameZh: "BakaXL",
     category: "multi-instance",
     accountType: "offline-or-microsoft",
+    popular: true,
     officialUrl: "https://www.bakaxl.com/",
     officialUrlLabel: "bakaxl.com",
     keywords: ["bakaxl", "baka", "離線", "offline"],
@@ -227,11 +304,33 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     ]
   },
   {
+    id: "atlauncher",
+    name: "ATLauncher",
+    nameZh: "ATLauncher",
+    category: "multi-instance",
+    accountType: "microsoft",
+    popular: true,
+    officialUrl: "https://atlauncher.com/",
+    officialUrlLabel: "atlauncher.com",
+    keywords: ["atlauncher", "atl", "多實例"],
+    stepsZh: [
+      "建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例並記下實例資料夾位置，然後關閉 ATLauncher。",
+      "執行網站上方的一行安裝指令，選擇 [m] 手動指向該實例資料夾。",
+      "於實例 Edit Instance → Settings → Java/Minecraft 的 Java Parameters 加入 -javaagent:unsup.jar。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance, note its folder path, and close ATLauncher.",
+      "Run the one-line installer above and select [m] to point to that instance directory.",
+      "Go to Edit Instance → Settings → Java/Minecraft and add -javaagent:unsup.jar to Java Parameters."
+    ]
+  },
+  {
     id: "curseforge",
     name: "CurseForge App",
     nameZh: "CurseForge App",
     category: "multi-instance",
     accountType: "microsoft",
+    popular: true,
     officialUrl: "https://www.curseforge.com/download/app",
     officialUrlLabel: "curseforge.com",
     keywords: ["curseforge", "cf", "overwolf", "profile"],
@@ -252,6 +351,7 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     nameZh: "GDLauncher",
     category: "multi-instance",
     accountType: "microsoft",
+    popular: true,
     officialUrl: "https://gdlauncher.com/",
     officialUrlLabel: "gdlauncher.com",
     keywords: ["gdlauncher", "gdl", "多實例"],
@@ -265,13 +365,270 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
       "Run the one-line installer above and select [m] to point to that instance directory.",
       "Add -javaagent:unsup.jar to the instance's custom Java / JVM arguments and launch."
     ]
+  },
+
+  // ─── Group B (可展開 +12 款): 其他支援 Fabric + 自訂 JVM 參數之啟動器 ───────
+  {
+    id: "xmcl",
+    name: "X Minecraft Launcher (XMCL)",
+    nameZh: "X Minecraft Launcher (XMCL)",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://xmcl.app/",
+    officialUrlLabel: "xmcl.app",
+    keywords: ["xmcl", "x minecraft", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 XMCL 建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例並查看實例資料夾路徑，然後關閉 XMCL。",
+      "執行網站上方的一行安裝指令，輸入 [m] 手動選擇該實例資料夾。",
+      "於 XMCL 實例設定 → 進階設定 → JVM 參數加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance in XMCL, note its folder path, and close XMCL.",
+      "Run the one-line installer above and choose [m] to select that instance folder.",
+      "In XMCL Instance Settings → Advanced → JVM Arguments, add -javaagent:unsup.jar and launch."
+    ]
+  },
+  {
+    id: "legacy",
+    name: "Legacy Launcher",
+    nameZh: "Legacy Launcher (TL Legacy)",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://llaun.ch/",
+    officialUrlLabel: "llaun.ch",
+    keywords: ["legacy", "tl legacy", "llaunch", "離線", "offline"],
+    stepsZh: [
+      "在 Legacy Launcher 安裝 MC 1.19.4 + Fabric ≥ 0.18.4（建議為版本使用獨立資料夾），隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該版本的遊戲資料夾。",
+      "於 Legacy Launcher 設定的 Java / JVM 參數中加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Install MC 1.19.4 + Fabric ≥ 0.18.4 in Legacy Launcher (isolated folder recommended), then close it.",
+      "Run the one-line installer above and pick [m] to select that game directory.",
+      "Add -javaagent:unsup.jar to Java / JVM arguments in Legacy Launcher settings and launch."
+    ]
+  },
+  {
+    id: "pcl2_ce",
+    name: "PCL2 Community Edition",
+    nameZh: "PCL2 社群版 (PCL2-CE)",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://github.com/PCL-Community/PCL2-CE",
+    officialUrlLabel: "github.com/PCL-Community/PCL2-CE",
+    keywords: ["pcl2-ce", "pcl2 ce", "community", "社群版", "離線", "offline"],
+    stepsZh: [
+      "在 PCL2-CE 安裝 MC 1.19.4 + Fabric ≥ 0.18.4（建議開啟版本隔離），隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 手動選擇該版本資料夾。",
+      "在版本設定 → 進階啟動選項 → JVM 參數加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Install MC 1.19.4 + Fabric ≥ 0.18.4 in PCL2-CE (version isolation recommended), then close it.",
+      "Run the one-line installer above and select [m] to pick that version folder.",
+      "In Version Settings → Advanced Launch Options → JVM Arguments, add -javaagent:unsup.jar and launch."
+    ]
+  },
+  {
+    id: "fluent",
+    name: "Fluent Launcher",
+    nameZh: "Fluent Launcher",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://github.com/Xcube-Studio/Natsurainko.FluentLauncher",
+    officialUrlLabel: "github.com/Xcube-Studio/FluentLauncher",
+    keywords: ["fluent", "winui", "離線", "offline"],
+    stepsZh: [
+      "在 Fluent Launcher 建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例（啟用獨立遊戲目錄），隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該實例目錄。",
+      "在實例進階設定的 JVM 參數加入 -javaagent:unsup.jar 並啟動遊戲。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance in Fluent Launcher (with isolated directory), then close it.",
+      "Run the one-line installer above and select [m] for that instance directory.",
+      "Add -javaagent:unsup.jar to the instance's JVM arguments and launch."
+    ]
+  },
+  {
+    id: "colormc",
+    name: "ColorMC",
+    nameZh: "ColorMC",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://www.coloryr.com/",
+    officialUrlLabel: "coloryr.com",
+    keywords: ["colormc", "coloryr", "離線", "offline", "跨平台"],
+    stepsZh: [
+      "在 ColorMC 新增 MC 1.19.4 + Fabric ≥ 0.18.4 遊戲實例並確認實例資料夾位置，隨後關閉 ColorMC。",
+      "執行網站上方的一行安裝指令，輸入 [m] 指向該實例的 .minecraft 資料夾。",
+      "在 ColorMC 實例設定 → JVM 參數加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance in ColorMC, note its folder path, and close ColorMC.",
+      "Run the one-line installer above and select [m] to point to the instance's .minecraft directory.",
+      "Add -javaagent:unsup.jar under Instance Settings → JVM Arguments and launch."
+    ]
+  },
+  {
+    id: "pollymc",
+    name: "PollyMC",
+    nameZh: "PollyMC",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://github.com/fn2006/PollyMC",
+    officialUrlLabel: "github.com/fn2006/PollyMC",
+    keywords: ["pollymc", "polly", "prism", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 PollyMC 建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例並記下其 .minecraft 路徑，然後關閉 PollyMC。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該實例的遊戲資料夾。",
+      "開啟該實例 Settings → Java → JVM arguments 加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance in PollyMC, note its .minecraft path, and close PollyMC.",
+      "Run the one-line installer above and select [m] to choose that instance game folder.",
+      "Open instance Settings → Java → JVM arguments, add -javaagent:unsup.jar, and launch."
+    ]
+  },
+  {
+    id: "fjord",
+    name: "Fjord Launcher",
+    nameZh: "Fjord Launcher",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://github.com/unmojang/FjordLauncher",
+    officialUrlLabel: "github.com/unmojang/FjordLauncher",
+    keywords: ["fjord", "unmojang", "prism", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 Fjord Launcher 建立 MC 1.19.4 + Fabric ≥ 0.18.4 實例並記下 .minecraft 位置，隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 手動選擇該實例的 .minecraft 資料夾。",
+      "於實例 Settings → Java → JVM arguments 加入 -javaagent:unsup.jar 並啟動。"
+    ],
+    stepsEn: [
+      "Create an MC 1.19.4 + Fabric ≥ 0.18.4 instance in Fjord Launcher, note its .minecraft path, and close it.",
+      "Run the one-line installer above and choose [m] to select the instance's .minecraft folder.",
+      "In instance Settings → Java → JVM arguments, add -javaagent:unsup.jar and launch."
+    ]
+  },
+  {
+    id: "ftb",
+    name: "FTB App",
+    nameZh: "FTB App",
+    category: "multi-instance",
+    accountType: "microsoft",
+    popular: false,
+    officialUrl: "https://www.feed-the-beast.com/ftb-app",
+    officialUrlLabel: "feed-the-beast.com",
+    keywords: ["ftb", "feed the beast", "多實例"],
+    stepsZh: [
+      "在 FTB App 建立自訂 MC 1.19.4 + Fabric ≥ 0.18.4 實例並透過 Open Folder 記下路徑，隨後關閉 FTB App。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該實例資料夾。",
+      "在該實例 Settings → Java Arguments 加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Create a custom MC 1.19.4 + Fabric ≥ 0.18.4 instance in FTB App, note its path via Open Folder, and close it.",
+      "Run the one-line installer above and choose [m] to select that instance folder.",
+      "Add -javaagent:unsup.jar in Instance Settings → Java Arguments and launch."
+    ]
+  },
+  {
+    id: "technic",
+    name: "Technic Launcher",
+    nameZh: "Technic Launcher",
+    category: "multi-instance",
+    accountType: "microsoft",
+    popular: false,
+    officialUrl: "https://www.technicpack.net/download",
+    officialUrlLabel: "technicpack.net",
+    keywords: ["technic", "technicpack", "modpack"],
+    stepsZh: [
+      "在 Technic Launcher 準備好 MC 1.19.4 + Fabric ≥ 0.18.4 整合包目錄並記下路徑，隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 指向該整合包目錄。",
+      "在 Launcher Options → Java Settings → Java Args 加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Prepare an MC 1.19.4 + Fabric ≥ 0.18.4 pack folder in Technic Launcher, note its path, and close it.",
+      "Run the one-line installer above and choose [m] to point to that pack directory.",
+      "Add -javaagent:unsup.jar under Launcher Options → Java Settings → Java Args and launch."
+    ]
+  },
+  {
+    id: "crystal",
+    name: "Crystal Launcher",
+    nameZh: "Crystal Launcher",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://crystal-launcher.net/",
+    officialUrlLabel: "crystal-launcher.net",
+    keywords: ["crystal", "離線", "offline", "多實例"],
+    stepsZh: [
+      "在 Crystal Launcher 建立 MC 1.19.4 + Fabric ≥ 0.18.4 自訂實例並記下資料夾路徑，隨後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該實例目錄。",
+      "於實例進階 Java 參數中加入 -javaagent:unsup.jar 後啟動遊戲。"
+    ],
+    stepsEn: [
+      "Create a custom MC 1.19.4 + Fabric ≥ 0.18.4 instance in Crystal Launcher, note its directory, and close it.",
+      "Run the one-line installer above and choose [m] to select that instance folder.",
+      "Add -javaagent:unsup.jar to the instance's custom Java arguments and launch."
+    ]
+  },
+  {
+    id: "cmcl",
+    name: "CMCL",
+    nameZh: "CMCL (命令列啟動器)",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    officialUrl: "https://github.com/MrShieh-X/console-minecraft-launcher",
+    officialUrlLabel: "github.com/MrShieh-X/cmcl",
+    keywords: ["cmcl", "console", "cli", "離線", "offline", "終端機"],
+    stepsZh: [
+      "透過 CMCL 安裝 MC 1.19.4 + Fabric ≥ 0.18.4（建議啟用版本隔離）並記下對應遊戲目錄。",
+      "執行網站上方的一行安裝指令，輸入 [m] 手動選擇該版本資料夾。",
+      "執行 cmcl jvmArgs -a \"-javaagent:unsup.jar\"（或於版本設定加入）後啟動遊戲。"
+    ],
+    stepsEn: [
+      "Install MC 1.19.4 + Fabric ≥ 0.18.4 with CMCL (version isolation recommended) and note its game directory.",
+      "Run the one-line installer above and choose [m] to select that version folder.",
+      "Add -javaagent:unsup.jar via CMCL JVM arguments (e.g., cmcl jvmArgs -a \"-javaagent:unsup.jar\") and launch."
+    ]
+  },
+  {
+    id: "shiginima",
+    name: "Shiginima Launcher",
+    nameZh: "Shiginima Launcher",
+    category: "multi-instance",
+    accountType: "offline-or-microsoft",
+    popular: false,
+    keywords: ["shiginima", "kei", "keinett", "離線", "offline"],
+    stepsZh: [
+      "先安裝 MC 1.19.4 + Fabric ≥ 0.18.4，於 Shiginima Profile 確認 Game Directory 後關閉啟動器。",
+      "執行網站上方的一行安裝指令，輸入 [m] 選擇該 Profile 的 Game Directory。",
+      "在 Shiginima 編輯該 Profile，勾選 JVM Arguments 並加入 -javaagent:unsup.jar 後啟動。"
+    ],
+    stepsEn: [
+      "Install MC 1.19.4 + Fabric ≥ 0.18.4, confirm the Profile's Game Directory in Shiginima, then close it.",
+      "Run the one-line installer above and select [m] for that Game Directory.",
+      "Edit the Profile in Shiginima, enable JVM Arguments, add -javaagent:unsup.jar, and launch."
+    ]
   }
 ];
 
-export function filterLaunchers(query: string): LauncherGuideEntry[] {
+export function filterLaunchers(
+  query: string,
+  accountFilter: LauncherAccountFilter = "all"
+): LauncherGuideEntry[] {
   const q = query.trim().toLowerCase();
-  if (!q) return LAUNCHER_GUIDES;
   return LAUNCHER_GUIDES.filter((item) => {
+    if (accountFilter === "microsoft" && item.accountType !== "microsoft") return false;
+    if (accountFilter === "offline" && item.accountType !== "offline-or-microsoft") return false;
+    if (!q) return true;
     const haystack = [
       item.id,
       item.name,

@@ -1,20 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../shared/portalChangelog";
 import type {
+  BatchOperation,
+  FeedbackSubType,
   Lang,
   PackInventory,
   PortalConfig,
   PublicDraftPoll,
   PublicUser,
   ServerConnectionResponse,
-  SuggestionItem
+  SuggestionItem,
+  VisibilityMap
 } from "../shared/types";
-import { api, ApiError, setPreviewAsHeader } from "./api";
+import { api, ApiError, getPreviewAsHeader, setPreviewAsHeader } from "./api";
 import { AdminDashboard } from "./components/AdminDashboard";
+import { AnnouncementBar } from "./components/AnnouncementBar";
 import { Avatar } from "./components/Avatar";
 import {
   ChevronDownIcon,
   ClockIcon,
+  CloseIcon,
   CopyIcon,
   ExternalLinkIcon,
   LogOutIcon,
@@ -37,10 +42,28 @@ import {
   loadCachedDisplayUser,
   saveCachedDisplayUser,
   setPendingDevMode,
-  setPendingLogout
+  dismissMcIdBanner,
+  isMcIdBannerDismissed,
+  readLocalPendingQueue,
+  setPendingLogout,
+  writeLocalPendingQueue
 } from "./offlineAuth";
 import { clearOfflineCaches } from "./sw";
 import { formatPreviewMemberLabel } from "../shared/previewLabel";
+
+export interface SuggestionPrefillRequest {
+  tab?: "mod" | "resourcepack" | "mod-update" | "feedback";
+  subType?: FeedbackSubType;
+  targetName?: string;
+}
+
+const PRIMARY_PORTAL_ORIGIN = "https://justintse257mtr-server-web.jt257.is-a.dev";
+const BACKUP_PORTAL_ORIGIN = "https://justintse257mtr-server-web.pages.dev";
+const PRIMARY_PORTAL_URL = `${PRIMARY_PORTAL_ORIGIN}/`;
+const BACKUP_PORTAL_URL = `${BACKUP_PORTAL_ORIGIN}/`;
+
+const BUILD_COMMIT_SHA: string =
+  typeof __PORTAL_COMMIT_SHA__ === "string" ? __PORTAL_COMMIT_SHA__ : "";
 
 const DEFAULT_CONFIG: PortalConfig = {
   siteNameZh: SITE_NAMES.zh,
@@ -53,7 +76,7 @@ const DEFAULT_CONFIG: PortalConfig = {
   winInstallCmd: "",
   inviteRequired: false,
   repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
-  aternosModsUrl: "https://aternos.org/addons/"
+  aternosModsUrl: "https://aternos.org/content/"
 };
 
 function isStaffUser(user: PublicUser | null): boolean {
@@ -70,6 +93,7 @@ export function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<"members" | "modrinth" | "external" | "manage" | "review">(
     "members"
   );
+  const [suggestionPrefill, setSuggestionPrefill] = useState<SuggestionPrefillRequest | null>(null);
 
   const [config, setConfig] = useState<PortalConfig>(DEFAULT_CONFIG);
   const [bootstrapReady, setBootstrapReady] = useState(false);
@@ -82,22 +106,33 @@ export function App() {
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [pendingMemberCount, setPendingMemberCount] = useState(0);
 
+  // Cross-device admin pending publish queue (top-level so tab/page switches never drop items)
+  const [pendingQueue, setPendingQueue] = useState<BatchOperation[]>(() => readLocalPendingQueue());
+  const queueSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Owner-only View As preview state (strictly in-memory; never stored in localStorage)
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const [previewLabel, setPreviewLabel] = useState("");
   const [previewEffectiveUser, setPreviewEffectiveUser] = useState<PublicUser | null>(null);
   const [previewMembers, setPreviewMembers] = useState<PublicUser[]>([]);
+  const [previewDraftVisibility, setPreviewDraftVisibility] = useState<VisibilityMap | null>(null);
 
   // Easter egg: 5 consecutive clicks on Header Logo (idle reset ~1.8s)
   const logoClicksRef = useRef<number[]>([]);
   const logoIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
 
-  // Top-right Account Dropdown & Subtle Footer Version Changelog Modal
+  // Top-right Account Dropdown, Footer Share Popover & Subtle Footer Version Changelog Modal
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const shareMenuRef = useRef<HTMLDivElement>(null);
+  const [relaySwitching, setRelaySwitching] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+
+  // Dismissible MC ID prompt banner for approved members without minecraftId
+  const [mcIdBannerDismissed, setMcIdBannerDismissed] = useState<boolean>(() => isMcIdBannerDismissed());
 
   // Unified 2-tab Auth Modal (Sign In / Register — works for Owner, Admin, Approved & Pending members)
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -105,6 +140,10 @@ export function App() {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+  const [regMinecraftId, setRegMinecraftId] = useState("");
+  const [regEmail, setRegEmail] = useState("");
+  const [regAdminNote, setRegAdminNote] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState("");
   const [registeredNotice, setRegisteredNotice] = useState<{
@@ -122,6 +161,7 @@ export function App() {
   // Profile Settings Modal (both members and staff, includes Sign Out & self password change)
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileFocusPwd, setProfileFocusPwd] = useState(false);
+  const [profileFocusMcId, setProfileFocusMcId] = useState(false);
 
   // Offline status (read-only cached mode)
   const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -138,17 +178,57 @@ export function App() {
     setToast({ msg, tone });
   }, []);
 
+  const syncPendingQueueToServer = useCallback((nextOps: BatchOperation[], immediate = false) => {
+    writeLocalPendingQueue(nextOps);
+    if (queueSaveTimerRef.current) {
+      clearTimeout(queueSaveTimerRef.current);
+      queueSaveTimerRef.current = null;
+    }
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    const persist = () => {
+      if (nextOps.length === 0) {
+        api.adminClearPendingQueue().catch(() => {});
+      } else {
+        api.adminSavePendingQueue(nextOps).catch(() => {});
+      }
+    };
+    if (immediate) {
+      persist();
+    } else {
+      queueSaveTimerRef.current = setTimeout(persist, 350);
+    }
+  }, []);
+
+  const updatePendingQueue = useCallback(
+    (updater: BatchOperation[] | ((prev: BatchOperation[]) => BatchOperation[]), immediate = false) => {
+      setPendingQueue((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        syncPendingQueueToServer(next, immediate);
+        return next;
+      });
+    },
+    [syncPendingQueueToServer]
+  );
+
   useEffect(() => {
-    if (!accountMenuOpen) return;
+    if (!accountMenuOpen && !shareMenuOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+      if (accountMenuOpen && accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
+      }
+      if (shareMenuOpen && shareMenuRef.current && !shareMenuRef.current.contains(e.target as Node)) {
+        setShareMenuOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setAccountMenuOpen(false);
-        accountTriggerRef.current?.focus();
+        if (accountMenuOpen) {
+          setAccountMenuOpen(false);
+          accountTriggerRef.current?.focus();
+        }
+        if (shareMenuOpen) {
+          setShareMenuOpen(false);
+        }
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
@@ -157,7 +237,7 @@ export function App() {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, shareMenuOpen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -183,30 +263,56 @@ export function App() {
     [lang, showToast, t.copied]
   );
 
-  const handleShare = useCallback(async () => {
-    // 純網址分享：不附帶標題／簡介字，亦移除 ?hl=... 等查詢參數與 hash
-    const shareUrl =
-      typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
-
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({ url: shareUrl });
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+  const handleShareUrl = useCallback(
+    async (url: string, label?: string) => {
+      // Web Share API strictly passes title + url (no extra body text)
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({ title: t.siteName, url });
+          setShareMenuOpen(false);
           return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return;
+          }
         }
-        // Fall through to clipboard fallback when Web Share fails unexpectedly
       }
-    }
+      await handleCopy(url, label);
+      setShareMenuOpen(false);
+    },
+    [handleCopy, t.siteName]
+  );
 
+  const handleCopyBothUrls = useCallback(async () => {
+    const text =
+      lang === "zh"
+        ? `${SITE_NAMES.zh}\n主網址：${PRIMARY_PORTAL_URL}\n備用網址：${BACKUP_PORTAL_URL}`
+        : `${SITE_NAMES.en}\nPrimary URL: ${PRIMARY_PORTAL_URL}\nBackup URL: ${BACKUP_PORTAL_URL}`;
+    await handleCopy(text, lang === "zh" ? "雙網址" : "Both URLs");
+    setShareMenuOpen(false);
+  }, [handleCopy, lang]);
+
+  const handleCrossDomainSwitch = useCallback(async () => {
+    if (!user || isOffline || relaySwitching) return;
+    const isCurrentlyBackup =
+      typeof window !== "undefined" && window.location.hostname.endsWith(".pages.dev");
+    const targetOrigin = isCurrentlyBackup ? PRIMARY_PORTAL_ORIGIN : BACKUP_PORTAL_ORIGIN;
+    setRelaySwitching(true);
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast(t.shareCopiedToast, "ok");
-    } catch {
-      showToast(lang === "zh" ? "無法自動複製連結，請手動複製網址" : "Unable to copy URL automatically", "err");
+      const res = await api.createAuthRelay(targetOrigin);
+      window.location.href = `${res.targetOrigin}/#relay=${encodeURIComponent(res.code)}`;
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : lang === "zh"
+            ? "無法建立跨網域登入接力，請稍後再試"
+            : "Failed to create cross-domain sign-in handoff",
+        "err"
+      );
+      setRelaySwitching(false);
     }
-  }, [lang, showToast, t.shareCopiedToast]);
+  }, [isOffline, lang, relaySwitching, showToast, user]);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -365,15 +471,27 @@ export function App() {
         setUsingCachedUser(false);
         saveCachedDisplayUser(boot.user);
         if (isStaffUser(boot.user)) {
-          api
-            .adminListUsers()
-            .then((res) => {
-              setPendingMemberCount(res.pendingCount);
-              if (boot.user?.role === "owner") {
-                setPreviewMembers(res.users.filter((u) => u.role !== "owner"));
-              }
-            })
-            .catch(() => {});
+          // Do not overwrite previewMembers while View As preview is active
+          if (!getPreviewAsHeader()) {
+            api
+              .adminListUsers()
+              .then((res) => {
+                setPendingMemberCount(res.pendingCount);
+                if (boot.user?.role === "owner") {
+                  setPreviewMembers(res.users.filter((u) => u.role !== "owner"));
+                }
+              })
+              .catch(() => {});
+            api
+              .adminGetPendingQueue()
+              .then((qRes) => {
+                if (Array.isArray(qRes.operations)) {
+                  setPendingQueue(qRes.operations);
+                  writeLocalPendingQueue(qRes.operations);
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           setPendingMemberCount(0);
         }
@@ -391,7 +509,7 @@ export function App() {
       if (value === "pending") {
         return {
           id: "preview-pending",
-          displayName: "Preview Pending",
+          displayName: lang === "zh" ? "模擬待批核會員" : "Simulated Pending Member",
           role: "member",
           status: "pending",
           avatarColor: "#b45309",
@@ -402,7 +520,7 @@ export function App() {
       if (value === "approved") {
         return {
           id: "preview-approved",
-          displayName: "Preview Member",
+          displayName: lang === "zh" ? "模擬會員" : "Simulated Member",
           role: "member",
           status: "approved",
           avatarColor: "#0f8a52",
@@ -413,7 +531,7 @@ export function App() {
       if (value === "admin") {
         return {
           id: "preview-admin",
-          displayName: "Preview Admin",
+          displayName: lang === "zh" ? "模擬管理員" : "Simulated Admin",
           role: "admin",
           status: "approved",
           avatarColor: "#1d4ed8",
@@ -427,17 +545,22 @@ export function App() {
       }
       return null;
     },
-    [previewMembers]
+    [lang, previewMembers]
   );
 
   const applyPreviewAs = useCallback(
-    async (value: string | null, label = "") => {
+    async (value: string | null, label = "", draftVisOverride?: VisibilityMap | null) => {
       if (!user || user.role !== "owner") return;
       const optimisticUser = value ? buildOptimisticPreviewUser(value) : null;
       setPreviewAsHeader(value);
       setPreviewAs(value);
       setPreviewLabel(value ? label || value : "");
       setPreviewEffectiveUser(optimisticUser);
+      if (draftVisOverride !== undefined) {
+        setPreviewDraftVisibility(draftVisOverride);
+      } else if (!value) {
+        setPreviewDraftVisibility(null);
+      }
       if (value && !isStaffUser(optimisticUser) && page === "admin") {
         setPage("home");
       }
@@ -454,7 +577,7 @@ export function App() {
           "ok"
         );
       } else {
-        showToast(lang === "zh" ? "已退出預覽視角，恢復 Owner 視角" : "Exited View As preview", "ok");
+        showToast(lang === "zh" ? "已退出預覽視角，恢復主管理員視角" : "Exited View As preview", "ok");
       }
     },
     [
@@ -496,6 +619,33 @@ export function App() {
     let active = true;
     const initPortal = async () => {
       try {
+        // Cross-domain one-time auth relay handoff via #relay=<code>
+        if (typeof window !== "undefined") {
+          const hashMatch = window.location.hash.match(/^#relay=([a-f0-9]{64})$/i);
+          if (hashMatch) {
+            const relayCode = hashMatch[1];
+            try {
+              window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+            } catch {
+              // ignore history error
+            }
+            try {
+              const redeemed = await api.redeemAuthRelay(relayCode);
+              if (active && redeemed.user) {
+                setPendingLogout(false);
+                setUser(redeemed.user);
+                saveCachedDisplayUser(redeemed.user);
+                showToast(
+                  lang === "zh" ? "已無縫切換網域並保留登入狀態" : "Switched domain with your session preserved",
+                  "ok"
+                );
+              }
+            } catch {
+              // Expired or already-consumed relay code; continue normal bootstrap
+            }
+          }
+        }
+
         if (hasPendingLogout() || getPendingDevMode() !== null) {
           await loadConfig();
           const u = await loadSession();
@@ -536,8 +686,10 @@ export function App() {
     };
   }, [loadBootstrap, loadConfig, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
-  const maintVis = config.visibility?.site_maintenance;
-  const suggestionsVis = config.visibility?.suggestions;
+  const effectiveVisibility: VisibilityMap | undefined =
+    previewDraftVisibility && user?.role === "owner" ? previewDraftVisibility : config.visibility;
+  const maintVis = effectiveVisibility?.site_maintenance;
+  const suggestionsVis = effectiveVisibility?.suggestions;
   const isMaintenanceMasked = Boolean(maintVis && !maintVis.visible);
   const isSuggestionsHidden = Boolean(
     isMaintenanceMasked || (suggestionsVis && !suggestionsVis.visible && suggestionsVis.displayMode === "hidden")
@@ -578,11 +730,19 @@ export function App() {
     setAuthModalOpen(true);
   };
 
-  const openProfileModal = (focusPwd = false) => {
+  const openProfileModal = (focusPwd = false, focusMcId = false) => {
     if (!user) return;
     setProfileFocusPwd(focusPwd);
+    setProfileFocusMcId(focusMcId);
     setProfileModalOpen(true);
   };
+
+  const handleGoSuggestions = useCallback((prefill?: SuggestionPrefillRequest) => {
+    if (prefill) {
+      setSuggestionPrefill(prefill);
+    }
+    setPage("suggestions");
+  }, []);
 
   const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -653,10 +813,24 @@ export function App() {
     setAuthSubmitting(true);
     try {
       if (authTab === "register") {
+        const cleanMcId = regMinecraftId.trim();
+        if (cleanMcId && !/^[A-Za-z0-9_]{3,16}$/.test(cleanMcId)) {
+          setAuthError(
+            lang === "zh"
+              ? "Minecraft 遊戲 ID 須為 3–16 位英文字母、數字或底線 (_)"
+              : "Minecraft username must be 3–16 letters, numbers, or underscores (_)."
+          );
+          setAuthSubmitting(false);
+          return;
+        }
         const res = await api.register({
           displayName: displayName.trim(),
           password,
-          inviteCode: inviteCode.trim() || undefined
+          inviteCode: inviteCode.trim() || undefined,
+          minecraftId: cleanMcId || undefined,
+          email: regEmail.trim() || undefined,
+          adminNote: regAdminNote.trim() || undefined,
+          rememberMe
         });
         setPendingLogout(false);
         setUser(res.user);
@@ -669,12 +843,16 @@ export function App() {
         });
         setPassword("");
         setInviteCode("");
+        setRegMinecraftId("");
+        setRegEmail("");
+        setRegAdminNote("");
         loadConfig();
         loadPack(false);
         loadServerInfo();
         loadSuggestions(false);
       } else {
-        const res = await api.login({ displayName: displayName.trim(), password });
+        const ident = displayName.trim();
+        const res = await api.login({ identifier: ident, displayName: ident, password, rememberMe });
         setPendingLogout(false);
         setUser(res.user);
         setUsingCachedUser(false);
@@ -687,6 +865,7 @@ export function App() {
         loadSuggestions(false);
         if (res.user.mustChangePassword) {
           setProfileFocusPwd(true);
+          setProfileFocusMcId(false);
           setProfileModalOpen(true);
           showToast(
             lang === "zh"
@@ -701,7 +880,21 @@ export function App() {
           );
           api
             .adminListUsers()
-            .then((u) => setPendingMemberCount(u.pendingCount))
+            .then((u) => {
+              setPendingMemberCount(u.pendingCount);
+              if (res.user.role === "owner") {
+                setPreviewMembers(u.users.filter((m) => m.role !== "owner"));
+              }
+            })
+            .catch(() => {});
+          api
+            .adminGetPendingQueue()
+            .then((qRes) => {
+              if (Array.isArray(qRes.operations)) {
+                setPendingQueue(qRes.operations);
+                writeLocalPendingQueue(qRes.operations);
+              }
+            })
             .catch(() => {});
           if (window.location.hash === "#admin-members") {
             setPage("admin");
@@ -722,14 +915,25 @@ export function App() {
 
   const handleLogout = async () => {
     clearCachedDisplayUser();
+    writeLocalPendingQueue([]);
+    setPendingQueue([]);
     setUser(null);
     setUsingCachedUser(false);
     setPendingMemberCount(0);
     setPreviewAs(null);
     setPreviewLabel("");
     setPreviewEffectiveUser(null);
+    setPreviewDraftVisibility(null);
     setPreviewAsHeader(null);
     setProfileModalOpen(false);
+    // Clear auth form fields completely on logout
+    setDisplayName("");
+    setPassword("");
+    setInviteCode("");
+    setRegMinecraftId("");
+    setRegEmail("");
+    setRegAdminNote("");
+    setAuthError("");
     if (page === "admin") setPage("home");
     if (isOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setPendingLogout(true);
@@ -847,6 +1051,13 @@ export function App() {
                             {user.status === "pending" && (
                               <span className="badge badge-warn-subtle">{lang === "zh" ? "待批核" : "Pending"}</span>
                             )}
+                            {isPreviewing && (
+                              <span className="badge badge-preview-target">
+                                {lang === "zh"
+                                  ? `預覽:${previewLabel || previewAs}`
+                                  : `Preview: ${previewLabel || previewAs}`}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -882,16 +1093,22 @@ export function App() {
                               }}
                             >
                               <option value="">
-                                {lang === "zh" ? "Owner（真實視角）" : "Owner (Actual)"}
+                                {lang === "zh" ? "主管理員（真實視角）" : "Owner (Actual)"}
                               </option>
-                              <option value="admin">{lang === "zh" ? "管理員 (Admin)" : "Admin"}</option>
+                              <option value="admin">{lang === "zh" ? "模擬管理員" : "Simulated Admin"}</option>
                               <option value="approved">
-                                {lang === "zh" ? "已批核會員 (Approved)" : "Approved Member"}
+                                {lang === "zh" ? "模擬會員" : "Simulated Member"}
                               </option>
                               <option value="pending">
-                                {lang === "zh" ? "待批核會員 (Pending)" : "Pending Member"}
+                                {lang === "zh" ? "模擬待批核會員" : "Simulated Pending Member"}
                               </option>
-                              <option value="guest">{lang === "zh" ? "訪客 (Guest)" : "Guest"}</option>
+                              <option value="guest">{lang === "zh" ? "訪客 (未登入)" : "Guest"}</option>
+                              {previewAs?.startsWith("user:") &&
+                                !previewMembers.some((m) => `user:${m.id}` === previewAs) && (
+                                  <option value={previewAs}>
+                                    {previewLabel || previewEffectiveUser?.displayName || previewAs}
+                                  </option>
+                                )}
                               {previewMembers.length > 0 && (
                                 <optgroup label={lang === "zh" ? "指定成員" : "Specific Member"}>
                                   {previewMembers.map((m) => (
@@ -918,6 +1135,30 @@ export function App() {
                         <span className="account-dropdown-item-main">
                           <SlidersIcon size={14} aria-hidden="true" />
                           <span>{t.profileTitle}</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        disabled={isOffline || relaySwitching}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          void handleCrossDomainSwitch();
+                        }}
+                      >
+                        <span className="account-dropdown-item-main">
+                          <ExternalLinkIcon size={14} aria-hidden="true" />
+                          <span>
+                            {typeof window !== "undefined" && window.location.hostname.endsWith(".pages.dev")
+                              ? lang === "zh"
+                                ? "切換至主網址（保留登入）"
+                                : "Switch to Primary Site (Stay Signed In)"
+                              : lang === "zh"
+                                ? "切換至備用網址（保留登入）"
+                                : "Switch to Backup Site (Stay Signed In)"}
+                          </span>
                         </span>
                       </button>
 
@@ -985,11 +1226,26 @@ export function App() {
         </div>
       </header>
 
+      {/* Scheme A single-line Hold-Scroll-Hold Announcement Bar (zero render when disabled or empty) */}
+      <AnnouncementBar
+        lang={lang}
+        enabled={Boolean(config.siteContent?.announcementsEnabled)}
+        items={config.siteContent?.announcements || []}
+      />
+
       {isPreviewing && (
         <div className="preview-banner" role="region" aria-label={lang === "zh" ? "預覽視角橫幅" : "Preview Banner"}>
           <div className="preview-banner-inner">
             <span className="preview-banner-text">
-              <strong>{lang === "zh" ? "預覽視角中：" : "Previewing as: "}</strong>
+              <strong>
+                {previewDraftVisibility
+                  ? lang === "zh"
+                    ? "預覽未儲存草稿："
+                    : "Previewing Unsaved Draft: "
+                  : lang === "zh"
+                    ? "預覽視角中："
+                    : "Previewing as: "}
+              </strong>
               <span>{previewLabel || previewAs}</span>
               <span className="preview-banner-note">
                 {lang === "zh" ? "（唯讀模擬，已停用所有寫入按鈕）" : " (read-only simulation, writes paused)"}
@@ -1012,6 +1268,45 @@ export function App() {
           <span>{t.offlineBanner}</span>
         </div>
       )}
+
+      {/* Lightweight dismissible MC ID prompt banner for approved non-owner members */}
+      {!isPreviewing &&
+        user &&
+        user.role !== "owner" &&
+        user.status === "approved" &&
+        !user.minecraftId &&
+        !mcIdBannerDismissed && (
+          <div className="mcid-prompt-banner" role="status">
+            <div className="container mcid-prompt-inner">
+              <span className="mcid-prompt-text">
+                {lang === "zh"
+                  ? "尚未填寫 Minecraft 遊戲 ID？補填後可方便管理員核對白名單。"
+                  : "Missing your Minecraft Username? Add it in Profile Settings for whitelist matching."}
+              </span>
+              <div className="row-gap">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary btn-nowrap"
+                  disabled={isOffline}
+                  onClick={() => openProfileModal(false, true)}
+                >
+                  {lang === "zh" ? "前往補填" : "Add Now"}
+                </button>
+                <button
+                  type="button"
+                  className="mcid-dismiss-btn"
+                  aria-label={lang === "zh" ? "關閉提示" : "Dismiss prompt"}
+                  onClick={() => {
+                    setMcIdBannerDismissed(true);
+                    dismissMcIdBanner();
+                  }}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Main Content */}
       <main className="container">
@@ -1086,7 +1381,7 @@ export function App() {
                 config={config}
                 pack={pack}
                 serverInfo={serverInfo}
-                visibility={config.visibility}
+                visibility={effectiveVisibility}
                 bootstrapReady={bootstrapReady}
                 loading={loadingPack}
                 isOffline={isOffline}
@@ -1097,8 +1392,9 @@ export function App() {
                   loadServerInfo();
                 }}
                 onOpenAuth={openAuthModal}
-                onGoSuggestions={() => setPage("suggestions")}
+                onGoSuggestions={handleGoSuggestions}
                 onCopy={handleCopy}
+                onToast={showToast}
               />
             )}
 
@@ -1114,6 +1410,8 @@ export function App() {
                 loading={loadingSuggestions}
                 isOffline={isOffline}
                 isPreviewing={isPreviewing}
+                prefill={suggestionPrefill}
+                onConsumePrefill={() => setSuggestionPrefill(null)}
                 onRefreshSuggestions={() => loadSuggestions(effectiveIsStaff && !isPreviewing)}
                 onRefreshPolls={() => void loadDraftPolls()}
                 onOpenAuth={openAuthModal}
@@ -1134,6 +1432,12 @@ export function App() {
                 isOffline={isOffline}
                 isPreviewing={isPreviewing}
                 onlineSyncVersion={onlineSyncVersion}
+                queue={pendingQueue}
+                onQueueChange={updatePendingQueue}
+                onPreviewDraftVisibility={(role, label, draftMap) => {
+                  void applyPreviewAs(role, label, draftMap);
+                  setPage("home");
+                }}
                 onRefreshAll={() => {
                   loadConfig();
                   loadPack(true);
@@ -1153,7 +1457,7 @@ export function App() {
       </main>
 
       <footer className="site-footer">
-        <p className="footer-row">
+        <div className="footer-row">
           <span>
             {t.siteName}
             {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""} ·
@@ -1163,15 +1467,86 @@ export function App() {
             <ExternalLinkIcon size={12} />
           </a>
           <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            className="footer-share-btn"
-            onClick={() => void handleShare()}
-            aria-label={t.sharePageBtn}
-          >
-            <ShareIcon size={12} />
-            <span>{t.sharePageBtn}</span>
-          </button>
+          <div className="footer-share-wrap" ref={shareMenuRef}>
+            <button
+              type="button"
+              className="footer-share-btn"
+              onClick={() => setShareMenuOpen((prev) => !prev)}
+              aria-expanded={shareMenuOpen}
+              aria-label={t.sharePageBtn}
+            >
+              <ShareIcon size={12} />
+              <span>{t.sharePageBtn}</span>
+            </button>
+            {shareMenuOpen && (
+              <div
+                className="footer-share-popover"
+                role="dialog"
+                aria-label={lang === "zh" ? "分享網站網址" : "Share Site URLs"}
+              >
+                <div className="footer-share-item">
+                  <div className="footer-share-meta">
+                    <strong>{lang === "zh" ? "主網址" : "Primary URL"}</strong>
+                    <span className="muted-xs mono">.jt257.is-a.dev</span>
+                  </div>
+                  <div className="row-gap">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-secondary btn-nowrap"
+                      onClick={() => void handleShareUrl(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL")}
+                    >
+                      {lang === "zh" ? "分享" : "Share"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost btn-nowrap"
+                      onClick={() => {
+                        void handleCopy(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL");
+                        setShareMenuOpen(false);
+                      }}
+                    >
+                      {lang === "zh" ? "複製" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="footer-share-item">
+                  <div className="footer-share-meta">
+                    <strong>{lang === "zh" ? "備用網址" : "Backup URL"}</strong>
+                    <span className="muted-xs mono">.pages.dev</span>
+                  </div>
+                  <div className="row-gap">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-secondary btn-nowrap"
+                      onClick={() => void handleShareUrl(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL")}
+                    >
+                      {lang === "zh" ? "分享" : "Share"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost btn-nowrap"
+                      onClick={() => {
+                        void handleCopy(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL");
+                        setShareMenuOpen(false);
+                      }}
+                    >
+                      {lang === "zh" ? "複製" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary btn-full"
+                  onClick={() => void handleCopyBothUrls()}
+                >
+                  <CopyIcon size={12} />
+                  <span>{lang === "zh" ? "一鍵複製雙網址" : "Copy Both URLs"}</span>
+                </button>
+              </div>
+            )}
+          </div>
           <span aria-hidden="true">·</span>
           <button
             type="button"
@@ -1181,7 +1556,15 @@ export function App() {
           >
             {CURRENT_PORTAL_VERSION}
           </button>
-        </p>
+          {user?.role === "owner" && user.devMode && (BUILD_COMMIT_SHA || config.commitSha) && (
+            <>
+              <span aria-hidden="true">·</span>
+              <code className="footer-commit-sha" title={lang === "zh" ? "開發者模式：目前版本 Commit" : "Dev Mode: Build Commit"}>
+                {(config.commitSha || BUILD_COMMIT_SHA).slice(0, 7)}
+              </code>
+            </>
+          )}
+        </div>
       </footer>
 
       {/* Unified 2-tab Auth Modal: Sign In / Register + Forgot Password */}
@@ -1342,7 +1725,11 @@ export function App() {
             <form className="stack-sm" onSubmit={handleAuthSubmit}>
               <div className="field">
                 <label htmlFor="auth-display-name">
-                  {authTab === "register" ? t.registerDisplayNameLabel : t.displayNameLabel}
+                  {authTab === "register"
+                    ? t.registerDisplayNameLabel
+                    : lang === "zh"
+                      ? "顯示名稱或電郵地址"
+                      : "Display Name or Email"}
                 </label>
                 <input
                   id="auth-display-name"
@@ -1351,7 +1738,7 @@ export function App() {
                   autoComplete="username"
                   spellCheck={false}
                   minLength={2}
-                  maxLength={20}
+                  maxLength={authTab === "register" ? 20 : 120}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   required
@@ -1406,6 +1793,73 @@ export function App() {
                 </div>
               )}
 
+              {authTab === "register" && (
+                <>
+                  <div className="field-grid-2">
+                    <div className="field">
+                      <label htmlFor="auth-mc-id">
+                        {lang === "zh" ? "Minecraft 遊戲 ID（選填）" : "Minecraft Username (Optional)"}
+                      </label>
+                      <input
+                        id="auth-mc-id"
+                        type="text"
+                        className="input mono"
+                        maxLength={16}
+                        spellCheck={false}
+                        value={regMinecraftId}
+                        onChange={(e) => setRegMinecraftId(e.target.value)}
+                        placeholder={lang === "zh" ? "供管理員核對白名單" : "For server whitelist"}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="auth-email">
+                        {lang === "zh" ? "電郵地址（選填）" : "Email Address (Optional)"}
+                      </label>
+                      <input
+                        id="auth-email"
+                        type="email"
+                        className="input"
+                        maxLength={120}
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        placeholder="name@example.com"
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="auth-admin-note">
+                      {lang === "zh"
+                        ? "備註／稱呼（選填，僅管理員可見）"
+                        : "Note / Nickname (Optional, admins only)"}
+                    </label>
+                    <input
+                      id="auth-admin-note"
+                      type="text"
+                      className="input"
+                      maxLength={200}
+                      value={regAdminNote}
+                      onChange={(e) => setRegAdminNote(e.target.value)}
+                      placeholder={
+                        lang === "zh"
+                          ? "例如：你在群組內的稱呼，方便管理員批核"
+                          : "e.g. your group nickname to help admins approve"
+                      }
+                    />
+                  </div>
+                </>
+              )}
+
+              <label className="checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                />
+                <span>
+                  {lang === "zh" ? "記住我（保持登入）" : "Remember me (stay signed in)"}
+                </span>
+              </label>
+
               {authError && (
                 <div className="alert alert-danger" role="alert">
                   {authError}
@@ -1424,7 +1878,7 @@ export function App() {
         )}
       </ModalDialog>
 
-      {/* Profile Settings Modal (mode="self": Display Name + Canvas Cropper + Custom Color + Self Password Change + Sign Out) */}
+      {/* Profile Settings Modal (mode="self": Display Name + MC ID + Email + Canvas Cropper + Custom Color + Self Password Change + Sign Out) */}
       <ProfileSettingsModal
         open={profileModalOpen}
         mode="self"
@@ -1433,9 +1887,11 @@ export function App() {
         isOffline={isOffline}
         clearingCache={clearingCache}
         focusPasswordSection={profileFocusPwd}
+        focusMcIdSection={profileFocusMcId}
         onClose={() => {
           setProfileModalOpen(false);
           setProfileFocusPwd(false);
+          setProfileFocusMcId(false);
         }}
         onUpdated={(updatedUser) => {
           setUser(updatedUser);
@@ -1459,7 +1915,7 @@ export function App() {
         <div className="easter-egg-body">
           <img
             src="/ftr-logo.png"
-            alt="心繫古怪每一程 · 千變萬化聯合假鐵路"
+            alt={lang === "zh" ? "心繫古怪每一程 · 千變萬化聯合假鐵路" : "FTR · Caring for Every Quirky Journey"}
             className="easter-egg-img"
           />
           <button

@@ -1,5 +1,14 @@
-import type { AdminUserRecord, PublicUser, UserStatus } from "../shared/types";
+import type {
+  AdminUserRecord,
+  AnnouncementTone,
+  PublicUser,
+  SiteAnnouncementItem,
+  SiteContentConfig,
+  SiteFaqItem,
+  UserStatus
+} from "../shared/types";
 import { LAUNCHER_GUIDES } from "../shared/launchers";
+import { DEFAULT_BUILTIN_RP_FAQ, DEFAULT_SITE_CONTENT } from "../shared/visibilityDefaults";
 import { generateRandomHex, getInitials, hashPassword, pickAvatarColor, verifyPassword } from "./crypto";
 import type { AdminProfileRecord, ItemDescriptionOverride, StoredUserRecord } from "./types";
 
@@ -2571,6 +2580,163 @@ export async function consumeAuthRelayCode(
     return null;
   }
 }
+
+// ─── v1.8.0 Batch 2: Delete Unbound Feedback Attachment ──────────────────────
+
+export async function deleteFeedbackAttachment(
+  kv: KVNamespace,
+  attachmentId: string,
+  actor: { id: string; isStaff: boolean }
+): Promise<{ ok: true; id: string } | { ok: false; status: number; error: string }> {
+  const meta = await getFeedbackAttachmentMeta(kv, attachmentId);
+  if (!meta) {
+    return { ok: false, status: 404, error: "找不到該附件 / Attachment not found." };
+  }
+  if (!actor.isStaff && meta.ownerUserId !== actor.id) {
+    return { ok: false, status: 404, error: "找不到該附件 / Attachment not found." };
+  }
+  if (meta.feedbackId && !actor.isStaff) {
+    return {
+      ok: false,
+      status: 409,
+      error: "附件已隨回報送出，無法移除 / Attachment is already linked to a submitted report."
+    };
+  }
+  await Promise.all([
+    kv.delete(`${FEEDBACK_ATT_PREFIX}${meta.id}`),
+    kv.delete(`${FEEDBACK_ATTMETA_PREFIX}${meta.id}`)
+  ]);
+  return { ok: true, id: meta.id };
+}
+
+// ─── v1.8.0 Batch 2: Site Content KV (Announcements, Map Link, Collapsible FAQ) ─
+
+export const SITE_CONTENT_KEY = "site_content:v1";
+
+function sanitizeOptionalHttpUrl(raw: unknown): string {
+  const s = String(raw || "").trim().slice(0, 500);
+  if (!s) return "";
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return "";
+}
+
+function normalizeAnnouncementTone(raw: unknown): AnnouncementTone {
+  return raw === "maintenance" ? "maintenance" : raw === "important" ? "important" : "notice";
+}
+
+function sanitizeSiteAnnouncements(raw: unknown): SiteAnnouncementItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteAnnouncementItem[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const textZh = String(obj.textZh || "").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+    const textEn = String(obj.textEn || "").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+    if (!textZh && !textEn) continue;
+    const rawId = String(obj.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const id = rawId && !seen.has(rawId) ? rawId : `ann_${i + 1}_${generateRandomHex(4)}`;
+    seen.add(id);
+    const url = sanitizeOptionalHttpUrl(obj.url);
+    out.push({
+      id,
+      tone: normalizeAnnouncementTone(obj.tone),
+      textZh: textZh || textEn,
+      textEn: textEn || textZh,
+      ...(url ? { url } : {})
+    });
+  }
+  return out;
+}
+
+function sanitizeSiteFaqItems(raw: unknown): SiteFaqItem[] {
+  if (!Array.isArray(raw)) return [{ ...DEFAULT_BUILTIN_RP_FAQ }];
+  const out: SiteFaqItem[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const questionZh = String(obj.questionZh || "").trim().slice(0, 200);
+    const questionEn = String(obj.questionEn || "").trim().slice(0, 200);
+    const answerZh = String(obj.answerZh || "").trim().slice(0, 2000);
+    const answerEn = String(obj.answerEn || "").trim().slice(0, 2000);
+    if (!questionZh && !questionEn) continue;
+    const rawId = String(obj.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const id = rawId && !seen.has(rawId) ? rawId : `faq_${i + 1}_${generateRandomHex(4)}`;
+    seen.add(id);
+    out.push({
+      id,
+      questionZh: questionZh || questionEn,
+      questionEn: questionEn || questionZh,
+      answerZh: answerZh || answerEn,
+      answerEn: answerEn || answerZh,
+      ...(obj.builtin ? { builtin: true } : {})
+    });
+  }
+  return out;
+}
+
+export function normalizeSiteContent(raw: unknown): SiteContentConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      ...DEFAULT_SITE_CONTENT,
+      announcements: [],
+      mapLink: { ...DEFAULT_SITE_CONTENT.mapLink },
+      faqItems: [{ ...DEFAULT_BUILTIN_RP_FAQ }]
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const mapObj = (obj.mapLink && typeof obj.mapLink === "object" ? obj.mapLink : {}) as Record<string, unknown>;
+  return {
+    announcementsEnabled: Boolean(obj.announcementsEnabled),
+    announcements: sanitizeSiteAnnouncements(obj.announcements),
+    mapLink: {
+      enabled: Boolean(mapObj.enabled),
+      url: sanitizeOptionalHttpUrl(mapObj.url),
+      labelZh: String(mapObj.labelZh || "").trim().slice(0, 80),
+      labelEn: String(mapObj.labelEn || "").trim().slice(0, 80)
+    },
+    faqEnabled: obj.faqEnabled === undefined ? true : Boolean(obj.faqEnabled),
+    faqItems: obj.faqItems === undefined ? [{ ...DEFAULT_BUILTIN_RP_FAQ }] : sanitizeSiteFaqItems(obj.faqItems)
+  };
+}
+
+export async function getSiteContent(kv: KVNamespace): Promise<SiteContentConfig> {
+  const raw = await kv.get(SITE_CONTENT_KEY);
+  if (!raw) return normalizeSiteContent(null);
+  try {
+    return normalizeSiteContent(JSON.parse(raw));
+  } catch {
+    return normalizeSiteContent(null);
+  }
+}
+
+export async function saveSiteContent(
+  kv: KVNamespace,
+  patch: Partial<SiteContentConfig>
+): Promise<SiteContentConfig> {
+  const current = await getSiteContent(kv);
+  const merged = normalizeSiteContent({
+    announcementsEnabled:
+      patch.announcementsEnabled !== undefined ? patch.announcementsEnabled : current.announcementsEnabled,
+    announcements: patch.announcements !== undefined ? patch.announcements : current.announcements,
+    mapLink: patch.mapLink !== undefined ? { ...current.mapLink, ...patch.mapLink } : current.mapLink,
+    faqEnabled: patch.faqEnabled !== undefined ? patch.faqEnabled : current.faqEnabled,
+    faqItems: patch.faqItems !== undefined ? patch.faqItems : current.faqItems
+  });
+  await kv.put(SITE_CONTENT_KEY, JSON.stringify(merged));
+  return merged;
+}
+
 
 
 
