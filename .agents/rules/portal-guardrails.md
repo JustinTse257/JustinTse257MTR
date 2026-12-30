@@ -30,6 +30,7 @@
 - Avoid vertical stretching on uneven 2-column grids (`align-items: start`).
 - Verify zero horizontal overflow, zero label truncation, and zero redundant double borders at `390px` mobile width.
 - Edit the corresponding domain file under `portal/src/client/styles/0X-*.css` for frontend style changes; keep `portal/src/client/styles.css` as a thin `@import` entrypoint.
+- Worker API routes are modularized under `portal/src/worker/routes/` (`internal.ts`, `public.ts`, `auth.ts`, `suggestions.ts`, `adminPack.ts`, `adminSettings.ts`) with shared helpers/middleware in `portal/src/worker/routeContext.ts`; edit the corresponding domain module directly and keep `portal/src/worker/index.ts` as a clean entrypoint.
 
 ## 6. Safety & Testing Rules
 - Never weaken existing unit, Playwright E2E, or CI tests to make builds pass.
