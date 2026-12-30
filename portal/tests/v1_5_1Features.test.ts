@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import appSource from "../src/client/App.tsx?raw";
-import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const panelSource = readAdminVisibilitySource();
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 import type { PublicUser, VisibilityRuleRecord } from "../src/shared/types";

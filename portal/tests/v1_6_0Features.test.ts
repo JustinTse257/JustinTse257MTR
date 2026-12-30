@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const panelSource = readAdminVisibilitySource();
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
 

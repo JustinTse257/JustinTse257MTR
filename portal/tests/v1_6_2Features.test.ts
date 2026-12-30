@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import indexHtml from "../index.html?raw";
-import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const panelSource = readAdminVisibilitySource();
 import overlaySource from "../src/client/components/VisibilityNoticeOverlay.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";

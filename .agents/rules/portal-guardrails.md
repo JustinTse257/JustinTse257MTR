@@ -32,6 +32,7 @@
 - Edit the corresponding domain file under `portal/src/client/styles/0X-*.css` for frontend style changes; keep `portal/src/client/styles.css` as a thin `@import` entrypoint.
 - Worker API routes are modularized under `portal/src/worker/routes/` (`internal.ts`, `public.ts`, `auth.ts`, `suggestions.ts`, `adminPack.ts`, `adminSettings.ts`) with shared helpers/middleware in `portal/src/worker/routeContext.ts`; edit the corresponding domain module directly and keep `portal/src/worker/index.ts` as a clean entrypoint.
 - Admin dashboard features are modularized under `portal/src/client/components/admin/` (`adminTypes.ts`, `adminHelpers.ts`, domain panel/modal components & hooks); edit the corresponding domain module directly and keep `portal/src/client/components/AdminDashboard.tsx` as the clean coordinator shell. Static source tests for admin dashboard must use `portal/tests/helpers/readAdminDashboardSource.ts`.
+- Admin visibility panel features are modularized under `portal/src/client/components/visibility/` (`visibilityTypes.ts`, `visibilityConstants.ts`, `RoleMessageTabs.tsx`, section/merge/suggestion/pack-item sub-components & `usePackItemDragSort.ts`); edit the corresponding domain module directly and keep `portal/src/client/components/AdminVisibilityPanel.tsx` as the clean coordinator shell. Static source tests for admin visibility panel must use `portal/tests/helpers/readAdminVisibilitySource.ts`.
 
 ## 6. Safety & Testing Rules
 - Never weaken existing unit, Playwright E2E, or CI tests to make builds pass.

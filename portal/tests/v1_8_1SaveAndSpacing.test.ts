@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import adminSiteContentSource from "../src/client/components/AdminSiteContentPanel.tsx?raw";
-import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const adminVisibilitySource = readAdminVisibilitySource();
 import appSource from "../src/client/App.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import { handleApiRequest } from "../src/worker/index";

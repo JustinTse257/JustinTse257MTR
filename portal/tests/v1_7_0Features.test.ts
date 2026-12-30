@@ -14,7 +14,8 @@ const importExternalAssetYml = nodeFs.readFileSync(
   "utf8"
 );
 import appSource from "../src/client/App.tsx?raw";
-import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const adminVisibilitySource = readAdminVisibilitySource();
 import profileModalSource from "../src/client/components/ProfileSettingsModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import suggestionsSource from "../src/client/components/SuggestionsView.tsx?raw";

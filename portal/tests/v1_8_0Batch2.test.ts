@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import appSource from "../src/client/App.tsx?raw";
-import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
+import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
+const adminVisibilitySource = readAdminVisibilitySource();
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import suggestionsViewSource from "../src/client/components/SuggestionsView.tsx?raw";
