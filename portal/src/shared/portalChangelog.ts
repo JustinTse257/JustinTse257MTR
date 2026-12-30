@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.8.0";
+export const CURRENT_PORTAL_VERSION = "v1.8.1";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.8.1",
+    date: "2026-12-30",
+    titleZh: "安裝區自動置頂、操作手感與觸控優化、快取自動刷新與桌面管理器自動更新",
+    titleEn: "Smart OS Install Card, Tactile & Touch Polish, Auto Cache Refresh & Manager Self-Update",
+    itemsZh: [
+      "桌面版安裝區改採偵測系統置頂卡片，並優化 PowerShell 與終端機引導說明。",
+      "修正離線伺服器狀態顯示、英文模式字眼與更新紀錄展開排版。",
+      "優化全站按鈕按壓回彈手感、消除手機觸控殘留高亮並修正多處卡片間距。",
+      "加入分頁切換即時快取與新版快取自動刷新，並支援三平台桌面管理器開啟時自動更新。"
+    ],
+    itemsEn: [
+      "Desktop install section now pins your detected OS card to the top with clearer PowerShell and Terminal instructions.",
+      "Fixed offline server status display, English wording consistency, and changelog expand layout.",
+      "Refined button press-and-release responsiveness, eliminated sticky touch highlights on mobile, and tightened card spacing across the site.",
+      "Added instant tab-switch caching with automatic refresh on new versions, plus automatic self-updates on launch for Windows, macOS, and Linux desktop managers."
+    ]
+  },
   {
     version: "v1.8.0",
     date: "2026-12",

@@ -895,7 +895,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await expect(page.locator(".vis-sticky-action-bar")).toContainText("靜默儲存");
 
     // Check custom View As picker: no native <select>, bilingual preset labels, member pills & 5+ local scroll
-    await expect(page.locator(".footer-version-btn")).toHaveText("v1.8.0");
+    await expect(page.locator(".footer-version-btn")).toHaveText("v1.8.1");
     await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
     await expect(page.locator(".account-dropdown select")).toHaveCount(0);
     const viewAsTrigger = page.locator("#view-as-select");

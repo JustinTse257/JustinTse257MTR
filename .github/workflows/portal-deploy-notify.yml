@@ -382,8 +382,9 @@ jobs:
           else:
               print("ADMIN_DISCORD_WEBHOOK_URL not set; skipping admin notification.", flush=True)
 
-          # 2. Optional Player-Facing Public Discord Release Notification
-          if public_webhook and is_version_release and portal_version:
+          # 2. Optional Player-Facing Public Discord Release Notification (major/minor vX.Y.0 only)
+          is_major_or_minor_release = bool(re.match(r"^v?\d+\.\d+\.0$", portal_version))
+          if public_webhook and is_version_release and portal_version and is_major_or_minor_release:
               pub_title = f"🚆 伺服器網站已升級至 {portal_version} / Portal Updated to {portal_version}"
               desc_lines = []
               if latest_title_zh:
@@ -413,9 +414,13 @@ jobs:
                   required=False,
               )
           else:
+              skip_reason = (
+                  "patch release (only vX.Y.0 notifies public channel)"
+                  if (public_webhook and is_version_release and portal_version and not is_major_or_minor_release)
+                  else f"configured={bool(public_webhook)}, is_version_release={is_version_release}, version={portal_version!r}, is_major_or_minor={is_major_or_minor_release}"
+              )
               print(
-                  f"Skipping public Discord release notification "
-                  f"(configured={bool(public_webhook)}, is_version_release={is_version_release}, version={portal_version!r}).",
+                  f"Skipping public Discord release notification ({skip_reason}).",
                   flush=True,
               )
           PY
