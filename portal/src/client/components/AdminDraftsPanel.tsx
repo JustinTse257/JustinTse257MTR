@@ -331,8 +331,8 @@ export function AdminDraftsPanel({
                           : "Client"
                         : d.side === "server"
                           ? lang === "zh"
-                            ? "僅伺服器端"
-                            : "Server Only"
+                            ? "伺服器端"
+                            : "Server"
                           : lang === "zh"
                             ? "客戶端及伺服器端"
                             : "Client & Server"}
@@ -407,8 +407,8 @@ export function AdminDraftsPanel({
                   <span>
                     {d.kind === "mod" && d.side === "server"
                       ? lang === "zh"
-                        ? "移入待發佈（僅伺服器端）"
-                        : "Move to Queue (Server-only)"
+                        ? "移入待發佈（伺服器端）"
+                        : "Move to Queue (Server)"
                       : lang === "zh"
                         ? "轉為必裝並移入待發佈"
                         : "Promote as Required"}
@@ -508,7 +508,7 @@ export function AdminDraftsPanel({
 
             {editTarget.kind === "mod" ? (
               <div className="field">
-                <label htmlFor="draft-edit-side">{lang === "zh" ? "模組端點" : "Mod Side"}</label>
+                <label htmlFor="draft-edit-side">{lang === "zh" ? "安裝環境" : "Environment"}</label>
                 <select
                   id="draft-edit-side"
                   className="input"
@@ -517,7 +517,7 @@ export function AdminDraftsPanel({
                 >
                   <option value="both">{lang === "zh" ? "客戶端及伺服器端" : "Client & Server"}</option>
                   <option value="client">{lang === "zh" ? "客戶端" : "Client"}</option>
-                  <option value="server">{lang === "zh" ? "僅伺服器端（免玩家下載）" : "Server Only (No Player Download)"}</option>
+                  <option value="server">{lang === "zh" ? "伺服器端（免玩家下載）" : "Server (No Player Download)"}</option>
                 </select>
               </div>
             ) : (
