@@ -142,8 +142,10 @@
   transition: color 0.15s ease;
 }
 
-.item-desc-btn:hover {
-  color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .item-desc-btn:hover {
+    color: var(--navy);
+  }
 }
 
 .item-desc-btn.expanded {
@@ -220,8 +222,10 @@
   gap: 0.22rem;
 }
 
-.text-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .text-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .link-nowrap {
@@ -521,6 +525,7 @@ dialog.portal-dialog.portal-dialog-wide {
   border-radius: 12px;
   background: var(--surface-alt);
   padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
@@ -643,7 +648,7 @@ dialog.portal-dialog.portal-dialog-wide {
 .launcher-acc-list {
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
+  gap: 0.55rem;
 }
 
 .launcher-acc-item {

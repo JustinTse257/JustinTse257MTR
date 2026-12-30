@@ -207,8 +207,10 @@
   display: none;
 }
 
-.install-help-summary:hover {
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  .install-help-summary:hover {
+    color: #ffffff;
+  }
 }
 
 .details-chevron {
@@ -282,10 +284,12 @@ details[open] > summary .details-chevron {
   flex-shrink: 0;
 }
 
-.chip-link:hover,
-.chip-btn:hover {
-  border-color: var(--navy);
-  background: #eaf1f8;
+@media (hover: hover) and (pointer: fine) {
+  .chip-link:hover,
+  .chip-btn:hover {
+    border-color: var(--navy);
+    background: #eaf1f8;
+  }
 }
 
 /* Collapsible FAQ Section */
@@ -304,15 +308,17 @@ details[open] > summary .details-chevron {
   cursor: pointer;
   user-select: none;
   color: var(--navy);
-  transition: background 0.15s ease;
+  transition: background-color 150ms ease, transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .faq-summary::-webkit-details-marker {
   display: none;
 }
 
-.faq-summary:hover {
-  background: var(--surface-alt);
+@media (hover: hover) and (pointer: fine) {
+  .faq-summary:hover {
+    background: var(--surface-alt);
+  }
 }
 
 .faq-summary-left {
@@ -546,7 +552,7 @@ details[open] > summary .details-chevron {
   font-weight: 600;
   line-height: 1.45;
   border: 1px solid transparent;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.65rem;
 }
 
 .item-highlight-strip {
@@ -738,8 +744,10 @@ details[open] > summary .details-chevron {
   white-space: nowrap;
 }
 
-.scheme-a-ctrl-btn:hover {
-  background: #edf3fa;
+@media (hover: hover) and (pointer: fine) {
+  .scheme-a-ctrl-btn:hover {
+    background: #edf3fa;
+  }
 }
 
 .scheme-a-counter {
@@ -979,9 +987,11 @@ details[open] > summary .details-chevron {
   font-weight: 700;
 }
 
-.btn-cmd-hero-copy:hover:not(:disabled) {
-  background: #fbbf24;
-  color: #1f1300;
+@media (hover: hover) and (pointer: fine) {
+  .btn-cmd-hero-copy:hover:not(:disabled) {
+    background: #fbbf24;
+    color: #1f1300;
+  }
 }
 
 .install-others-section {
@@ -1036,6 +1046,7 @@ details[open] > summary .details-chevron {
 }
 
 .launcher-entry-card {
+  margin-top: 0.95rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1150,7 +1161,7 @@ details[open] > summary .details-chevron {
 .compact-changelog-list {
   display: flex;
   flex-direction: column;
-  gap: 0.48rem;
+  gap: 0.55rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1162,12 +1173,14 @@ details[open] > summary .details-chevron {
   background: var(--surface-alt);
   font-size: 0.85rem;
   overflow: hidden;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.compact-changelog-row:hover {
-  border-color: #b7cfe6;
-  background: #f4f8fc;
+@media (hover: hover) and (pointer: fine) {
+  .compact-changelog-row:hover {
+    border-color: #b7cfe6;
+    background: #f4f8fc;
+  }
 }
 
 .compact-changelog-row-details {
@@ -1268,8 +1281,10 @@ details[open] > summary .details-chevron {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.changelog-modal-details:hover {
-  border-color: #b7cfe6;
+@media (hover: hover) and (pointer: fine) {
+  .changelog-modal-details:hover {
+    border-color: #b7cfe6;
+  }
 }
 
 .changelog-modal-details[open] {

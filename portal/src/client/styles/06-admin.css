@@ -120,9 +120,11 @@
   display: none;
 }
 
-.dismissed-summary:hover {
-  background: #eef3f9;
-  color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .dismissed-summary:hover {
+    background: #eef3f9;
+    color: var(--navy);
+  }
 }
 
 .dismissed-summary:focus-visible {
@@ -165,10 +167,16 @@
   justify-content: center;
 }
 
-.dropzone-active,
-.dropzone:hover {
+.dropzone-active {
   border-color: var(--navy);
   background: #eaf1f8;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dropzone:hover {
+    border-color: var(--navy);
+    background: #eaf1f8;
+  }
 }
 
 .sr-only {
@@ -222,8 +230,10 @@
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
-.color-swatch:hover {
-  transform: scale(1.1);
+@media (hover: hover) and (pointer: fine) {
+  .color-swatch:hover {
+    transform: scale(1.1);
+  }
 }
 
 .color-swatch.selected {
@@ -380,8 +390,10 @@
   min-height: 48px;
 }
 
-.vis-accordion-summary:hover {
-  background: color-mix(in oklab, var(--navy) 4%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .vis-accordion-summary:hover {
+    background: color-mix(in oklab, var(--navy) 4%, transparent);
+  }
 }
 
 .vis-accordion-summary:focus-visible,
@@ -465,8 +477,10 @@ details[open] > .vis-sub-summary .vis-accordion-chevron {
   min-height: 44px;
 }
 
-.vis-sub-summary:hover {
-  background: color-mix(in oklab, var(--navy) 3%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .vis-sub-summary:hover {
+    background: color-mix(in oklab, var(--navy) 3%, transparent);
+  }
 }
 
 .vis-sub-summary .vis-accordion-chevron {
@@ -540,8 +554,10 @@ details[open] > .vis-sub-summary .vis-accordion-chevron {
   border: 1px solid color-mix(in oklab, var(--green) 32%, transparent);
 }
 
-.btn-vis-allow:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--green) 16%, var(--surface));
+@media (hover: hover) and (pointer: fine) {
+  .btn-vis-allow:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--green) 16%, var(--surface));
+  }
 }
 
 .btn-vis-allow:disabled {
@@ -593,8 +609,10 @@ details[open] > .vis-sub-summary .vis-accordion-chevron {
   place-items: center;
 }
 
-.vis-user-tag-x:hover {
-  background: color-mix(in oklab, currentColor 14%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .vis-user-tag-x:hover {
+    background: color-mix(in oklab, currentColor 14%, transparent);
+  }
 }
 
 .vis-user-tag-x:focus-visible {
@@ -720,15 +738,18 @@ html.vis-dragging * {
   padding: 0;
 }
 
-.vis-drag-handle:hover,
 .vis-drag-handle:focus-visible {
   background: color-mix(in oklab, var(--navy) 8%, var(--surface));
   color: var(--navy);
-}
-
-.vis-drag-handle:focus-visible {
   outline: 2px solid var(--navy);
   outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vis-drag-handle:hover {
+    background: color-mix(in oklab, var(--navy) 8%, var(--surface));
+    color: var(--navy);
+  }
 }
 
 .vis-drag-handle:active:not(:disabled) {
@@ -779,8 +800,10 @@ html.vis-dragging * {
   scroll-snap-align: start;
 }
 
-.add-tab-btn:hover {
-  color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .add-tab-btn:hover {
+    color: var(--navy);
+  }
 }
 
 .add-tab-btn:focus-visible {
@@ -828,9 +851,11 @@ html.vis-dragging * {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.batch-dropzone:hover {
-  background: color-mix(in oklab, var(--navy) 8%, var(--surface));
-  border-color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .batch-dropzone:hover {
+    background: color-mix(in oklab, var(--navy) 8%, var(--surface));
+    border-color: var(--navy);
+  }
 }
 
 .batch-dropzone-busy {
@@ -1096,8 +1121,10 @@ html.vis-dragging * {
   text-underline-offset: 2px;
 }
 
-.btn-link-inline:hover {
-  color: var(--blue);
+@media (hover: hover) and (pointer: fine) {
+  .btn-link-inline:hover {
+    color: var(--blue);
+  }
 }
 
 .profile-password-section {
@@ -1172,11 +1199,17 @@ html.vis-dragging * {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.vis-pill-tab:hover {
-  color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .vis-pill-tab:hover {
+    color: var(--navy);
+  }
 }
 
 .vis-pill-tab-active {
@@ -1246,8 +1279,10 @@ html.vis-dragging * {
   border-radius: 4px;
 }
 
-.btn-icon-xs:hover {
-  background: rgba(15, 118, 80, 0.14);
+@media (hover: hover) and (pointer: fine) {
+  .btn-icon-xs:hover {
+    background: rgba(15, 118, 80, 0.14);
+  }
 }
 
 .member-admin-note {

@@ -1347,4 +1347,313 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     expect(errors, "v1.8.2 polish console/page errors").toEqual([]);
     await context.close();
   });
+
+  test("v1.8.3: site-wide vertical card spacing audit across Desktop/iPad/Mobile & touch motion/sticky-hover checks", async ({
+    browser
+  }) => {
+    const errors: string[] = [];
+
+    const CARD_BLOCK_SELECTOR = [
+      ".card",
+      ".cmd-card",
+      ".cmd-card-locked-merged",
+      ".launcher-entry-card",
+      ".server-addr-card",
+      ".install-three-step-banner",
+      ".install-grid",
+      ".install-scheme-c",
+      ".install-pending-bar",
+      ".install-gate",
+      ".faq-item",
+      ".flat-faq-item",
+      ".compact-changelog-row",
+      ".item-card",
+      ".pack-filter-panel",
+      ".board-item",
+      ".poll-card",
+      ".pending-compact-card",
+      ".safe-site-item",
+      ".safe-site-group",
+      ".vis-admin-card",
+      ".vis-terminal-merge-card",
+      ".vis-suggestion-settings-card",
+      ".vis-pinned-notices-card",
+      ".site-content-block",
+      ".site-content-item-card",
+      ".site-content-row",
+      ".member-row",
+      ".update-row",
+      ".aternos-row",
+      ".batch-queue-row",
+      ".trash-card",
+      ".launcher-acc-item",
+      ".notice-card",
+      ".panel"
+    ].join(", ");
+
+    const allSpacingViolations: string[] = [];
+
+    const scanVerticalSpacing = async (page: Page, contextLabel: string) => {
+      const violations = await page.evaluate(
+        ({ selector, label }) => {
+          const MIN_GAP_PX = 8;
+
+          // Explicit small whitelist for intentionally tight internal structures:
+          // 1. Elements inside a closed <dialog> or closed <details> body (not rendered)
+          // 2. Fixed-position overlays/bars outside normal flow (e.g. .mobile-queue-bar)
+          // 3. Elements inside an attached tablist header seam (.add-item-tabs-card / [role="tablist"])
+          const isWhitelistedPair = (a: Element, b: Element): boolean => {
+            if (a.closest('[role="tablist"]') || b.closest('[role="tablist"]')) return true;
+            // When a modal <dialog open> is open, only compare elements within the same dialog layer (avoid backdrop overlap with page cards behind it)
+            const aDialog = a.closest("dialog[open]");
+            const bDialog = b.closest("dialog[open]");
+            if (aDialog !== bDialog) return true;
+            return false;
+          };
+
+          const isVisibleInFlow = (el: Element): boolean => {
+            const closedDialog = el.closest("dialog:not([open])");
+            if (closedDialog) return false;
+            const style = window.getComputedStyle(el);
+            if (
+              style.display === "none" ||
+              style.visibility === "hidden" ||
+              style.opacity === "0" ||
+              style.position === "fixed"
+            ) {
+              return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width >= 8 && rect.height >= 8;
+          };
+
+          const describeEl = (el: Element): string => {
+            const tag = el.tagName.toLowerCase();
+            const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 3).join(".") : "";
+            return cls ? `${tag}.${cls}` : tag;
+          };
+
+          const nodes = Array.from(document.querySelectorAll(selector)).filter(isVisibleInFlow);
+          const items = nodes.map((el, idx) => {
+            const rect = el.getBoundingClientRect();
+            return { el, idx, rect, desc: describeEl(el) };
+          });
+
+          const horizOverlap = (a: DOMRect, b: DOMRect) =>
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4;
+
+          const found: string[] = [];
+          const seen = new Set<string>();
+
+          for (let i = 0; i < items.length; i++) {
+            const prev = items[i];
+            // Find closest direct vertical neighbor below prev that is NOT ancestor/descendant
+            let minGap = Infinity;
+            const directBelow: typeof items = [];
+
+            for (let j = 0; j < items.length; j++) {
+              if (i === j) continue;
+              const next = items[j];
+              if (prev.el.contains(next.el) || next.el.contains(prev.el)) continue;
+              if (!horizOverlap(prev.rect, next.rect)) continue;
+              if (isWhitelistedPair(prev.el, next.el)) continue;
+
+              const gap = next.rect.top - prev.rect.bottom;
+              // Consider elements stacked below prev (allow -1px for subpixel border rounding)
+              if (gap < -1) continue;
+              if (gap < minGap - 0.5) {
+                minGap = gap;
+                directBelow.length = 0;
+                directBelow.push(next);
+              } else if (Math.abs(gap - minGap) <= 0.5) {
+                directBelow.push(next);
+              }
+            }
+
+            if (minGap < MIN_GAP_PX) {
+              for (const next of directBelow) {
+                // If an outer wrapper and its inner card share the exact same boundary, keep reporting clearly
+                const key = `${prev.desc}|${next.desc}|${Math.round(prev.rect.bottom)}|${Math.round(next.rect.top)}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                found.push(
+                  `[${label}] gap=${minGap.toFixed(2)}px (< ${MIN_GAP_PX}px) between ${prev.desc} (bottom=${prev.rect.bottom.toFixed(1)}) and ${next.desc} (top=${next.rect.top.toFixed(1)})`
+                );
+              }
+            }
+          }
+
+          return found;
+        },
+        { selector: CARD_BLOCK_SELECTOR, label: contextLabel }
+      );
+
+      allSpacingViolations.push(...violations);
+    };
+
+    const viewports = [
+      {
+        label: "Desktop 1280x800",
+        width: 1280,
+        height: 800,
+        hasTouch: false,
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+      },
+      {
+        label: "iPad 1024x768",
+        width: 1024,
+        height: 768,
+        hasTouch: true,
+        userAgent:
+          "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      {
+        label: "Mobile 390x844",
+        width: 390,
+        height: 844,
+        hasTouch: true,
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      }
+    ];
+
+    for (const vp of viewports) {
+      const ctx = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        hasTouch: vp.hasTouch,
+        serviceWorkers: "block",
+        userAgent: vp.userAgent
+      });
+      const page = await ctx.newPage();
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`${vp.label}: ${msg.text()}`);
+      });
+      page.on("pageerror", (err) => errors.push(`${vp.label}: ${err.message}`));
+
+      await setupMockPortalApi(page, { persona: "owner", announcementsEnabled: true });
+      await page.goto("/");
+      await page.waitForSelector(".hero-card");
+      await page.waitForSelector(".launcher-entry-card");
+
+      // Explicit check: .launcher-entry-card has clear vertical gap below the last OS install card
+      const launcherGap = await page.evaluate(() => {
+        const cmdCards = Array.from(document.querySelectorAll(".cmd-card"));
+        const lastBottom = Math.max(...cmdCards.map((el) => el.getBoundingClientRect().bottom));
+        const entryTop = document.querySelector(".launcher-entry-card")!.getBoundingClientRect().top;
+        return entryTop - lastBottom;
+      });
+      expect(launcherGap, `${vp.label} .launcher-entry-card gap below OS cards`).toBeGreaterThanOrEqual(12);
+
+      // 1) Home (Mods tab + expanded filter panel + Resource Packs tab + Launcher Guide Modal)
+      await scanVerticalSpacing(page, `${vp.label} Home (Mods)`);
+      const filterToggle = page.locator(".pack-toolbar-actions button").first();
+      if (await filterToggle.isVisible()) {
+        await filterToggle.click();
+        await scanVerticalSpacing(page, `${vp.label} Home (Filters Open)`);
+        await filterToggle.click();
+      }
+      await page.locator(".pack-tablist button").nth(1).click();
+      await scanVerticalSpacing(page, `${vp.label} Home (Resource Packs)`);
+
+      await page.locator(".launcher-entry-card").getByRole("button").click();
+      await page.waitForSelector("dialog.portal-dialog[open]");
+      await scanVerticalSpacing(page, `${vp.label} Launcher Guide Modal`);
+      await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
+
+      // 2) Suggestions Board (all 4 tabs)
+      await page.locator(".main-nav button").nth(1).click();
+      await page.waitForSelector(".suggest-layout");
+      for (let i = 0; i < 4; i++) {
+        await page.locator(".seg-4 button").nth(i).click();
+        await scanVerticalSpacing(page, `${vp.label} Suggestions Tab ${i + 1}`);
+      }
+
+      // 3) Admin Dashboard (all main tabs + Add sub-tabs)
+      await page.locator(".main-nav button").nth(2).click();
+      await page.waitForSelector(".admin-layout");
+      await scanVerticalSpacing(page, `${vp.label} Admin Members`);
+
+      await page.getByRole("tab", { name: /新增模組／資源包/ }).click();
+      for (const tabId of ["#add-tab-modrinth", "#add-tab-upload", "#add-tab-external"]) {
+        await page.locator(tabId).click();
+        await scanVerticalSpacing(page, `${vp.label} Admin ${tabId}`);
+      }
+
+      for (const tabPattern of [/整合包項目管理/, /草稿區/, /建議審核|審核建議/, /伺服器連線/, /頁面可見度/, /操作紀錄/]) {
+        const tabBtn = page.getByRole("tab", { name: tabPattern }).first();
+        if (await tabBtn.isVisible()) {
+          await tabBtn.click();
+          await page.waitForTimeout(100);
+          await scanVerticalSpacing(page, `${vp.label} Admin ${tabPattern.source}`);
+        }
+      }
+
+      // Touch & motion checks on Mobile 390x844
+      if (vp.label.startsWith("Mobile")) {
+        // Verify base transition on .nav-btn and .btn includes both transform and background-color (never only in :active)
+        const transitions = await page.evaluate(() => {
+          const navStyle = window.getComputedStyle(document.querySelector(".nav-btn")!);
+          const btnStyle = window.getComputedStyle(document.querySelector(".btn")!);
+          return {
+            navProp: navStyle.transitionProperty,
+            btnProp: btnStyle.transitionProperty
+          };
+        });
+        expect(transitions.navProp).toContain("transform");
+        expect(transitions.navProp).toContain("background-color");
+        expect(transitions.btnProp).toContain("transform");
+        expect(transitions.btnProp).toContain("background-color");
+
+        // Tap between topbar nav buttons: only the active nav-btn may have white background; previous tab must stay transparent
+        const navBtns = page.locator(".main-nav .nav-btn");
+        await navBtns.nth(0).tap();
+        await page.waitForSelector(".hero-card");
+        await navBtns.nth(1).tap();
+        await page.waitForSelector(".suggest-layout");
+        await page.waitForTimeout(220);
+
+        const navBgAfterTap = await page.evaluate(() =>
+          Array.from(document.querySelectorAll(".main-nav .nav-btn")).map((el) => ({
+            active: el.classList.contains("active"),
+            bg: window.getComputedStyle(el).backgroundColor
+          }))
+        );
+        const activeTabs = navBgAfterTap.filter((t) => t.active);
+        const inactiveTabs = navBgAfterTap.filter((t) => !t.active);
+        expect(activeTabs).toHaveLength(1);
+        expect(activeTabs[0].bg).toBe("rgb(255, 255, 255)");
+        for (const tab of inactiveTabs) {
+          expect(tab.bg, "Inactive nav-btn must not retain sticky hover/focus background on touch").toBe(
+            "rgba(0, 0, 0, 0)"
+          );
+        }
+      }
+
+      await ctx.close();
+    }
+
+    expect(allSpacingViolations, "Site-wide vertical card spacing violations").toEqual([]);
+
+    // Verify prefers-reduced-motion: reduce removes transform transition on buttons while keeping color transitions
+    const reducedCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      reducedMotion: "reduce",
+      serviceWorkers: "block"
+    });
+    const rPage = await reducedCtx.newPage();
+    await setupMockPortalApi(rPage, { persona: "member_no_mcid", announcementsEnabled: true });
+    await rPage.goto("/");
+    await rPage.waitForSelector(".hero-card");
+    const reducedNavTransition = await rPage.evaluate(() =>
+      window.getComputedStyle(document.querySelector(".nav-btn")!).transitionProperty
+    );
+    expect(reducedNavTransition).not.toContain("transform");
+    expect(reducedNavTransition).toContain("background-color");
+    await reducedCtx.close();
+
+    expect(errors, "v1.8.3 spacing & touch audit console/page errors").toEqual([]);
+  });
 });
+

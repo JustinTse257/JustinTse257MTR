@@ -362,12 +362,17 @@ summary,
 .filter-pill,
 .vis-pill-tab,
 .chip-btn,
+.chip-link,
 .scheme-a-ctrl-btn,
 .modal-close,
 .btn-icon,
+.btn-icon-sm,
+.btn-icon-xs,
 .footer-version-btn,
 .footer-share-btn,
-.btn-link-inline {
+.btn-link-inline,
+.mcid-dismiss-btn,
+.add-tab-btn {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -380,6 +385,49 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
+}
+
+.topbar button:focus-visible,
+.topbar a:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* Base transitions live on the resting state so BOTH press-down and release spring-back animate smoothly */
+.btn,
+.nav-btn,
+.btn-lang,
+.lang-toggle,
+.user-pill,
+.user-pill-btn,
+.account-menu-item,
+.account-dropdown-item,
+.view-as-trigger,
+.view-as-option,
+.tab-btn,
+.seg-btn,
+.filter-pill,
+.vis-pill-tab,
+.chip-btn,
+.chip-link,
+.scheme-a-ctrl-btn,
+.modal-close,
+.btn-icon,
+.btn-icon-sm,
+.btn-icon-xs,
+.footer-version-btn,
+.footer-share-btn,
+.btn-link-inline,
+.mcid-dismiss-btn,
+summary {
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    opacity 150ms ease,
+    filter 150ms ease,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .btn:active:not(:disabled),
@@ -397,18 +445,55 @@ textarea:focus-visible {
 .filter-pill:active:not(:disabled),
 .vis-pill-tab:active:not(:disabled),
 .chip-btn:active:not(:disabled),
+.chip-link:active:not(:disabled),
 .scheme-a-ctrl-btn:active:not(:disabled),
 .modal-close:active:not(:disabled),
 .btn-icon:active:not(:disabled),
+.btn-icon-sm:active:not(:disabled),
+.btn-icon-xs:active:not(:disabled),
 .footer-version-btn:active:not(:disabled),
 .footer-share-btn:active:not(:disabled),
 .btn-link-inline:active:not(:disabled),
+.mcid-dismiss-btn:active:not(:disabled),
 summary:active:not(:disabled) {
   transform: scale(0.97);
-  transition: transform 90ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .btn,
+  .nav-btn,
+  .btn-lang,
+  .lang-toggle,
+  .user-pill,
+  .user-pill-btn,
+  .account-menu-item,
+  .account-dropdown-item,
+  .view-as-trigger,
+  .view-as-option,
+  .tab-btn,
+  .seg-btn,
+  .filter-pill,
+  .vis-pill-tab,
+  .chip-btn,
+  .chip-link,
+  .scheme-a-ctrl-btn,
+  .modal-close,
+  .btn-icon,
+  .btn-icon-sm,
+  .btn-icon-xs,
+  .footer-version-btn,
+  .footer-share-btn,
+  .btn-link-inline,
+  .mcid-dismiss-btn,
+  summary {
+    transition:
+      background-color 150ms ease,
+      color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease,
+      opacity 150ms ease;
+  }
+
   .btn:active:not(:disabled),
   .nav-btn:active:not(:disabled),
   .btn-lang:active:not(:disabled),
@@ -424,38 +509,37 @@ summary:active:not(:disabled) {
   .filter-pill:active:not(:disabled),
   .vis-pill-tab:active:not(:disabled),
   .chip-btn:active:not(:disabled),
+  .chip-link:active:not(:disabled),
   .scheme-a-ctrl-btn:active:not(:disabled),
   .modal-close:active:not(:disabled),
   .btn-icon:active:not(:disabled),
+  .btn-icon-sm:active:not(:disabled),
+  .btn-icon-xs:active:not(:disabled),
   .footer-version-btn:active:not(:disabled),
   .footer-share-btn:active:not(:disabled),
   .btn-link-inline:active:not(:disabled),
+  .mcid-dismiss-btn:active:not(:disabled),
   summary:active:not(:disabled) {
     transform: none;
-    transition: none;
   }
 }
 
 @media (hover: none) {
-  .btn:hover,
-  .tab-btn:hover,
-  .seg-btn:hover,
-  .filter-pill:hover,
-  .vis-pill-tab:hover,
-  .scheme-a-ctrl-btn:hover,
-  .text-link:hover {
-    text-decoration: none;
-  }
-
   .btn-primary:active:not(:disabled) {
     filter: brightness(0.92);
   }
 
   .btn-secondary:active:not(:disabled),
   .btn-ghost:active:not(:disabled),
-  .tab-btn:active:not(:disabled),
-  .filter-pill:active:not(:disabled) {
-    background: #e2ecf7;
+  .tab-btn:not(.active):active:not(:disabled),
+  .filter-pill:not(.active):active:not(:disabled) {
+    background-color: #e2ecf7;
+  }
+
+  .topbar .btn-ghost:active:not(:disabled),
+  .nav-btn:not(.active):active:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.14);
   }
 }
+
 

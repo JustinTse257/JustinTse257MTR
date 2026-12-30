@@ -38,8 +38,10 @@
   text-decoration: none;
 }
 
-.safe-site-item:hover {
-  border-color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .safe-site-item:hover {
+    border-color: var(--navy);
+  }
 }
 
 .safe-site-item strong {
@@ -93,9 +95,11 @@
   flex-shrink: 0;
 }
 
-.safe-site-sublink:hover {
-  border-color: var(--navy);
-  background: #f0f5fa;
+@media (hover: hover) and (pointer: fine) {
+  .safe-site-sublink:hover {
+    border-color: var(--navy);
+    background: #f0f5fa;
+  }
 }
 
 .compat-tip {
@@ -159,12 +163,14 @@
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.search-clear-btn:hover {
-  background: #e6eef7;
-  color: var(--navy);
+@media (hover: hover) and (pointer: fine) {
+  .search-clear-btn:hover {
+    background: #e6eef7;
+    color: var(--navy);
+  }
 }
 
 .search-footer-bar {
@@ -300,8 +306,10 @@
   word-break: break-word;
 }
 
-.issue-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .issue-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .status-badge {
