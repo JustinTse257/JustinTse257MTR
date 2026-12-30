@@ -408,51 +408,53 @@ export function ProfileSettingsModal({
               </div>
             </div>
 
-            <div className="field">
-              <span>{t.profileColorLabel}</span>
-              <div className="color-swatches" role="radiogroup" aria-label={t.profileColorLabel}>
-                {AVATAR_PALETTE.map((hex) => {
-                  const selected = color.toUpperCase() === hex.toUpperCase();
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      aria-label={hex}
-                      title={hex}
-                      className={`color-swatch ${selected ? "selected" : ""}`}
-                      style={{ backgroundColor: hex }}
+            {!effectiveAvatarSrc && (
+              <div className="field">
+                <span>{t.profileColorLabel}</span>
+                <div className="color-swatches" role="radiogroup" aria-label={t.profileColorLabel}>
+                  {AVATAR_PALETTE.map((hex) => {
+                    const selected = color.toUpperCase() === hex.toUpperCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        aria-label={hex}
+                        title={hex}
+                        className={`color-swatch ${selected ? "selected" : ""}`}
+                        style={{ backgroundColor: hex }}
+                        disabled={isOffline}
+                        onClick={() => handleSelectColor(hex)}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="avatar-custom-color-row">
+                  <label className="avatar-color-picker-label" htmlFor="profile-custom-color">
+                    <span>{lang === "zh" ? "自訂色盤" : "Custom"}</span>
+                    <input
+                      id="profile-custom-color"
+                      type="color"
+                      className="avatar-color-picker"
+                      value={color}
                       disabled={isOffline}
-                      onClick={() => handleSelectColor(hex)}
+                      onChange={(e) => handleSelectColor(e.target.value)}
                     />
-                  );
-                })}
-              </div>
-              <div className="avatar-custom-color-row">
-                <label className="avatar-color-picker-label" htmlFor="profile-custom-color">
-                  <span>{lang === "zh" ? "自訂色盤" : "Custom"}</span>
+                  </label>
                   <input
-                    id="profile-custom-color"
-                    type="color"
-                    className="avatar-color-picker"
-                    value={color}
+                    type="text"
+                    className="input input-sm mono avatar-hex-input"
+                    value={hexInput}
                     disabled={isOffline}
-                    onChange={(e) => handleSelectColor(e.target.value)}
+                    onChange={(e) => handleHexInputChange(e.target.value)}
+                    placeholder="#1D4ED8"
+                    maxLength={7}
+                    aria-label={lang === "zh" ? "自訂色碼 #RRGGBB" : "Custom hex color #RRGGBB"}
                   />
-                </label>
-                <input
-                  type="text"
-                  className="input input-sm mono avatar-hex-input"
-                  value={hexInput}
-                  disabled={isOffline}
-                  onChange={(e) => handleHexInputChange(e.target.value)}
-                  placeholder="#1D4ED8"
-                  maxLength={7}
-                  aria-label={lang === "zh" ? "自訂色碼 #RRGGBB" : "Custom hex color #RRGGBB"}
-                />
+                </div>
               </div>
-            </div>
+            )}
 
             {mode === "owner-edit" && (
               <>

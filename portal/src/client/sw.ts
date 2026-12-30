@@ -1,4 +1,7 @@
 export const OFFLINE_CACHE_PREFIX = "ftr-portal-offline-";
+export const OFFLINE_CACHE_VERSION = "v2";
+export const OFFLINE_CACHE_NAME = `${OFFLINE_CACHE_PREFIX}${OFFLINE_CACHE_VERSION}`;
+export const PORTAL_RELOAD_VERSION_KEY = "ftr_portal_reloaded_version";
 
 const ALLOWED_PUBLIC_API_PATHS = new Set(["/api/pack", "/api/changelog"]);
 
@@ -31,6 +34,49 @@ export function shouldCacheOfflineRequest(method: string, requestUrl: string, or
   return true;
 }
 
+export interface VersionUpdateDecisionInput {
+  currentPortalVersion: string;
+  currentCommitSha?: string;
+  remotePortalVersion?: string;
+  remoteCommitSha?: string;
+  lastReloadedKey?: string | null;
+  hasUnsavedAdminChanges: boolean;
+}
+
+export interface VersionUpdateDecision {
+  action: "none" | "auto-reload" | "prompt";
+  targetKey: string | null;
+}
+
+/**
+ * Determines whether the SPA should auto-reload or show a gentle banner
+ * when `/api/bootstrap` reports a newer deployed version or commit SHA.
+ * Strictly guards against infinite reload loops via `lastReloadedKey`.
+ */
+export function resolveVersionUpdateAction(input: VersionUpdateDecisionInput): VersionUpdateDecision {
+  const curVer = (input.currentPortalVersion || "").trim();
+  const remVer = (input.remotePortalVersion || "").trim();
+  const curSha = (input.currentCommitSha || "").trim().slice(0, 7).toLowerCase();
+  const remSha = (input.remoteCommitSha || "").trim().slice(0, 7).toLowerCase();
+
+  const verChanged = Boolean(remVer && curVer && remVer !== curVer);
+  const shaChanged = Boolean(remSha && curSha && remSha !== curSha);
+  if (!verChanged && !shaChanged) {
+    return { action: "none", targetKey: null };
+  }
+
+  const targetKey = `${remVer || curVer}@${remSha || curSha || "unknown"}`;
+  if (input.lastReloadedKey && input.lastReloadedKey === targetKey) {
+    return { action: "none", targetKey };
+  }
+
+  if (input.hasUnsavedAdminChanges) {
+    return { action: "prompt", targetKey };
+  }
+
+  return { action: "auto-reload", targetKey };
+}
+
 export function registerServiceWorker(): void {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", () => {
@@ -38,6 +84,24 @@ export function registerServiceWorker(): void {
       // Ignore registration failures (e.g. unsupported/private context)
     });
   });
+}
+
+export function getLastReloadedVersionKey(): string | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.sessionStorage.getItem(PORTAL_RELOAD_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setLastReloadedVersionKey(key: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.sessionStorage.setItem(PORTAL_RELOAD_VERSION_KEY, key);
+  } catch {
+    // ignore storage failure
+  }
 }
 
 export async function clearOfflineCaches(): Promise<number> {

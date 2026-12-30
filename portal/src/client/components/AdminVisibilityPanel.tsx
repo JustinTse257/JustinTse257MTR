@@ -93,6 +93,7 @@ interface AdminVisibilityPanelProps {
   onMoveRpMode?: (rp: PackResourcePackItem) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onVisibilityChanged: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const SECTION_META: Record<
@@ -383,7 +384,8 @@ export function AdminVisibilityPanel({
   onEditOptional,
   onMoveRpMode,
   onToast,
-  onVisibilityChanged
+  onVisibilityChanged,
+  onDirtyChange
 }: AdminVisibilityPanelProps) {
   const writeDisabled = isOffline || isPreviewing;
   const showSections = mode === "all" || mode === "sections_only";
@@ -1765,6 +1767,17 @@ export function AdminVisibilityPanel({
   };
 
   const totalDisplayDirtyCount = dirtyPackItems.length + (isDisplaySettingsDirty ? 1 : 0);
+
+  useEffect(() => {
+    const hasAnyDirty = totalSectionsBundleDirty > 0 || totalDisplayDirtyCount > 0;
+    onDirtyChange?.(hasAnyDirty);
+  }, [onDirtyChange, totalDisplayDirtyCount, totalSectionsBundleDirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const saveAllItemsButton = (
     <button

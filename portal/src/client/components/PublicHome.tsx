@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { LAUNCHER_GUIDES } from "../../shared/launchers";
-import { detectMtr3Locked } from "../../shared/mtr3";
+import { detectMtr3Locked, formatLocalizedOptionNote } from "../../shared/mtr3";
 import type {
   ChangelogItem,
   Lang,
@@ -18,6 +18,15 @@ import { DEFAULT_SITE_CONTENT } from "../../shared/visibilityDefaults";
 import { api } from "../api";
 import type { SuggestionPrefillRequest } from "../App";
 import { getDict } from "../i18n";
+import {
+  getCachedChangelogGit,
+  getCachedChangelogSummary,
+  getCachedServerStatus,
+  getRamCacheEpoch,
+  setCachedChangelogGit,
+  setCachedChangelogSummary,
+  setCachedServerStatus
+} from "../ramCache";
 import {
   AppleIcon,
   BookOpenIcon,
@@ -102,6 +111,41 @@ function modDefaultSortRank(m: PackModItem): number {
   return 0;
 }
 
+/**
+ * Keeps full-changelog entry headings concise when a release contains > 2 changes,
+ * avoiding a comma-joined wall of text that duplicates the expanded bullet list.
+ */
+export function buildChangelogDisplayTitle(
+  summaryText: string,
+  detailsList: string[],
+  lang: Lang
+): string {
+  const cleanSummary = summaryText.trim();
+  if (detailsList.length <= 2) return cleanSummary;
+
+  const sepCount = (cleanSummary.match(/[、，,]/g) || []).length;
+  const looksLikeExpandedList = cleanSummary.length > 42 || sepCount >= 2;
+  if (!looksLikeExpandedList) return cleanSummary;
+
+  const firstTwo = detailsList
+    .slice(0, 2)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(lang === "zh" ? "、" : ", ");
+
+  if (lang === "zh") {
+    if (firstTwo && firstTwo.length <= 44) {
+      return `${firstTwo} 等共 ${detailsList.length} 項變動`;
+    }
+    return `更新 ${detailsList.length} 項整合包內容`;
+  }
+
+  if (firstTwo && firstTwo.length <= 56) {
+    return `${firstTwo} (${detailsList.length} changes total)`;
+  }
+  return `Updated ${detailsList.length} pack items`;
+}
+
 export function PublicHome({
   lang,
   user,
@@ -132,17 +176,21 @@ export function PublicHome({
   const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
   const [launcherGuideOpen, setLauncherGuideOpen] = useState(false);
 
-  // Live server status via GET /api/server-status
-  const [serverStatus, setServerStatus] = useState<ServerStatusResponse | null>(null);
+  // Live server status via GET /api/server-status (RAM-only cache for instant tab switches)
+  const [serverStatus, setServerStatus] = useState<ServerStatusResponse | null>(() => getCachedServerStatus());
   const [loadingStatus, setLoadingStatus] = useState(false);
 
   const detectedOs = useMemo<DesktopOs>(() => detectDesktopOs(), []);
 
   const loadServerStatus = useCallback(async () => {
+    const reqEpoch = getRamCacheEpoch();
     setLoadingStatus(true);
     try {
       const res = await api.getServerStatus();
-      setServerStatus(res);
+      if (getRamCacheEpoch() === reqEpoch) {
+        setCachedServerStatus(res, reqEpoch);
+        setServerStatus(res);
+      }
     } catch {
       // keep existing status on transient error
     } finally {
@@ -186,37 +234,53 @@ export function PublicHome({
   const [changelogModalOpen, setChangelogModalOpen] = useState(false);
   const [changelogMode, setChangelogMode] = useState<"summary" | "git">("summary");
   const effectiveChangelogMode: "summary" | "git" = isDevMode ? changelogMode : "summary";
-  const [summaryItems, setSummaryItems] = useState<PublicChangelogEntry[]>([]);
-  const [gitItems, setGitItems] = useState<ChangelogItem[]>([]);
-  const [changelogPage, setChangelogPage] = useState(0);
-  const [changelogHasMore, setChangelogHasMore] = useState(false);
+  const initialSummaryCache = useMemo(() => getCachedChangelogSummary(), []);
+  const initialGitCache = useMemo(() => getCachedChangelogGit(), []);
+  const [summaryItems, setSummaryItems] = useState<PublicChangelogEntry[]>(() => initialSummaryCache?.items || []);
+  const [gitItems, setGitItems] = useState<ChangelogItem[]>(() => initialGitCache?.items || []);
+  const [changelogPage, setChangelogPage] = useState<number>(() => initialSummaryCache?.page || 0);
+  const [changelogHasMore, setChangelogHasMore] = useState<boolean>(() => Boolean(initialSummaryCache?.hasMore));
   const [changelogLoading, setChangelogLoading] = useState(false);
   const [changelogError, setChangelogError] = useState("");
   const [deletingChangelogId, setDeletingChangelogId] = useState<string | null>(null);
 
   const loadChangelog = useCallback(
     async (nextPage: number, append: boolean, targetMode: "summary" | "git" = "summary") => {
+      const reqEpoch = getRamCacheEpoch();
       setChangelogLoading(true);
       setChangelogError("");
       try {
         const res = await api.getChangelog(nextPage, 15, targetMode);
+        if (getRamCacheEpoch() !== reqEpoch) return;
         if (res.mode === "git") {
           setGitItems((prev) => {
-            if (!append) return res.items;
-            const seen = new Set(prev.map((x) => x.sha));
-            return [...prev, ...res.items.filter((x) => !seen.has(x.sha))];
+            const nextList = !append
+              ? res.items
+              : (() => {
+                  const seen = new Set(prev.map((x) => x.sha));
+                  return [...prev, ...res.items.filter((x) => !seen.has(x.sha))];
+                })();
+            setCachedChangelogGit({ items: nextList, page: res.page, hasMore: res.hasMore }, reqEpoch);
+            return nextList;
           });
         } else {
           setSummaryItems((prev) => {
-            if (!append) return res.items;
-            const seen = new Set(prev.map((x) => x.id));
-            return [...prev, ...res.items.filter((x) => !seen.has(x.id))];
+            const nextList = !append
+              ? res.items
+              : (() => {
+                  const seen = new Set(prev.map((x) => x.id));
+                  return [...prev, ...res.items.filter((x) => !seen.has(x.id))];
+                })();
+            setCachedChangelogSummary({ items: nextList, page: res.page, hasMore: res.hasMore }, reqEpoch);
+            return nextList;
           });
         }
         setChangelogPage(res.page);
         setChangelogHasMore(res.hasMore);
       } catch (err) {
-        setChangelogError(err instanceof Error ? err.message : "Failed to load changelog");
+        if (getRamCacheEpoch() === reqEpoch) {
+          setChangelogError(err instanceof Error ? err.message : "Failed to load changelog");
+        }
       } finally {
         setChangelogLoading(false);
       }
@@ -234,6 +298,12 @@ export function PublicHome({
   const handleSwitchChangelogMode = (nextMode: "summary" | "git") => {
     if (nextMode === changelogMode) return;
     setChangelogMode(nextMode);
+    const cachedSlice = nextMode === "git" ? getCachedChangelogGit() : getCachedChangelogSummary();
+    if (cachedSlice && cachedSlice.items.length > 0) {
+      setChangelogPage(cachedSlice.page);
+      setChangelogHasMore(cachedSlice.hasMore);
+      return;
+    }
     setChangelogPage(0);
     setChangelogHasMore(false);
     void loadChangelog(1, false, nextMode);
@@ -247,10 +317,15 @@ export function PublicHome({
         : "Permanently delete this changelog entry? This cannot be undone."
     );
     if (!confirmed) return;
+    const reqEpoch = getRamCacheEpoch();
     setDeletingChangelogId(entryId);
     try {
       await api.adminDeleteChangelog(entryId);
-      setSummaryItems((prev) => prev.filter((item) => item.id !== entryId));
+      setSummaryItems((prev) => {
+        const nextList = prev.filter((item) => item.id !== entryId);
+        setCachedChangelogSummary({ items: nextList, page: changelogPage, hasMore: changelogHasMore }, reqEpoch);
+        return nextList;
+      });
       onToast?.(lang === "zh" ? "已刪除更新紀錄" : "Changelog entry deleted", "ok");
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : "Delete failed", "err");
@@ -441,11 +516,15 @@ export function PublicHome({
             {desc}
           </button>
         )}
-        {mod.side !== "server" && mod.optional && mod.optionalDescription && (
-          <p className="item-option-note">
-            <strong>unsup:</strong> {mod.optionalDescription}
-          </p>
-        )}
+        {mod.side !== "server" && mod.optional && (() => {
+          const noteText = formatLocalizedOptionNote(mod.optionalDescription, lang);
+          if (!noteText) return null;
+          return (
+            <p className="item-option-note">
+              <strong>{lang === "zh" ? "ⓘ 提示：" : "ⓘ Note:"}</strong> {noteText}
+            </p>
+          );
+        })()}
         <div className="item-card-bottom">
           <div className="item-bottom-left">
             <span className="version-tag" title={mod.filename}>
@@ -457,7 +536,10 @@ export function PublicHome({
             )}
             {mod.side !== "server" && mod.optional && (
               <>
-                <span className="badge badge-optional-mod" title={mod.optionalDescription || undefined}>
+                <span
+                  className="badge badge-optional-mod"
+                  title={formatLocalizedOptionNote(mod.optionalDescription, lang) || undefined}
+                >
                   {t.optionalModBadge}
                 </span>
                 <span className="badge badge-neutral">
@@ -510,11 +592,15 @@ export function PublicHome({
             {desc}
           </button>
         )}
-        {rp.optional && rp.optionalDescription && (
-          <p className="item-option-note">
-            <strong>unsup:</strong> {rp.optionalDescription}
-          </p>
-        )}
+        {rp.optional && (() => {
+          const noteText = formatLocalizedOptionNote(rp.optionalDescription, lang);
+          if (!noteText) return null;
+          return (
+            <p className="item-option-note">
+              <strong>{lang === "zh" ? "ⓘ 提示：" : "ⓘ Note:"}</strong> {noteText}
+            </p>
+          );
+        })()}
         <div className="item-card-bottom">
           <div className="item-bottom-left">
             {catMeta && (
@@ -568,6 +654,9 @@ export function PublicHome({
     );
   };
 
+  const hasBackupStatus = Boolean(serverStatus?.backup?.configured);
+  const hasBackupAddress = Boolean(serverInfo?.backupAddress && serverInfo.backupAddress.trim());
+
   const hasLiveStatus = Boolean(
     serverStatus?.visible && (serverStatus.primary?.configured || serverStatus.backup?.configured)
   );
@@ -593,7 +682,11 @@ export function PublicHome({
           {hasLiveStatus && (
             <div className="server-status-bar" role="status" aria-live="polite">
               <div className="server-status-pills">
-                {renderStatusPill("主伺服器", "Primary", serverStatus?.primary)}
+                {renderStatusPill(
+                  hasBackupStatus ? "主伺服器" : "伺服器狀態",
+                  hasBackupStatus ? "Primary" : "Server Status",
+                  serverStatus?.primary
+                )}
                 {renderStatusPill("備用伺服器", "Backup", serverStatus?.backup)}
               </div>
               <button
@@ -660,7 +753,13 @@ export function PublicHome({
                   <div className="server-addr-row">
                     <div className="server-addr-value-wrap">
                       <span className="server-addr-label">
-                        {lang === "zh" ? "主連線位址" : "Primary Address"}
+                        {hasBackupAddress
+                          ? lang === "zh"
+                            ? "主連線位址"
+                            : "Primary Address"
+                          : lang === "zh"
+                            ? "連線位址"
+                            : "Server Address"}
                       </span>
                       <code className="server-addr-code">{serverInfo.address}</code>
                     </div>
@@ -839,12 +938,12 @@ export function PublicHome({
                     <span className="install-step-num" aria-hidden="true">3</span>
                     <div className="install-step-content">
                       <strong className="install-step-heading">
-                        {lang === "zh" ? "複製下方指令於終端機執行" : "Copy & run the command below"}
+                        {lang === "zh" ? "複製下方指令並執行" : "Copy and run the command below"}
                       </strong>
                       <span className="install-step-desc">
                         {lang === "zh"
-                          ? "依畫面提示選擇啟動器與記憶體即可完成，並會建立桌面管理器（日後啟動自動同步，無需重跑指令）。"
-                          : "Follow the prompts to pick your launcher and RAM. A desktop manager is created and future launches auto-sync."}
+                          ? "Windows 使用 PowerShell、macOS／Linux 使用終端機；依畫面提示選擇啟動器與記憶體即可完成，並會建立桌面管理器（日後啟動自動同步，無需重跑指令）。"
+                          : "Use PowerShell on Windows, or Terminal on macOS/Linux. Follow the prompts to pick your launcher and RAM; a desktop manager is created and future launches auto-sync."}
                       </span>
                     </div>
                   </li>
@@ -905,14 +1004,6 @@ export function PublicHome({
                   };
                 });
 
-                // Desktop auto-detect puts detected OS first while keeping Windows -> macOS -> Linux for others
-                const osList = detectedOs
-                  ? [
-                      ...baseOsList.filter((o) => o.key === detectedOs),
-                      ...baseOsList.filter((o) => o.key !== detectedOs)
-                    ]
-                  : baseOsList;
-
                 const canPendingSuggest = Boolean(config.suggestionBoard?.allowSubmitRoles?.includes("pending"));
 
                 const buildPendingNote = () => {
@@ -950,12 +1041,12 @@ export function PublicHome({
                     </div>
                   ) : null;
 
-                const shown = osList.filter((o) => !o.hidden);
+                const shown = baseOsList.filter((o) => !o.hidden);
                 if (shown.length === 0) {
                   return pendingBanner;
                 }
 
-                const allNotice = shown.length === osList.length && shown.every((o) => o.notice);
+                const allNotice = shown.length === baseOsList.length && shown.every((o) => o.notice);
                 if (allNotice && terminalMerge?.enabled) {
                   return (
                     <>
@@ -975,6 +1066,137 @@ export function PublicHome({
                   );
                 }
 
+                const renderOsCard = (o: (typeof baseOsList)[number], isHero = false) => {
+                  const Icon = o.Icon;
+                  if (o.notice) {
+                    return (
+                      <div key={o.key} className="cmd-card cmd-card-locked">
+                        <div className="cmd-header">
+                          <span className="cmd-title">
+                            <Icon size={o.iconSize} />
+                            <span>{o.label}</span>
+                          </span>
+                          <span className="cmd-locked-badge">
+                            <LockIcon size={12} aria-hidden="true" />
+                            <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
+                          </span>
+                        </div>
+                        <VisibilityNoticeOverlay
+                          lang={lang}
+                          theme="dark"
+                          hideMessage={o.notice.hideMessage}
+                          messageZh={o.notice.messageZh}
+                          messageEn={o.notice.messageEn}
+                          variant="terminal"
+                          action={renderLockAuthActions(o.notice.showAuthButtons)}
+                        />
+                      </div>
+                    );
+                  }
+                  if (!o.cmd) return null;
+                  if (isHero) {
+                    return (
+                      <div key={o.key} className="cmd-card cmd-card-detected cmd-card-hero">
+                        <div className="cmd-detected-strip">
+                          <span>
+                            {lang === "zh"
+                              ? `✨ 已偵測到你的裝置：${o.zhName}`
+                              : `✨ Detected for your device: ${o.enName}`}
+                          </span>
+                        </div>
+                        <div className="cmd-card-hero-body">
+                          <div className="cmd-header">
+                            <span className="cmd-title cmd-title-hero">
+                              <Icon size={o.iconSize + 2} />
+                              <span>{o.label}</span>
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-cmd-hero-copy btn-nowrap"
+                              onClick={() => onCopy(o.cmd, o.label)}
+                            >
+                              <CopyIcon size={14} />
+                              <span>{t.copy}</span>
+                            </button>
+                          </div>
+                          <pre className="cmd-code cmd-code-hero">
+                            <code>{o.cmd}</code>
+                          </pre>
+                          <details className="install-help">
+                            <summary className="install-help-summary">
+                              <span>{o.helpSummary}</span>
+                              <ChevronDownIcon size={14} className="details-chevron" />
+                            </summary>
+                            <ol className="install-help-steps">
+                              <li>{o.step1}</li>
+                              <li>{o.step2}</li>
+                            </ol>
+                          </details>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={o.key} className="cmd-card">
+                      <div className="cmd-header">
+                        <span className="cmd-title">
+                          <Icon size={o.iconSize} />
+                          <span>{o.label}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary btn-nowrap"
+                          onClick={() => onCopy(o.cmd, o.label)}
+                        >
+                          <CopyIcon size={13} />
+                          <span>{t.copy}</span>
+                        </button>
+                      </div>
+                      <pre className="cmd-code">
+                        <code>{o.cmd}</code>
+                      </pre>
+                      <details className="install-help">
+                        <summary className="install-help-summary">
+                          <span>{o.helpSummary}</span>
+                          <ChevronDownIcon size={14} className="details-chevron" />
+                        </summary>
+                        <ol className="install-help-steps">
+                          <li>{o.step1}</li>
+                          <li>{o.step2}</li>
+                        </ol>
+                      </details>
+                    </div>
+                  );
+                };
+
+                // Scheme C: Desktop detected OS & unlocked -> full-width hero card + 2-column grid for others
+                const heroDetectedOs = shown.find((o) => o.detected && o.unlocked);
+                if (heroDetectedOs) {
+                  const otherOsList = shown.filter((o) => o.key !== heroDetectedOs.key);
+                  return (
+                    <>
+                      {pendingBanner}
+                      <div className="install-scheme-c">
+                        {renderOsCard(heroDetectedOs, true)}
+                        {otherOsList.length > 0 && (
+                          <div className="install-others-section">
+                            <div className="install-others-heading">
+                              {lang === "zh" ? "其他作業系統" : "Other Operating Systems"}
+                            </div>
+                            <div
+                              className="install-grid install-grid-others"
+                              style={otherOsList.length === 1 ? { gridTemplateColumns: "1fr" } : undefined}
+                            >
+                              {otherOsList.map((o) => renderOsCard(o, false))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                }
+
+                // Mobile/tablet or detected OS locked: keep uniform equal grid with NO detected banner/badge
                 return (
                   <>
                     {pendingBanner}
@@ -988,76 +1210,7 @@ export function PublicHome({
                             : undefined
                       }
                     >
-                      {shown.map((o) => {
-                        const Icon = o.Icon;
-                        if (o.notice) {
-                          return (
-                            <div key={o.key} className="cmd-card cmd-card-locked">
-                              <div className="cmd-header">
-                                <span className="cmd-title">
-                                  <Icon size={o.iconSize} />
-                                  <span>{o.label}</span>
-                                  {o.detected && (
-                                    <span className="cmd-detected-badge">
-                                      {lang === "zh" ? "偵測到你的裝置" : "Detected for your device"}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="cmd-locked-badge">
-                                  <LockIcon size={12} aria-hidden="true" />
-                                  <span>{lang === "zh" ? "已鎖定" : "Locked"}</span>
-                                </span>
-                              </div>
-                              <VisibilityNoticeOverlay
-                                lang={lang}
-                                theme="dark"
-                                hideMessage={o.notice.hideMessage}
-                                messageZh={o.notice.messageZh}
-                                messageEn={o.notice.messageEn}
-                                variant="terminal"
-                                action={renderLockAuthActions(o.notice.showAuthButtons)}
-                              />
-                            </div>
-                          );
-                        }
-                        if (!o.cmd) return null;
-                        return (
-                          <div key={o.key} className={`cmd-card${o.detected ? " cmd-card-detected" : ""}`}>
-                            <div className="cmd-header">
-                              <span className="cmd-title">
-                                <Icon size={o.iconSize} />
-                                <span>{o.label}</span>
-                                {o.detected && (
-                                  <span className="cmd-detected-badge">
-                                    {lang === "zh" ? "偵測到你的裝置" : "Detected for your device"}
-                                  </span>
-                                )}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary btn-nowrap"
-                                onClick={() => onCopy(o.cmd, o.label)}
-                              >
-                                <CopyIcon size={13} />
-                                <span>{t.copy}</span>
-                              </button>
-                            </div>
-                            <pre className="cmd-code">
-                              <code>{o.cmd}</code>
-                            </pre>
-                            <details className="install-help">
-                              <summary className="install-help-summary">
-                                <span>{o.helpSummary}</span>
-                                <ChevronDownIcon size={14} className="details-chevron" />
-                              </summary>
-                              <ol className="install-help-steps">
-                                <li>{o.step1}</li>
-                                <li>{o.step2}</li>
-                              </ol>
-                            </details>
-                          </div>
-                        );
-                      })}
+                      {shown.map((o) => renderOsCard(o, false))}
                     </div>
                   </>
                 );
@@ -1652,9 +1805,10 @@ export function PublicHome({
               {summaryItems.map((entry) => {
                 const summaryText = lang === "zh" ? entry.summaryZh : entry.summaryEn;
                 const detailsList = (lang === "zh" ? entry.changesZh : entry.changesEn) || [];
+                const displayTitle = buildChangelogDisplayTitle(summaryText, detailsList, lang);
                 const normForCompare = (s: string) =>
                   s.replace(/[\s，,、。．.!！；;：:]+/g, "").toLowerCase();
-                const normSummary = normForCompare(summaryText);
+                const normTitle = normForCompare(displayTitle);
                 const rawPreview =
                   detailsList.length > 2
                     ? lang === "zh"
@@ -1664,20 +1818,20 @@ export function PublicHome({
                       ? detailsList.join(lang === "zh" ? "、" : ", ")
                       : "";
                 const isShortDuplicate =
-                  detailsList.length <= 2 &&
                   Boolean(rawPreview) &&
-                  (normForCompare(rawPreview) === normSummary ||
-                    detailsList.every((line) => {
-                      const nLine = normForCompare(line);
-                      return nLine && normSummary.includes(nLine);
-                    }));
+                  (normForCompare(rawPreview) === normTitle ||
+                    (detailsList.length <= 2 &&
+                      detailsList.every((line) => {
+                        const nLine = normForCompare(line);
+                        return nLine && normTitle.includes(nLine);
+                      })));
                 const previewText = isShortDuplicate ? "" : rawPreview;
                 return (
                   <details key={entry.id} className="changelog-modal-details">
                     <summary className="changelog-modal-summary">
                       <span className="changelog-modal-summary-main">
                         <span className="changelog-modal-summary-top">
-                          <strong className="changelog-modal-title">{summaryText}</strong>
+                          <strong className="changelog-modal-title">{displayTitle}</strong>
                           <span className="changelog-modal-date">
                             {new Date(entry.createdAt).toLocaleString(lang === "zh" ? "zh-HK" : "en-US", {
                               timeZone: "Asia/Hong_Kong"

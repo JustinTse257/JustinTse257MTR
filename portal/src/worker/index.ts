@@ -857,6 +857,61 @@ async function syncCategoriesAfterBatchPublish(
   return updatedCount;
 }
 
+export interface McStatusApiPayload {
+  online?: boolean;
+  players?: { online?: number; max?: number };
+  version?: { name_clean?: string; name_raw?: string };
+  motd?: { clean?: string; raw?: string };
+  srv_record?: unknown;
+}
+
+/**
+ * Parses mcstatus.io response and filters out Aternos offline standby proxies
+ * that report `online: true` with `players.max === 0`, "offline" version tags,
+ * or "This server is offline" / "Server not found" MOTD placeholders.
+ */
+export function parseMcStatusPayload(data: McStatusApiPayload | null | undefined, elapsedMs = 0): ServerStatusNode {
+  if (!data?.online) {
+    return { configured: true, online: false, playersOnline: 0, playersMax: 0 };
+  }
+  const verText = `${data.version?.name_clean || ""} ${data.version?.name_raw || ""}`.toLowerCase();
+  const motdText = `${data.motd?.clean || ""} ${data.motd?.raw || ""}`.toLowerCase();
+  const rawMax = typeof data.players?.max === "number" && Number.isFinite(data.players.max)
+    ? Math.max(0, Math.floor(data.players.max))
+    : undefined;
+  const isOfflineProxy =
+    /\boffline\b|offline/i.test(verText) ||
+    motdText.includes("this server is offline") ||
+    motdText.includes("server not found") ||
+    rawMax === 0;
+
+  if (isOfflineProxy) {
+    return { configured: true, online: false, playersOnline: 0, playersMax: 0 };
+  }
+
+  const playersOnline =
+    typeof data.players?.online === "number" && Number.isFinite(data.players.online)
+      ? Math.max(0, Math.floor(data.players.online))
+      : 0;
+  const playersMax = rawMax ?? 0;
+  const rawVer =
+    typeof data.version?.name_clean === "string"
+      ? data.version.name_clean
+      : typeof data.version?.name_raw === "string"
+        ? data.version.name_raw
+        : "";
+  const version = rawVer ? rawVer.replace(/[\r\n\t]+/g, " ").trim().slice(0, 60) : undefined;
+
+  return {
+    configured: true,
+    online: true,
+    playersOnline,
+    playersMax,
+    ...(version ? { version } : {}),
+    latencyMs: Math.max(0, elapsedMs)
+  };
+}
+
 async function queryMcStatus(address: string): Promise<ServerStatusNode> {
   const clean = address.trim();
   if (!clean) {
@@ -874,35 +929,8 @@ async function queryMcStatus(address: string): Promise<ServerStatusNode> {
     if (!res.ok) {
       return { configured: true, online: false, playersOnline: 0, playersMax: 0 };
     }
-    const data = (await res.json()) as {
-      online?: boolean;
-      players?: { online?: number; max?: number };
-      version?: { name_clean?: string; name_raw?: string };
-      srv_record?: unknown;
-    };
-    const online = Boolean(data?.online);
-    const playersOnline =
-      online && typeof data?.players?.online === "number" && Number.isFinite(data.players.online)
-        ? Math.max(0, Math.floor(data.players.online))
-        : 0;
-    const playersMax =
-      online && typeof data?.players?.max === "number" && Number.isFinite(data.players.max)
-        ? Math.max(0, Math.floor(data.players.max))
-        : 0;
-    const rawVer = typeof data?.version?.name_clean === "string"
-      ? data.version.name_clean
-      : typeof data?.version?.name_raw === "string"
-        ? data.version.name_raw
-        : "";
-    const version = rawVer ? rawVer.replace(/[\r\n\t]+/g, " ").trim().slice(0, 60) : undefined;
-    return {
-      configured: true,
-      online,
-      playersOnline,
-      playersMax,
-      ...(online && version ? { version } : {}),
-      ...(online ? { latencyMs: elapsed } : {})
-    };
+    const data = (await res.json()) as McStatusApiPayload;
+    return parseMcStatusPayload(data, elapsed);
   } catch {
     return { configured: true, online: false, playersOnline: 0, playersMax: 0 };
   } finally {
@@ -1061,6 +1089,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
 
       const owner = env.GITHUB_OWNER || "JustinTse257";
       const repo = env.GITHUB_REPO || "JustinTse257MTR";
+      const rawCommitSha = (env.COMMIT_SHA || env.CF_PAGES_COMMIT_SHA || "").trim();
       const config: PortalConfig = {
         siteNameZh: "JustinTse257MTR 伺服器",
         siteNameEn: "JustinTse257MTR Server",
@@ -1084,7 +1113,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
         suggestionBoard,
         launcherVerifiedStatus,
         siteContent,
-        portalVersion: CURRENT_PORTAL_VERSION
+        portalVersion: CURRENT_PORTAL_VERSION,
+        ...(rawCommitSha ? { commitSha: rawCommitSha.slice(0, 7) } : {})
       };
       if (path === "/api/bootstrap") {
         const slidingHeaders = await buildSlidingRefreshHeaders(request, env, session);

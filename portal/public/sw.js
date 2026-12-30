@@ -3,7 +3,7 @@
 // Strictly excludes /api/auth/*, /api/admin/*, /api/suggestions, and all non-GET requests.
 
 const CACHE_PREFIX = "ftr-portal-offline-";
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 
 const ALLOWED_PUBLIC_API_PATHS = new Set(["/api/pack", "/api/changelog"]);
 
@@ -73,7 +73,10 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       const cache = await caches.open(CACHE_NAME);
       try {
-        const networkResponse = await fetch(request);
+        const networkResponse =
+          request.mode === "navigate"
+            ? await fetch(request, { cache: "no-cache" })
+            : await fetch(request);
         if (networkResponse && networkResponse.ok && networkResponse.type === "basic") {
           cache.put(request, networkResponse.clone()).catch(() => {});
         }

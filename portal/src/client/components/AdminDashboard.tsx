@@ -32,6 +32,17 @@ import {
 } from "../batchUploadHelpers";
 import { DECLINE_PRESETS, getDict } from "../i18n";
 import {
+  getCachedAdminDismissedScans,
+  getCachedAdminDrafts,
+  getCachedAdminTrash,
+  getCachedAdminUsers,
+  getRamCacheEpoch,
+  setCachedAdminDismissedScans,
+  setCachedAdminDrafts,
+  setCachedAdminTrash,
+  setCachedAdminUsers
+} from "../ramCache";
+import {
   inspectModJar,
   inspectResourcePackZip,
   MAX_DIRECT_UPLOAD_BYTES,
@@ -105,6 +116,7 @@ interface AdminDashboardProps {
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onCopy: (text: string, label?: string) => void;
   onPendingCountChange: (count: number) => void;
+  onUnsavedChangesChange?: (dirty: boolean) => void;
 }
 
 export function AdminDashboard({
@@ -126,7 +138,8 @@ export function AdminDashboard({
   onToggleDevMode,
   onToast,
   onCopy,
-  onPendingCountChange
+  onPendingCountChange,
+  onUnsavedChangesChange
 }: AdminDashboardProps) {
   const t = getDict(lang);
   const isOwner = currentUser.role === "owner";
@@ -170,7 +183,29 @@ export function AdminDashboard({
   const [srvHelperUrl, setSrvHelperUrl] = useState(serverInfo?.helperUrl ?? "");
   const [srvSaving, setSrvSaving] = useState(false);
   const [srvError, setSrvError] = useState("");
+  const [siteContentDirty, setSiteContentDirty] = useState(false);
+  const [visSectionsDirty, setVisSectionsDirty] = useState(false);
+  const [visItemsDirty, setVisItemsDirty] = useState(false);
   const isOnline = !isOffline;
+
+  const isSrvInfoDirty = Boolean(
+    serverInfo?.authorized &&
+      (srvAddress.trim() !== (serverInfo.address ?? "").trim() ||
+        srvBackupAddress.trim() !== (serverInfo.backupAddress ?? "").trim() ||
+        srvNoteZh.trim() !== (serverInfo.noteZh ?? "").trim() ||
+        srvNoteEn.trim() !== (serverInfo.noteEn ?? "").trim() ||
+        srvHelperUrl.trim() !== (serverInfo.helperUrl ?? "").trim())
+  );
+
+  useEffect(() => {
+    onUnsavedChangesChange?.(isSrvInfoDirty || siteContentDirty || visSectionsDirty || visItemsDirty);
+  }, [isSrvInfoDirty, onUnsavedChangesChange, siteContentDirty, visItemsDirty, visSectionsDirty]);
+
+  useEffect(() => {
+    return () => {
+      onUnsavedChangesChange?.(false);
+    };
+  }, [onUnsavedChangesChange]);
 
   useEffect(() => {
     if (serverInfo?.authorized) {
@@ -335,7 +370,9 @@ export function AdminDashboard({
   const [customScannedOnce, setCustomScannedOnce] = useState(false);
   const [customTotalCount, setCustomTotalCount] = useState(0);
   const [customFindings, setCustomFindings] = useState<CustomFileScanFinding[]>([]);
-  const [dismissedScans, setDismissedScans] = useState<DismissedCustomScanRecord[]>([]);
+  const [dismissedScans, setDismissedScans] = useState<DismissedCustomScanRecord[]>(
+    () => getCachedAdminDismissedScans() || []
+  );
   const [dismissBusyPath, setDismissBusyPath] = useState<string | null>(null);
 
   // Unified full-field item editor modal (bilingual description + AI regenerate + optional settings + RP mode)
@@ -400,7 +437,7 @@ export function AdminDashboard({
   // 7-Day Soft-Delete Trash Bin state
   const [trashItems, setTrashItems] = useState<
     Array<TrashedSuggestionRecord & { expired: boolean; remainingDays: number }>
-  >([]);
+  >(() => getCachedAdminTrash() || []);
   const [trashLoading, setTrashLoading] = useState(false);
   const [trashBusyIssue, setTrashBusyIssue] = useState<number | "purge" | null>(null);
   const [trashConfirmDelete, setTrashConfirmDelete] = useState<TrashedSuggestionRecord | null>(null);
@@ -419,24 +456,33 @@ export function AdminDashboard({
   }, []);
 
   const loadUsers = async () => {
+    const reqEpoch = getRamCacheEpoch();
     setUsersLoading(true);
     try {
       const res = await api.adminListUsers();
+      if (getRamCacheEpoch() !== reqEpoch) return;
+      setCachedAdminUsers({ users: res.users, pendingCount: res.pendingCount }, reqEpoch);
       setUsers(res.users);
       setPendingCount(res.pendingCount);
       onPendingCountChange(res.pendingCount);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to load members", "err");
+      if (getRamCacheEpoch() === reqEpoch) {
+        onToast(err instanceof Error ? err.message : "Failed to load members", "err");
+      }
     } finally {
       setUsersLoading(false);
     }
   };
 
   const loadDrafts = async () => {
+    const reqEpoch = getRamCacheEpoch();
     setDraftsLoading(true);
     try {
       const res = await api.adminListDrafts();
-      setDrafts(res.items || []);
+      if (getRamCacheEpoch() !== reqEpoch) return;
+      const items = res.items || [];
+      setCachedAdminDrafts(items, reqEpoch);
+      setDrafts(items);
     } catch {
       // non-fatal
     } finally {
@@ -445,19 +491,27 @@ export function AdminDashboard({
   };
 
   const loadDismissedScans = async () => {
+    const reqEpoch = getRamCacheEpoch();
     try {
       const res = await api.adminListDismissedCustomScans();
-      setDismissedScans(res.dismissed || []);
+      if (getRamCacheEpoch() !== reqEpoch) return;
+      const dismissed = res.dismissed || [];
+      setCachedAdminDismissedScans(dismissed, reqEpoch);
+      setDismissedScans(dismissed);
     } catch {
       // non-fatal
     }
   };
 
   const loadTrash = async () => {
+    const reqEpoch = getRamCacheEpoch();
     setTrashLoading(true);
     try {
       const res = await api.adminListTrash();
-      setTrashItems(res.items || []);
+      if (getRamCacheEpoch() !== reqEpoch) return;
+      const items = res.items || [];
+      setCachedAdminTrash(items, reqEpoch);
+      setTrashItems(items);
     } catch {
       // non-fatal
     } finally {
@@ -4777,6 +4831,7 @@ export function AdminDashboard({
               }
               onToast={onToast}
               onVisibilityChanged={onRefreshAll}
+              onDirtyChange={setVisItemsDirty}
             />
           </div>
         )}
@@ -5227,6 +5282,7 @@ export function AdminDashboard({
             isOffline={isOffline}
             isPreviewing={isPreviewing}
             onSaved={onRefreshAll}
+            onDirtyChange={setSiteContentDirty}
             onToast={onToast}
           />
           </div>
@@ -5247,6 +5303,7 @@ export function AdminDashboard({
             onlineSyncVersion={onlineSyncVersion}
             onToast={onToast}
             onVisibilityChanged={onRefreshAll}
+            onDirtyChange={setVisSectionsDirty}
           />
         )}
 

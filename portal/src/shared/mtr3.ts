@@ -119,3 +119,33 @@ export function formatUnsupOptionDescription(
   const clippedBody = body.length > maxBodyLen ? `${body.slice(0, maxBodyLen - 1).trimEnd()}…` : body;
   return `${prefix} ${clippedBody}${suffix}`.slice(0, 200);
 }
+
+const CJK_CHAR_REGEX = /[\u3400-\u9FFF]/;
+
+/**
+ * Formats an optional item note for player-facing UI cards:
+ * - Strips leading `unsup:` and internal `[模組 / Mod]`-style prefixes
+ * - Splits `;`-separated bilingual notes so each language only renders its own segment
+ */
+export function formatLocalizedOptionNote(raw: string | undefined | null, lang: "zh" | "en"): string {
+  const cleaned = stripUnsupPrefix(String(raw || "").replace(/^\s*unsup\s*:\s*/i, "")).trim();
+  if (!cleaned) return "";
+
+  const parts = cleaned
+    .split(/\s*;\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length <= 1) {
+    return cleaned;
+  }
+
+  if (lang === "zh") {
+    const zhPart = parts.find((p) => CJK_CHAR_REGEX.test(p));
+    return zhPart || parts[0];
+  }
+
+  const enPart = parts.find((p) => !CJK_CHAR_REGEX.test(p));
+  return enPart || parts[parts.length - 1];
+}
+

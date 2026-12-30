@@ -746,12 +746,16 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await expect(page.locator(".scheme-a-controls-desktop")).toBeVisible();
     await expect(page.locator(".scheme-a-counter")).toContainText("1/2");
 
-    // 3) Live Server Status + 3-Step Banner + Desktop Windows auto-detected golden frame
+    // 3) Live Server Status + 3-Step Banner + Desktop Windows auto-detected Scheme C hero card
     await expect(page.locator(".server-status-bar")).toBeVisible();
     await expect(page.locator(".install-three-step-banner")).toContainText("安裝前 3 步必看");
-    const firstCmdCard = page.locator(".install-grid .cmd-card").first();
-    await expect(firstCmdCard).toHaveClass(/cmd-card-detected/);
-    await expect(firstCmdCard).toContainText("偵測到你的裝置");
+    await expect(page.locator(".install-three-step-banner")).toContainText("複製下方指令並執行");
+    const heroCard = page.locator(".install-scheme-c .cmd-card-hero");
+    await expect(heroCard).toBeVisible();
+    await expect(heroCard.locator(".cmd-detected-strip")).toContainText("已偵測到你的裝置：Windows");
+    await expect(heroCard.locator(".cmd-title")).toHaveText("Windows");
+    await expect(page.locator(".install-others-heading")).toContainText("其他作業系統");
+    await expect(page.locator(".install-grid-others .cmd-card")).toHaveCount(2);
 
     // 4) Independent Launcher Guide Entry with live counts -> Modal -> Search PollyMC -> Jump to Tab 4
     const launcherEntry = page.locator(".launcher-entry-card");
@@ -1135,5 +1139,212 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     }
 
     expect(errors, "v1.8.1 regression console/page errors").toEqual([]);
+  });
+
+  test("v1.8.2 polish: locked hides detected badge, single-server omits 主, bilingual note split, custom avatar hides palette, long changelog dedup & RAM tab cache", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      serviceWorkers: "block",
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(page, { persona: "owner", announcementsEnabled: false });
+
+    // Override specific endpoints to exercise v1.8.2 scenarios
+    const verboseChangesZh = Array.from({ length: 6 }, (_, i) => `更新鐵路模組 ${i + 1}`);
+    const verboseChangesEn = Array.from({ length: 6 }, (_, i) => `Updated rail mod ${i + 1}`);
+    await page.route("**/api/server-status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          visible: true,
+          checkedAt: "2026-03-04T10:00:00.000Z",
+          cached: false,
+          primary: { configured: true, online: false, playersOnline: 0, playersMax: 0 },
+          backup: { configured: false, online: false, playersOnline: 0, playersMax: 0 }
+        })
+      });
+    });
+    await page.route("**/api/server-info", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          hasAddress: true,
+          authorized: true,
+          address: "play.example.com"
+        })
+      });
+    });
+    await page.route("**/api/pack*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          generatedAt: "2026-03-01T00:00:00.000Z",
+          mcVersion: "1.19.4",
+          fabricLoaderMin: "0.18.4",
+          mtrVersion: "3.2.2-hotfix-1",
+          categories: [{ id: "performance", nameZh: "效能與畫質優化", nameEn: "Performance & Visuals", order: 0 }],
+          mods: [
+            {
+              path: "mods/sodium.pw.toml",
+              name: "Sodium",
+              slug: "sodium",
+              filename: "sodium-fabric-mc1.19.4-0.4.10.jar",
+              side: "client",
+              optional: true,
+              optionalDefault: true,
+              optionalDescription: "unsup: 需配合 Sodium; Required with Sodium",
+              versionLabel: "0.4.10",
+              downloadUrl: "https://example.com/sodium.jar",
+              sourceUrl: "https://modrinth.com/mod/sodium",
+              categoryId: "performance",
+              mtr3Locked: false,
+              descriptionZh: "畫面幀率優化模組",
+              descriptionEn: "Modern rendering optimization mod"
+            }
+          ],
+          resourcePacks: []
+        })
+      });
+    });
+    await page.route("**/api/changelog*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          mode: "summary",
+          page: 1,
+          hasMore: false,
+          items: [
+            {
+              id: "cl-long",
+              createdAt: "2026-03-04T10:00:00.000Z",
+              summaryZh: verboseChangesZh.join("、"),
+              summaryEn: verboseChangesEn.join(", "),
+              changesZh: verboseChangesZh,
+              changesEn: verboseChangesEn
+            }
+          ]
+        })
+      });
+    });
+    await page.route("**/api/bootstrap", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          authenticated: true,
+          user: {
+            id: "owner-1",
+            displayName: "AdminOwner",
+            role: "owner",
+            status: "approved",
+            avatarColor: "#0b3c5d",
+            avatarDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=",
+            initials: "AO",
+            minecraftId: "JustinTse257",
+            devMode: true,
+            createdAt: "2026-01-01T00:00:00.000Z"
+          },
+          config: {
+            siteNameZh: "JustinTse257MTR 伺服器",
+            siteNameEn: "JustinTse257MTR Server",
+            mcVersion: "1.19.4",
+            fabricLoaderMin: "0.18.4",
+            mtrVersion: "3.2.2-hotfix-1",
+            macInstallCmd: "curl -sL https://example.com/install.sh | bash",
+            winInstallCmd: "",
+            linuxInstallCmd: "curl -sL https://example.com/install-linux.sh | bash",
+            inviteRequired: true,
+            aternosModsUrl: "https://aternos.org/content/",
+            repoUrl: "https://github.com/JustinTse257/JustinTse257MTR",
+            commitSha: "abc1234",
+            visibility: {
+              site_maintenance: { visible: true },
+              server_connection: { visible: true },
+              install_sync: { visible: true },
+              install_sync_windows: {
+                visible: false,
+                displayMode: "notice",
+                messageZh: "已鎖定",
+                messageEn: "Locked"
+              },
+              install_sync_macos: { visible: true },
+              install_sync_linux: { visible: true },
+              mods: { visible: true },
+              resourcepacks: { visible: true },
+              suggestions: { visible: true }
+            }
+          }
+        })
+      });
+    });
+
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    // 1) Locked detected OS (Windows) shows uniform grid and NEVER shows detected strip/badge
+    await expect(page.locator(".cmd-card-hero")).toHaveCount(0);
+    await expect(page.locator(".cmd-detected-strip")).toHaveCount(0);
+    await expect(page.locator(".cmd-detected-badge")).toHaveCount(0);
+    await expect(page.locator(".cmd-card-locked")).toHaveCount(1);
+    await expect(page.locator(".cmd-card-locked .cmd-title")).toHaveText("Windows");
+
+    // 2) Single-server omits redundant "主"
+    await expect(page.locator(".server-status-pills")).toContainText("伺服器狀態：離線");
+    await expect(page.locator(".server-status-pills")).not.toContainText("主伺服器");
+    await expect(page.locator(".server-addr-label").first()).toHaveText("連線位址");
+
+    // 3) Mod card removes unsup: prefix & splits bilingual note in ZH
+    const optNote = page.locator(".item-option-note").first();
+    await expect(optNote).toContainText("ⓘ 提示： 需配合 Sodium");
+    await expect(optNote).not.toContainText("unsup:");
+    await expect(optNote).not.toContainText("Required with Sodium");
+
+    // 4) Full changelog modal compacts verbose >2-item title when expanded
+    await page.getByRole("button", { name: /查看全部更新紀錄/ }).click();
+    const clDetails = page.locator("dialog.portal-dialog[open] .changelog-modal-details").first();
+    await clDetails.locator("summary").click();
+    const titleText = await clDetails.locator(".changelog-modal-title").innerText();
+    expect(titleText).toContain("6 項變動");
+    expect(titleText).not.toContain("更新鐵路模組 6");
+    await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
+
+    // 5) Profile settings hides default avatar color swatches when custom avatar image is set
+    await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
+    await page.getByRole("menuitem", { name: /個人設定|Profile Settings/ }).click();
+    const profileDialog = page.locator("dialog.portal-dialog[open]");
+    await expect(profileDialog).toBeVisible();
+    await expect(profileDialog.locator(".color-swatches")).toHaveCount(0);
+    await profileDialog.locator(".dialog-header .btn-icon").click();
+
+    // 6) RAM-only tab switch: Home -> Board -> Home keeps cached changelog & server status without Loading flash
+    await page.locator(".main-nav button").nth(1).click();
+    await expect(page.locator(".suggest-layout")).toBeVisible();
+    await page.locator(".main-nav button").first().click();
+    await expect(page.locator(".server-status-pills")).toContainText("伺服器狀態：離線");
+    await expect(page.locator(".compact-changelog-list")).toBeVisible();
+    await expect(page.locator(".compact-changelog-card")).not.toContainText("載入中...");
+
+    // 7) EN mode: bilingual note contains English only with zero CJK
+    await page.locator(".lang-toggle").click();
+    await expect(optNote).toContainText("ⓘ Note: Required with Sodium");
+    await expect(optNote).not.toContainText("unsup:");
+    expect(CJK_REGEX.test(await optNote.innerText())).toBe(false);
+
+    expect(errors, "v1.8.2 polish console/page errors").toEqual([]);
+    await context.close();
   });
 });

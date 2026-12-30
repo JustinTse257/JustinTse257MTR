@@ -49,7 +49,13 @@ import {
   setPendingLogout,
   writeLocalPendingQueue
 } from "./offlineAuth";
-import { clearOfflineCaches } from "./sw";
+import { clearAllRamCache } from "./ramCache";
+import {
+  clearOfflineCaches,
+  getLastReloadedVersionKey,
+  resolveVersionUpdateAction,
+  setLastReloadedVersionKey
+} from "./sw";
 import { getPreviewPresetLabel, resolvePreviewDisplayLabel } from "../shared/previewLabel";
 
 export interface SuggestionPrefillRequest {
@@ -172,6 +178,15 @@ export function App() {
   const [onlineSyncVersion, setOnlineSyncVersion] = useState(0);
   const [usingCachedUser, setUsingCachedUser] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [hasUnsavedAdminChanges, setHasUnsavedAdminChanges] = useState(false);
+  const hasUnsavedAdminChangesRef = useRef(false);
+  const [pendingUpdateVersion, setPendingUpdateVersion] = useState<string | null>(null);
+  const lastVersionCheckAtRef = useRef(0);
+  const updateReloadingRef = useRef(false);
+
+  useEffect(() => {
+    hasUnsavedAdminChangesRef.current = hasUnsavedAdminChanges;
+  }, [hasUnsavedAdminChanges]);
 
   // Toast
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
@@ -458,10 +473,44 @@ export function App() {
     }
   }, []);
 
+  const handleApplyUpdate = useCallback(async (targetKey?: string | null) => {
+    if (updateReloadingRef.current) return;
+    updateReloadingRef.current = true;
+    if (targetKey) {
+      setLastReloadedVersionKey(targetKey);
+    }
+    try {
+      await clearOfflineCaches();
+    } catch {
+      // ignore cache clear failure
+    }
+    if (typeof window !== "undefined") {
+      window.location.reload();
+    }
+  }, []);
+
   const loadBootstrap = useCallback(async () => {
     try {
+      lastVersionCheckAtRef.current = Date.now();
       const boot = await api.getBootstrap();
       setConfig(boot.config);
+      // Detect newly deployed portalVersion or commitSha (guarded against infinite reload loops)
+      const lastReloadedKey = getLastReloadedVersionKey();
+      const decision = resolveVersionUpdateAction({
+        currentPortalVersion: CURRENT_PORTAL_VERSION,
+        currentCommitSha: BUILD_COMMIT_SHA,
+        remotePortalVersion: boot.config.portalVersion,
+        remoteCommitSha: boot.config.commitSha,
+        lastReloadedKey,
+        hasUnsavedAdminChanges: hasUnsavedAdminChangesRef.current
+      });
+      if (decision.action === "auto-reload" && decision.targetKey) {
+        void handleApplyUpdate(decision.targetKey);
+        return boot.user;
+      }
+      if (decision.action === "prompt" && decision.targetKey) {
+        setPendingUpdateVersion(decision.targetKey);
+      }
       if (boot.previewActive) {
         setPreviewLabel(boot.previewActive.label);
         setPreviewEffectiveUser(boot.effectiveUser ?? null);
@@ -503,7 +552,7 @@ export function App() {
       // keep existing state on transient error
       return null;
     }
-  }, []);
+  }, [handleApplyUpdate]);
 
   const buildOptimisticPreviewUser = useCallback(
     (value: string | null): PublicUser | null => {
@@ -565,6 +614,10 @@ export function App() {
       setPreviewAs(value);
       setPreviewLabel(resolvedLabel);
       setPreviewEffectiveUser(optimisticUser);
+      clearAllRamCache();
+      setSuggestions([]);
+      setDraftPolls([]);
+      setServerInfo(null);
       if (draftVisOverride !== undefined) {
         setPreviewDraftVisibility(draftVisOverride);
       } else if (!value) {
@@ -616,11 +669,19 @@ export function App() {
       void loadDraftPolls();
     };
     const handleOffline = () => setIsOffline(true);
+    const handleVisibilityChange = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      if (Date.now() - lastVersionCheckAtRef.current < 15000) return;
+      void loadBootstrap();
+    };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [loadBootstrap, loadDraftPolls, loadPack, loadServerInfo, loadSession, loadSuggestions]);
 
@@ -867,7 +928,6 @@ export function App() {
         setUsingCachedUser(false);
         saveCachedDisplayUser(res.user);
         setAuthModalOpen(false);
-        setPassword("");
         loadConfig();
         loadPack(false);
         loadServerInfo();
@@ -923,9 +983,14 @@ export function App() {
   };
 
   const handleLogout = async () => {
+    clearAllRamCache();
     clearCachedDisplayUser();
     writeLocalPendingQueue([]);
     setPendingQueue([]);
+    setSuggestions([]);
+    setDraftPolls([]);
+    setServerInfo(null);
+    setHasUnsavedAdminChanges(false);
     setUser(null);
     setUsingCachedUser(false);
     setPendingMemberCount(0);
@@ -1240,6 +1305,26 @@ export function App() {
         </div>
       )}
 
+      {pendingUpdateVersion && (
+        <div className="update-available-banner" role="status" aria-live="polite">
+          <div className="update-available-inner">
+            <span>
+              {lang === "zh"
+                ? "偵測到網站已發佈新版本。請先儲存目前後台編輯內容，再點擊立即更新。"
+                : "A newer version of the portal is available. Save your edits before updating."}
+            </span>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary btn-nowrap"
+              onClick={() => void handleApplyUpdate(pendingUpdateVersion)}
+            >
+              <RefreshIcon size={12} />
+              <span>{lang === "zh" ? "立即更新" : "Update Now"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {isOffline && (
         <div className="offline-banner" role="status" aria-live="polite">
           <WifiOffIcon size={15} className="offline-banner-icon" />
@@ -1428,6 +1513,7 @@ export function App() {
                 onToast={showToast}
                 onCopy={handleCopy}
                 onPendingCountChange={setPendingMemberCount}
+                onUnsavedChangesChange={setHasUnsavedAdminChanges}
               />
             )}
           </>
@@ -1700,7 +1786,7 @@ export function App() {
               </button>
             </div>
 
-            <form className="stack-sm" onSubmit={handleAuthSubmit}>
+            <form className="stack-sm" method="post" action="/api/auth/login" onSubmit={handleAuthSubmit}>
               <div className="field">
                 <label htmlFor="auth-display-name">
                   {authTab === "register"
@@ -1711,9 +1797,12 @@ export function App() {
                 </label>
                 <input
                   id="auth-display-name"
+                  name="username"
                   type="text"
                   className="input"
                   autoComplete="username"
+                  autoCorrect="off"
+                  autoCapitalize="none"
                   spellCheck={false}
                   minLength={2}
                   maxLength={authTab === "register" ? 20 : 120}
@@ -1730,6 +1819,7 @@ export function App() {
                 </label>
                 <input
                   id="auth-password"
+                  name="password"
                   type="password"
                   className="input"
                   autoComplete={authTab === "register" ? "new-password" : "current-password"}

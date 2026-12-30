@@ -20,6 +20,7 @@ interface AdminSiteContentPanelProps {
   isOffline?: boolean;
   isPreviewing?: boolean;
   onSaved: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
 }
 
@@ -29,6 +30,7 @@ export function AdminSiteContentPanel({
   isOffline = false,
   isPreviewing = false,
   onSaved,
+  onDirtyChange,
   onToast
 }: AdminSiteContentPanelProps) {
   const writeLocked = isOffline || isPreviewing;
@@ -243,6 +245,16 @@ export function AdminSiteContentPanel({
       (l) => l.id
     );
   }, [config.launcherVerifiedStatus, launcherMap]);
+
+  useEffect(() => {
+    onDirtyChange?.(isSiteContentDirty || dirtyLauncherIds.length > 0);
+  }, [dirtyLauncherIds.length, isSiteContentDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const visibleLaunchers = useMemo(() => {
     const q = launcherSearch.trim().toLowerCase();

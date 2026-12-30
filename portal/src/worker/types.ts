@@ -8,6 +8,8 @@ export interface Env {
   GITHUB_REPO: string;
   GITHUB_BRANCH: string;
   RELEASE_TAG?: string;
+  COMMIT_SHA?: string;
+  CF_PAGES_COMMIT_SHA?: string;
   // Secrets (must ONLY be configured via wrangler secret put / Cloudflare Dashboard)
   GITHUB_TOKEN: string;
   ADMIN_PASSWORD: string;
