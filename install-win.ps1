@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 
 $ErrorActionPreference = "Stop"
 
@@ -20,6 +20,8 @@ try {
 }
 
 $ScriptVersion = "1.8.0"
+$MANAGER_VERSION = "2026.12.30-1"
+$UpdateManagerOnly = ($env:JTMTR_UPDATE_MANAGER_ONLY -eq "1")
 $MirrorPrimary = if ($env:JTMTR_MIRROR_PRIMARY) { $env:JTMTR_MIRROR_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw" }
 $MirrorBackup = if ($env:JTMTR_MIRROR_BACKUP) { $env:JTMTR_MIRROR_BACKUP } else { "https://justintse257mtr-server-web.pages.dev/mirror/raw" }
 $ReportPrimary = if ($env:JTMTR_REPORT_PRIMARY) { $env:JTMTR_REPORT_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/api/installer-report" }
@@ -67,6 +69,24 @@ $Script:LangCode = "zh"
 function Select-LanguageStep0 {
     if ($env:JTMTR_LANG -eq "en" -or $env:JTMTR_LANG -eq "zh") {
         $Script:LangCode = $env:JTMTR_LANG
+        return
+    }
+    if ($UpdateManagerOnly) {
+        try {
+            if ($env:APPDATA) {
+                $existingMeta = Join-Path (Join-Path (Join-Path (Join-Path $env:APPDATA ".minecraft") "instances") "JustinTse257MTR") "last_target_meta.json"
+                if (Test-Path -LiteralPath $existingMeta -PathType Leaf) {
+                    $metaData = ([System.IO.File]::ReadAllText($existingMeta, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+                    if ($metaData -and $metaData.lang -eq "en") {
+                        $Script:LangCode = "en"
+                        return
+                    }
+                }
+            }
+        } catch {
+            $null = $_
+        }
+        $Script:LangCode = "zh"
         return
     }
     if (-not (Test-IsInteractive)) {
@@ -1294,6 +1314,51 @@ function Invoke-OptInClipboardCopy {
     }
 }
 
+function Update-DesktopShortcutIfNeeded {
+    param(
+        [Parameter(Mandatory = $true)][string]$ManagerPath,
+        [Parameter(Mandatory = $true)][string]$MetaPath
+    )
+    $expectedBat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"$ManagerPath`"`r`npause`r`n"
+    $candidates = @()
+    if (Test-Path -LiteralPath $MetaPath -PathType Leaf) {
+        try {
+            $metaObj = ([System.IO.File]::ReadAllText($MetaPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            if ($metaObj -and ($metaObj.PSObject.Properties.Name -contains "desktopShortcutPath") -and $metaObj.desktopShortcutPath) {
+                $candidates += [string]$metaObj.desktopShortcutPath
+            }
+        } catch {
+            $null = $_
+        }
+    }
+    $desktopDir = [Environment]::GetFolderPath("Desktop")
+    if (-not $desktopDir -and $env:USERPROFILE) { $desktopDir = Join-Path $env:USERPROFILE "Desktop" }
+    if ($desktopDir) {
+        $candidates += (Join-Path $desktopDir "JustinTse257MTR 管理器.bat")
+        $candidates += (Join-Path $desktopDir "JustinTse257MTR Manager.bat")
+    }
+    $seen = @{}
+    foreach ($batPath in $candidates) {
+        if (-not $batPath) { continue }
+        $key = $batPath.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        if (Test-Path -LiteralPath $batPath -PathType Leaf) {
+            try {
+                $bytes = [System.IO.File]::ReadAllBytes($batPath)
+                $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+                $curText = [System.Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+                if ($hasBom -or ($curText -ne $expectedBat)) {
+                    Write-Utf8NoBom -Path $batPath -Content $expectedBat
+                }
+            } catch {
+                $null = $_
+            }
+            break
+        }
+    }
+}
+
 # === Main Flow ===
 $McDir = Join-Path $env:APPDATA ".minecraft"
 $InstDir = Join-Path (Join-Path $McDir "instances") "JustinTse257MTR"
@@ -1303,6 +1368,7 @@ $ManagerPs1 = Join-Path $InstDir "manager.ps1"
 $MinFabricVer = "0.18.4"
 $DefaultFabricId = "fabric-loader-$MinFabricVer-1.19.4"
 
+if (-not $UpdateManagerOnly) {
 Wait-LaunchersClosed
 $Specs = Get-HardwareSpec
 $FlavorDialogGeom = Get-FlavorDialogGeom
@@ -1537,6 +1603,7 @@ $MetaObj = [PSCustomObject]@{
     scriptVersion       = $ScriptVersion
 }
 Write-Utf8NoBom -Path $MetaFile -Content (($MetaObj | ConvertTo-Json -Depth 5) + "`n")
+}
 
 # === Write Bilingual Desktop Manager (manager.ps1 with UTF-8 BOM for PS 5.1 safety) ===
 $ManagerTemplate = @'
@@ -1557,6 +1624,7 @@ try {
 }
 
 $ScriptVersion = "1.8.0"
+$MANAGER_VERSION = "2026.12.30-1"
 $MirrorPrimary = if ($env:JTMTR_MIRROR_PRIMARY) { $env:JTMTR_MIRROR_PRIMARY } else { "https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw" }
 $MirrorBackup = if ($env:JTMTR_MIRROR_BACKUP) { $env:JTMTR_MIRROR_BACKUP } else { "https://justintse257mtr-server-web.pages.dev/mirror/raw" }
 $McDir = Join-Path $env:APPDATA ".minecraft"
@@ -2106,12 +2174,178 @@ function Invoke-MainInstallerHandoff {
 
     if ($exitOk -and (Test-Path -LiteralPath $ManagerSelf -PathType Leaf)) {
         # Reload updated manager script in the same console window and return $true to exit current loop
-        $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
-        & $psExe -NoProfile -ExecutionPolicy Bypass -File $ManagerSelf
+        $prevReloaded = $env:JTMTR_MANAGER_RELOADED
+        $env:JTMTR_MANAGER_RELOADED = "1"
+        try {
+            $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
+            & $psExe -NoProfile -ExecutionPolicy Bypass -File $ManagerSelf
+        } finally {
+            $env:JTMTR_MANAGER_RELOADED = $prevReloaded
+        }
         return $true
     }
     $null = Lock-ManagerInstance
     return $false
+}
+
+# === Silent Manager Self-Update Check (2.5s timeout, PS Parser verified, reload at most once) ===
+function Resolve-ValidManagerVersion {
+    param([string]$RawText)
+    if ($null -eq $RawText) { return $null }
+    $clean = $RawText.TrimStart([char]0xFEFF).Replace("`r", "").TrimEnd("`n")
+    if ([string]::IsNullOrEmpty($clean) -or $clean.Length -gt 32) { return $null }
+    if ($clean.Contains("`n")) { return $null }
+    if ($clean -match '^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$') {
+        return $clean
+    }
+    return $null
+}
+
+function Get-RemoteManagerVersion {
+    $tried = ""
+    foreach ($base in @($MirrorPrimary, $MirrorBackup)) {
+        if (-not $base -or $base -eq $tried) { continue }
+        $tried = $base
+        $resp = $null
+        $reader = $null
+        try {
+            $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create("$base/manager-version.txt"))
+            $req.Method = "GET"
+            $req.Timeout = 2500
+            $req.ReadWriteTimeout = 2500
+            $req.AllowAutoRedirect = $true
+            $req.UserAgent = "JustinTse257MTR-Manager/$MANAGER_VERSION"
+            $resp = $req.GetResponse()
+            if ([int]$resp.StatusCode -eq 200) {
+                $stream = $resp.GetResponseStream()
+                $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+                $body = $reader.ReadToEnd()
+                $parsed = Resolve-ValidManagerVersion -RawText $body
+                if ($parsed) { return $parsed }
+            }
+        } catch {
+            $null = $_
+        } finally {
+            if ($reader) { try { $reader.Dispose() } catch { $null = $_ } }
+            if ($resp) { try { $resp.Dispose() } catch { $null = $_ } }
+        }
+    }
+    return $null
+}
+
+function Test-DownloadedInstallerScript {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+    try {
+        $content = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+        if (-not $content -or $content.Length -lt 32) { return $false }
+        if ($content.IndexOf("JTMTR_UPDATE_MANAGER_ONLY", [StringComparison]::Ordinal) -lt 0) { return $false }
+        if ($content.IndexOf("MANAGER_VERSION", [StringComparison]::Ordinal) -lt 0) { return $false }
+        $parseErrors = $null
+        $tokens = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($FilePath, [ref]$tokens, [ref]$parseErrors)
+        $null = $tokens
+        return ($null -eq $parseErrors -or $parseErrors.Count -eq 0)
+    } catch {
+        $null = $_
+        return $false
+    }
+}
+
+$Script:ManagerUpdateFailed = $false
+
+function Invoke-ManagerSelfUpdateCheck {
+    if ($env:JTMTR_MANAGER_RELOADED -eq "1") { return $false }
+    $remoteVer = Get-RemoteManagerVersion
+    if (-not $remoteVer -or $remoteVer -eq $MANAGER_VERSION) { return $false }
+
+    Write-Host (Get-Text "🔄 發現桌面管理器新版（$MANAGER_VERSION → $remoteVer），正在自動更新..." "🔄 New Desktop Manager version found ($MANAGER_VERSION -> $remoteVer), updating automatically...") -ForegroundColor Cyan
+
+    $tmpInstaller = Join-Path ([System.IO.Path]::GetTempPath()) "jtmtr-selfupdate-$PID.ps1"
+    $validated = $false
+    $tried = ""
+    foreach ($base in @($MirrorPrimary, $MirrorBackup)) {
+        if (-not $base -or $base -eq $tried) { continue }
+        $tried = $base
+        $resp = $null
+        $reader = $null
+        try {
+            $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create("$base/install-win.ps1"))
+            $req.Method = "GET"
+            $req.Timeout = 15000
+            $req.ReadWriteTimeout = 15000
+            $req.AllowAutoRedirect = $true
+            $req.UserAgent = "JustinTse257MTR-Manager/$MANAGER_VERSION"
+            $resp = $req.GetResponse()
+            if ([int]$resp.StatusCode -eq 200) {
+                $stream = $resp.GetResponseStream()
+                $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+                $scriptText = $reader.ReadToEnd().TrimStart([char]0xFEFF)
+                if ($scriptText.Length -gt 0) {
+                    [System.IO.File]::WriteAllText($tmpInstaller, $scriptText, (New-Object System.Text.UTF8Encoding($true)))
+                    if (Test-DownloadedInstallerScript -FilePath $tmpInstaller) {
+                        $validated = $true
+                        break
+                    }
+                }
+            }
+        } catch {
+            $null = $_
+        } finally {
+            if ($reader) { try { $reader.Dispose() } catch { $null = $_ } }
+            if ($resp) { try { $resp.Dispose() } catch { $null = $_ } }
+        }
+    }
+
+    if (-not $validated) {
+        if (Test-Path -LiteralPath $tmpInstaller) { Remove-Item -LiteralPath $tmpInstaller -Force -ErrorAction SilentlyContinue }
+        $Script:ManagerUpdateFailed = $true
+        return $false
+    }
+
+    # Release manager mutex BEFORE running updater so child never collides with parent lock
+    Unlock-ManagerInstance
+    $prevUpdateOnly = $env:JTMTR_UPDATE_MANAGER_ONLY
+    $prevLangEnv = $env:JTMTR_LANG
+    $env:JTMTR_UPDATE_MANAGER_ONLY = "1"
+    $env:JTMTR_LANG = $Script:LangCode
+    $updateOk = $false
+    try {
+        $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
+        & $psExe -NoProfile -ExecutionPolicy Bypass -File $tmpInstaller
+        $updateOk = ($LASTEXITCODE -eq 0)
+    } catch {
+        $null = $_
+        $updateOk = $false
+    } finally {
+        $env:JTMTR_UPDATE_MANAGER_ONLY = $prevUpdateOnly
+        $env:JTMTR_LANG = $prevLangEnv
+        if (Test-Path -LiteralPath $tmpInstaller) { Remove-Item -LiteralPath $tmpInstaller -Force -ErrorAction SilentlyContinue }
+    }
+
+    if ($updateOk -and (Test-Path -LiteralPath $ManagerSelf -PathType Leaf)) {
+        Write-Host (Get-Text "✅ 桌面管理器已更新至 $remoteVer，正在重新載入..." "✅ Desktop Manager updated to $remoteVer, reloading...") -ForegroundColor Green
+        $prevReloaded = $env:JTMTR_MANAGER_RELOADED
+        $prevLangReload = $env:JTMTR_LANG
+        $env:JTMTR_MANAGER_RELOADED = "1"
+        $env:JTMTR_LANG = $Script:LangCode
+        try {
+            $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
+            & $psExe -NoProfile -ExecutionPolicy Bypass -File $ManagerSelf
+        } finally {
+            $env:JTMTR_MANAGER_RELOADED = $prevReloaded
+            $env:JTMTR_LANG = $prevLangReload
+        }
+        return $true
+    }
+
+    $null = Lock-ManagerInstance
+    $Script:ManagerUpdateFailed = $true
+    return $false
+}
+
+if ($env:JTMTR_MANAGER_RELOADED -ne "1") {
+    if (Invoke-ManagerSelfUpdateCheck) { return }
 }
 
 # === Manager Main Loop ===
@@ -2119,6 +2353,9 @@ while ($true) {
     $curTarget = Get-CurrentTarget
     Write-Host ""
     Write-Host (Get-Text "=== JustinTse257MTR 管理器 v$ScriptVersion (Windows) ===" "=== JustinTse257MTR Manager v$ScriptVersion (Windows) ===") -ForegroundColor Cyan
+    if ($Script:ManagerUpdateFailed) {
+        Write-Host (Get-Text "⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新" "⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website.") -ForegroundColor Yellow
+    }
     Write-Host (Get-Text "目前目標資料夾：$curTarget" "Current target folder: $curTarget")
     Write-Host ""
 
@@ -2166,6 +2403,12 @@ while ($true) {
 }
 '@
 Write-Utf8Bom -Path $ManagerPs1 -Content (($ManagerTemplate -replace "`r?`n", "`r`n") + "`r`n")
+
+if ($UpdateManagerOnly) {
+    Update-DesktopShortcutIfNeeded -ManagerPath $ManagerPs1 -MetaPath $MetaFile
+    Write-Host (Get-Text "✅ 桌面管理器已更新至版本 $MANAGER_VERSION。" "✅ Desktop Manager updated to version $MANAGER_VERSION.") -ForegroundColor Green
+    return
+}
 
 $BatContent = @"
 @echo off

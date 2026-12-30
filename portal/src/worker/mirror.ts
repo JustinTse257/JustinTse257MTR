@@ -6,7 +6,8 @@ const ALLOWED_RAW_ROOT_FILES = new Set([
   "unsup.ini",
   "install-mac.sh",
   "install-win.ps1",
-  "install-linux.sh"
+  "install-linux.sh",
+  "manager-version.txt"
 ]);
 
 const ALLOWED_RAW_DIR_PREFIXES = ["mods/", "config/", "resourcepacks/"];
@@ -155,7 +156,7 @@ export async function handleMirrorRequest(request: Request, env: Env): Promise<R
       if (upstream.status >= 300 && upstream.status < 400) {
         return mirrorError("Unexpected upstream redirect", 502);
       }
-      const cacheControl = safePath.endsWith(".toml") || safePath.endsWith(".sh") || safePath.endsWith(".ps1")
+      const cacheControl = safePath.endsWith(".toml") || safePath.endsWith(".sh") || safePath.endsWith(".ps1") || safePath === "manager-version.txt"
         ? "public, max-age=60"
         : "public, max-age=300";
       return buildProxiedResponse(upstream, cacheControl, "application/octet-stream");

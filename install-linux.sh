@@ -3,10 +3,21 @@ set -euo pipefail
 
 # === JustinTse257MTR Linux Installer (v1.8.0) ===
 SCRIPT_VERSION="1.8.0"
+MANAGER_VERSION="2026.12.30-1"
 MIRROR_PRIMARY="${JTMTR_MIRROR_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw}"
 MIRROR_BACKUP="${JTMTR_MIRROR_BACKUP:-https://justintse257mtr-server-web.pages.dev/mirror/raw}"
 REPORT_PRIMARY="${JTMTR_REPORT_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/api/installer-report}"
 REPORT_BACKUP="${JTMTR_REPORT_BACKUP:-https://justintse257mtr-server-web.pages.dev/api/installer-report}"
+
+UPDATE_MANAGER_ONLY=0
+if [ "${JTMTR_UPDATE_MANAGER_ONLY:-0}" = "1" ]; then
+  UPDATE_MANAGER_ONLY=1
+fi
+for _arg in "$@"; do
+  case "$_arg" in
+    --update-manager-only) UPDATE_MANAGER_ONLY=1 ;;
+  esac
+done
 
 if [ "$(uname -s 2>/dev/null || echo unknown)" != "Linux" ]; then
   echo "This script is for Linux only. Use install-win.ps1 on Windows or install-mac.sh on macOS."
@@ -77,6 +88,30 @@ LANG_CODE="zh"
 select_language_step0() {
   if [ "${JTMTR_LANG:-}" = "en" ] || [ "${JTMTR_LANG:-}" = "zh" ]; then
     LANG_CODE="$JTMTR_LANG"
+    return 0
+  fi
+  if [ "$UPDATE_MANAGER_ONLY" -eq 1 ]; then
+    if [ -f "$META_FILE" ]; then
+      local saved_lang=""
+      if [ "$HAS_PYTHON3" -eq 1 ]; then
+        saved_lang="$(python3 - "$META_FILE" << 'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], "r", encoding="utf-8-sig"))
+    print(d.get("lang", ""))
+except Exception:
+    pass
+PY
+)"
+      elif [ "$HAS_JQ" -eq 1 ]; then
+        saved_lang="$(jq -r '.lang // empty' "$META_FILE" 2>/dev/null || true)"
+      fi
+      if [ "$saved_lang" = "en" ]; then
+        LANG_CODE="en"
+        return 0
+      fi
+    fi
+    LANG_CODE="zh"
     return 0
   fi
   if ! is_interactive; then
@@ -1803,6 +1838,7 @@ PY
 }
 
 # === Main Flow ===
+if [ "$UPDATE_MANAGER_ONLY" -ne 1 ]; then
 check_running_launchers
 detect_hardware_specs
 detect_flavor_dialog_geom
@@ -2055,13 +2091,17 @@ elif [ "$HAS_JQ" -eq 1 ]; then
     '{kind:$kind,key:$key,name:$name,targetDir:$targetDir,ram:$ram,lang:$lang,launcherId:$lid,configPath:$cfg,desktopShortcutPath:$sp,mode:$mode,scriptVersion:"1.8.0"}' \
     > "$META_FILE"
 fi
+fi
 
 # === Write Bilingual Desktop Manager (manager.sh) ===
-cat << 'MANAGER_EOF' > "$MANAGER_SCRIPT"
+mkdir -p "$INST_DIR"
+TMP_MANAGER_SCRIPT="${MANAGER_SCRIPT}.tmp.$$"
+cat << 'MANAGER_EOF' > "$TMP_MANAGER_SCRIPT"
 #!/bin/bash
 set -u
 
 SCRIPT_VERSION="1.8.0"
+MANAGER_VERSION="2026.12.30-1"
 MIRROR_PRIMARY="${JTMTR_MIRROR_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw}"
 MIRROR_BACKUP="${JTMTR_MIRROR_BACKUP:-https://justintse257mtr-server-web.pages.dev/mirror/raw}"
 MC_DIR="$HOME/.minecraft"
@@ -2850,17 +2890,128 @@ invoke_main_installer() {
 
   if [ "$irc" -eq 0 ] && [ -x "$MANAGER_SELF" ]; then
     # Seamless in-window reload of the updated manager script (re-acquires lock cleanly)
-    exec env JTMTR_LANG="$LANG_CODE" bash "$MANAGER_SELF"
+    exec env JTMTR_MANAGER_RELOADED=1 JTMTR_LANG="$LANG_CODE" bash "$MANAGER_SELF"
   fi
   acquire_lock
   return "$irc"
 }
+
+# === Silent Manager Self-Update Check (2.5s timeout, syntax+marker verified, reload at most once) ===
+normalize_manager_version() {
+  local raw="$1"
+  raw="${raw//$'\r'/}"
+  while [ "${raw%$'\n'}" != "$raw" ]; do
+    raw="${raw%$'\n'}"
+  done
+  if [ -z "$raw" ] || [ "${#raw}" -gt 32 ]; then
+    return 1
+  fi
+  case "$raw" in
+    *$'\n'*) return 1 ;;
+  esac
+  local ver_re='^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$'
+  if [[ "$raw" =~ $ver_re ]]; then
+    printf '%s' "$raw"
+    return 0
+  fi
+  return 1
+}
+
+fetch_remote_manager_version() {
+  local base raw parsed tried=""
+  for base in "$MIRROR_PRIMARY" "$MIRROR_BACKUP"; do
+    [ -n "$base" ] || continue
+    [ "$base" = "$tried" ] && continue
+    tried="$base"
+    raw="$(curl -fsSL --connect-timeout 2.5 --max-time 2.5 "${base}/manager-version.txt" 2>/dev/null || true)"
+    if parsed="$(normalize_manager_version "$raw")"; then
+      printf '%s' "$parsed"
+      return 0
+    fi
+  done
+  return 1
+}
+
+validate_downloaded_installer() {
+  local file_path="$1"
+  [ -s "$file_path" ] || return 1
+  local first_line=""
+  IFS= read -r first_line < "$file_path" || return 1
+  first_line="${first_line//$'\r'/}"
+  case "$first_line" in
+    "#!/bin/bash"*) ;;
+    *) return 1 ;;
+  esac
+  grep -q 'JTMTR_UPDATE_MANAGER_ONLY' "$file_path" 2>/dev/null || return 1
+  grep -q 'MANAGER_VERSION=' "$file_path" 2>/dev/null || return 1
+  bash -n "$file_path" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+MANAGER_UPDATE_FAILED=0
+
+check_and_self_update_manager() {
+  if [ "${JTMTR_MANAGER_RELOADED:-0}" = "1" ]; then
+    return 0
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    return 0
+  fi
+  local remote_ver=""
+  if ! remote_ver="$(fetch_remote_manager_version)"; then
+    return 0
+  fi
+  if [ "$remote_ver" = "$MANAGER_VERSION" ]; then
+    return 0
+  fi
+
+  echo "$(t "🔄 發現桌面管理器新版（${MANAGER_VERSION} → ${remote_ver}），正在自動更新..." "🔄 New Desktop Manager version found (${MANAGER_VERSION} -> ${remote_ver}), updating automatically...")"
+
+  local tmp_installer
+  tmp_installer="$(mktemp)"
+  local validated=0 base tried=""
+  for base in "$MIRROR_PRIMARY" "$MIRROR_BACKUP"; do
+    [ -n "$base" ] || continue
+    [ "$base" = "$tried" ] && continue
+    tried="$base"
+    if curl -fsSL --connect-timeout 5 --max-time 15 "${base}/install-linux.sh" -o "$tmp_installer" 2>/dev/null && validate_downloaded_installer "$tmp_installer"; then
+      validated=1
+      break
+    fi
+  done
+
+  if [ "$validated" -ne 1 ]; then
+    rm -f "$tmp_installer" 2>/dev/null || true
+    MANAGER_UPDATE_FAILED=1
+    return 0
+  fi
+
+  # Release lock BEFORE invoking updater so child never collides with parent lock
+  release_lock
+  local urc=0
+  JTMTR_UPDATE_MANAGER_ONLY=1 JTMTR_LANG="$LANG_CODE" bash "$tmp_installer" --update-manager-only || urc=$?
+  rm -f "$tmp_installer" 2>/dev/null || true
+
+  if [ "$urc" -eq 0 ] && [ -x "$MANAGER_SELF" ]; then
+    echo "$(t "✅ 桌面管理器已更新至 ${remote_ver}，正在重新載入..." "✅ Desktop Manager updated to ${remote_ver}, reloading...")"
+    exec env JTMTR_MANAGER_RELOADED=1 JTMTR_LANG="$LANG_CODE" bash "$MANAGER_SELF"
+  fi
+
+  acquire_lock
+  MANAGER_UPDATE_FAILED=1
+  return 0
+}
+
+check_and_self_update_manager || true
 
 # === Manager Main Loop ===
 while true; do
   CUR_TARGET="$(get_current_target)"
   echo ""
   echo "$(t "=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} (Linux) ===" "=== JustinTse257MTR Manager v${SCRIPT_VERSION} (Linux) ===")"
+  if [ "$MANAGER_UPDATE_FAILED" -eq 1 ]; then
+    printf '\033[33m%s\033[0m\n' "$(t '⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新' '⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website.')"
+  fi
   echo "$(t "目前目標資料夾：${CUR_TARGET}" "Current target folder: ${CUR_TARGET}")"
   echo ""
 
@@ -2909,7 +3060,13 @@ while true; do
   fi
 done
 MANAGER_EOF
-chmod +x "$MANAGER_SCRIPT"
+chmod +x "$TMP_MANAGER_SCRIPT"
+mv -f "$TMP_MANAGER_SCRIPT" "$MANAGER_SCRIPT"
+
+if [ "$UPDATE_MANAGER_ONLY" -eq 1 ]; then
+  echo "$(t "✅ 桌面管理器已更新至版本 ${MANAGER_VERSION}。" "✅ Desktop Manager updated to version ${MANAGER_VERSION}.")"
+  exit 0
+fi
 
 # Write desktop & application menu shortcuts (+ GNOME gio trust)
 SHORTCUT_BODY="[Desktop Entry]

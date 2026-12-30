@@ -2,6 +2,7 @@ README.md
 install-mac.sh
 install-linux.sh
 install-win.ps1
+manager-version.txt
 .github/**
 .agents/**
 **/.gitkeep

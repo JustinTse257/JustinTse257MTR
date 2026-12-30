@@ -13,14 +13,18 @@ on:
       - "install-mac.sh"
       - "install-linux.sh"
       - "install-win.ps1"
+      - "manager-version.txt"
+      - "portal/src/worker/mirror.ts"
       - ".github/workflows/test-installers.yml"
   pull_request:
     paths:
       - "install-mac.sh"
       - "install-linux.sh"
       - "install-win.ps1"
+      - "manager-version.txt"
       - "portal/src/worker/index.ts"
       - "portal/src/worker/github.ts"
+      - "portal/src/worker/mirror.ts"
       - ".github/workflows/test-installers.yml"
   workflow_dispatch:
 
@@ -59,6 +63,55 @@ jobs:
             exit 1
           fi
           echo "✅ shellcheck, bash -n, and macOS zero-python3 checks passed"
+
+      - name: Verify manager-version.txt parity across all installers & .packwizignore
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import re, pathlib
+
+          ver_raw = pathlib.Path("manager-version.txt").read_text(encoding="utf-8")
+          lines = ver_raw.replace("\r", "").rstrip("\n").split("\n")
+          assert len(lines) == 1, f"manager-version.txt must be a single line, got {lines!r}"
+          expected = lines[0]
+          assert re.match(r"^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$", expected), f"Invalid version format: {expected!r}"
+
+          ignore_lines = [l.strip() for l in pathlib.Path(".packwizignore").read_text(encoding="utf-8").splitlines() if l.strip()]
+          assert "manager-version.txt" in ignore_lines, "manager-version.txt missing from .packwizignore"
+
+          win = pathlib.Path("install-win.ps1").read_text(encoding="utf-8")
+          mac = pathlib.Path("install-mac.sh").read_text(encoding="utf-8")
+          lin = pathlib.Path("install-linux.sh").read_text(encoding="utf-8")
+
+          first_fn = re.search(r"^function\s+", win, re.M)
+          assert first_fn, "install-win.ps1 missing function definitions"
+          win_top = win[:first_fn.start()]
+          assert win_top.startswith("#Requires -Version 5.1"), "install-win.ps1 header altered"
+          assert not re.search(r"^\s*param\s*\(", win_top, re.M), "install-win.ps1 must not add top-level param()"
+
+          win_mgr = re.search(r"(?s)\$ManagerTemplate = @'\r?\n(.*?)\r?\n'@", win).group(1)
+          mac_mgr = re.search(r"(?ms)^cat << 'MANAGER_EOF'[^\n]*\n(.*?)\nMANAGER_EOF$", mac).group(1)
+          lin_mgr = re.search(r"(?ms)^cat << 'MANAGER_EOF'[^\n]*\n(.*?)\nMANAGER_EOF$", lin).group(1)
+
+          zh_notice = "⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新"
+          en_notice = "⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website."
+          for mgr_name, mgr_body in [("win", win_mgr), ("mac", mac_mgr), ("linux", lin_mgr)]:
+              assert zh_notice in mgr_body, f"Missing zh fallback notice in {mgr_name} manager"
+              assert en_notice in mgr_body, f"Missing en fallback notice in {mgr_name} manager"
+
+          checks = [
+              ("install-win.ps1", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win, re.M)),
+              ("embedded win manager.ps1", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win_mgr, re.M)),
+              ("install-mac.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', mac, re.M)),
+              ("embedded mac manager.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', mac_mgr, re.M)),
+              ("install-linux.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', lin, re.M)),
+              ("embedded linux manager.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', lin_mgr, re.M)),
+          ]
+          for label, m in checks:
+              assert m and m.group(1) == expected, f"MANAGER_VERSION mismatch in {label}: got {m.group(1) if m else None!r}, expected {expected!r}"
+          print(f"✅ All 6 MANAGER_VERSION constants match manager-version.txt ({expected}) and .packwizignore is updated")
+          PY
 
       - name: Run PSScriptAnalyzer on install-win.ps1 & embedded manager.ps1
         shell: pwsh
@@ -265,7 +318,7 @@ jobs:
 
           # 2. Test [L] language toggle renames Desktop shortcut (管理器 -> Manager)
           printf 'L\nq\n' | env -i HOME="$FAKE_HOME" USER="${USER:-runner}" TMPDIR="$RUNNER_TEMP" \
-            PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$INST_DIR/manager.sh"
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" JTMTR_MANAGER_RELOADED=1 /bin/bash "$INST_DIR/manager.sh"
           test ! -e "$FAKE_HOME/Desktop/JustinTse257MTR 管理器.command"
           test -x "$FAKE_HOME/Desktop/JustinTse257MTR Manager.command"
           echo "✅ macOS [L] bilingual shortcut rename verified"
@@ -296,7 +349,7 @@ jobs:
 
           # Answer: U -> UNINSTALL -> 1 (keep manager) -> q
           printf 'U\nUNINSTALL\n1\nq\n' | env -i HOME="$FAKE_HOME" USER="${USER:-runner}" TMPDIR="$RUNNER_TEMP" \
-            PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$INST_DIR/manager.sh"
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" JTMTR_MANAGER_RELOADED=1 /bin/bash "$INST_DIR/manager.sh"
 
           test ! -e "$INST_DIR/mods/pack-sodium.jar"
           test ! -e "$INST_DIR/unsup.jar"
@@ -310,6 +363,161 @@ jobs:
           test -f "$MC_DIR/instances/outside-secret.txt"
           test -x "$INST_DIR/manager.sh"
           echo "✅ macOS [U] Safe Uninstall 4-layer guardrails verified"
+
+      - name: Verify macOS manager-only update & auto self-update + reload + offline/HTML fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import http.server, json, os, pathlib, socketserver, subprocess, tempfile, threading
+
+          repo = pathlib.Path.cwd()
+          expected_ver = (repo / "manager-version.txt").read_text(encoding="utf-8").strip()
+          new_ver = "2099.01.01-9"
+          mac_src = (repo / "install-mac.sh").read_text(encoding="utf-8")
+          bumped_src = (
+              mac_src.replace(f'MANAGER_VERSION="{expected_ver}"', f'MANAGER_VERSION="{new_ver}"')
+              .replace(
+                  '=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} (macOS) ===',
+                  '=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} [UPGRADED-2099] (macOS) ===',
+              )
+          )
+
+          with tempfile.TemporaryDirectory(prefix="jtmtr-mac-su-") as home:
+              mc_dir = pathlib.Path(home) / "Library" / "Application Support" / "minecraft"
+              inst_dir = mc_dir / "instances" / "JustinTse257MTR"
+              inst_dir.mkdir(parents=True, exist_ok=True)
+              mgr = inst_dir / "manager.sh"
+
+              sentinels = {
+                  mc_dir / "launcher_profiles.json": '{"profiles":{"vanilla":{"javaArgs":"-Xmx2G"}}}\n',
+                  inst_dir / "options.txt": "lang:zh_hk\nfov:0.7\n",
+                  inst_dir / "servers.dat": "KEEP_ME",
+                  inst_dir / "unsup.ini": "version=1\nsource=https://example.invalid/pack.toml\n",
+                  inst_dir / "last_target.txt": f"{inst_dir}\n",
+                  inst_dir / "last_target_meta.json": json.dumps({"kind": "standalone", "targetDir": str(inst_dir), "lang": "zh"}) + "\n",
+              }
+              for p, content in sentinels.items():
+                  p.write_text(content, encoding="utf-8")
+
+              def assert_sentinels():
+                  for p, content in sentinels.items():
+                      assert p.read_text(encoding="utf-8") == content, f"Sentinel modified: {p}"
+
+              base_env = {
+                  "HOME": home,
+                  "USER": os.environ.get("USER", "runner"),
+                  "TMPDIR": home,
+                  "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+              }
+
+              # 1. JTMTR_UPDATE_MANAGER_ONLY=1 & --update-manager-only
+              mgr.write_text("#!/bin/bash\necho OLD\n", encoding="utf-8")
+              r1 = subprocess.run(["/bin/bash", str(repo / "install-mac.sh")], input="", text=True, capture_output=True, env={**base_env, "JTMTR_UPDATE_MANAGER_ONLY": "1"})
+              assert r1.returncode == 0, r1.stderr
+              assert "[1] 繁體中文" not in r1.stdout
+              assert os.access(mgr, os.X_OK)
+              assert "check_and_self_update_manager" in mgr.read_text(encoding="utf-8")
+              assert_sentinels()
+
+              mgr.write_text("#!/bin/bash\necho OLD2\n", encoding="utf-8")
+              r2 = subprocess.run(["/bin/bash", str(repo / "install-mac.sh"), "--update-manager-only"], input="", text=True, capture_output=True, env=base_env)
+              assert r2.returncode == 0, r2.stderr
+              assert os.access(mgr, os.X_OK)
+              assert "check_and_self_update_manager" in mgr.read_text(encoding="utf-8")
+              assert_sentinels()
+
+              state = {"mode": "upgrade", "ver_hits": 0, "inst_hits": 0}
+
+              class Handler(http.server.BaseHTTPRequestHandler):
+                  def log_message(self, *args): pass
+                  def do_GET(self):
+                      if self.path == "/manager-version.txt":
+                          state["ver_hits"] += 1
+                          if state["mode"] == "html":
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/html")
+                              self.end_headers()
+                              self.wfile.write(b"<!DOCTYPE html><html>502 Bad Gateway</html>")
+                          else:
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/plain")
+                              self.end_headers()
+                              self.wfile.write(f"{new_ver}\n".encode("utf-8"))
+                      elif self.path == "/install-mac.sh":
+                          state["inst_hits"] += 1
+                          if state["mode"] == "download_500":
+                              self.send_response(500)
+                              self.end_headers()
+                              return
+                          self.send_response(200)
+                          self.send_header("Content-Type", "text/plain; charset=utf-8")
+                          self.end_headers()
+                          if state["mode"] == "corrupt":
+                              self.wfile.write(b"#!/bin/bash\n# JTMTR_UPDATE_MANAGER_ONLY MANAGER_VERSION=bad\nif [ ; then\n")
+                          elif state["mode"] == "exec_fail":
+                              self.wfile.write(b"#!/bin/bash\n# JTMTR_UPDATE_MANAGER_ONLY\nMANAGER_VERSION=\"2099.01.01-9\"\nexit 1\n")
+                          else:
+                              self.wfile.write(bumped_src.encode("utf-8"))
+                      else:
+                          self.send_response(404)
+                          self.end_headers()
+
+              zh_notice = "⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新"
+              en_notice = "⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website."
+              httpd = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+              port = httpd.server_address[1]
+              t = threading.Thread(target=httpd.serve_forever, daemon=True)
+              t.start()
+              mirror = f"http://127.0.0.1:{port}"
+              try:
+                  # 2. JTMTR_MANAGER_RELOADED=1 skips remote check
+                  r_skip = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror, "JTMTR_MANAGER_RELOADED": "1"})
+                  assert r_skip.returncode == 0 and state["ver_hits"] == 0 and "JustinTse257MTR 管理器" in r_skip.stdout
+                  assert zh_notice not in r_skip.stdout
+
+                  # 3. HTML error page silently skipped (zero failure notice)
+                  state["mode"] = "html"
+                  r_html = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_html.returncode == 0 and state["ver_hits"] == 1 and state["inst_hits"] == 0 and "JustinTse257MTR 管理器" in r_html.stdout
+                  assert zh_notice not in r_html.stdout and en_notice not in r_html.stdout
+
+                  # 4. Offline mirror silently skipped (zero failure notice)
+                  r_off = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": "http://127.0.0.1:1", "JTMTR_MIRROR_BACKUP": "http://127.0.0.1:1"})
+                  assert r_off.returncode == 0 and "JustinTse257MTR 管理器" in r_off.stdout
+                  assert zh_notice not in r_off.stdout and en_notice not in r_off.stdout
+
+                  # 5a. Post-detection download 500 -> enters menu with yellow zh non-blocking notice
+                  state.update(mode="download_500", ver_hits=0, inst_hits=0)
+                  r_500 = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_500.returncode == 0 and state["inst_hits"] == 1 and f"\033[33m{zh_notice}\033[0m" in r_500.stdout
+
+                  # 5b. Corrupt installer blocked by bash -n -> local untouched, enters menu with yellow en notice
+                  state.update(mode="corrupt", ver_hits=0, inst_hits=0)
+                  before = mgr.read_text(encoding="utf-8")
+                  r_bad = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_LANG": "en", "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_bad.returncode == 0 and state["inst_hits"] == 1 and mgr.read_text(encoding="utf-8") == before
+                  assert f"\033[33m{en_notice}\033[0m" in r_bad.stdout
+
+                  # 5c. Installer exec failure (exit 1) -> enters menu with yellow zh notice
+                  state.update(mode="exec_fail", ver_hits=0, inst_hits=0)
+                  r_ex = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_ex.returncode == 0 and state["inst_hits"] == 1 and f"\033[33m{zh_notice}\033[0m" in r_ex.stdout
+
+                  # 6. Valid upgrade -> updates & reloads in-place exactly once
+                  state.update(mode="upgrade", ver_hits=0, inst_hits=0)
+                  r_up = subprocess.run(["/bin/bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_up.returncode == 0, r_up.stderr
+                  assert state["ver_hits"] == 1 and state["inst_hits"] == 1, f"Unexpected hits: {state}"
+                  assert "[UPGRADED-2099]" in r_up.stdout
+                  assert zh_notice not in r_up.stdout
+                  assert f'MANAGER_VERSION="{new_ver}"' in mgr.read_text(encoding="utf-8")
+                  assert_sentinels()
+              finally:
+                  httpd.shutdown()
+                  httpd.server_close()
+          print("✅ macOS manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
+          PY
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: bash
@@ -476,7 +684,7 @@ jobs:
             }
           }
           EOF
-          printf 'L\nU\nUNINSTALL\n1\nq\n' | HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" bash "$INST_DIR/manager.sh"
+          printf 'L\nU\nUNINSTALL\n1\nq\n' | HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" JTMTR_MANAGER_RELOADED=1 bash "$INST_DIR/manager.sh"
           test -x "$FAKE_HOME/桌面/JustinTse257MTR Manager.desktop"
           test ! -e "$FLATPAK_INST/.minecraft/mods/pack-a.jar"
           test -f "$FLATPAK_INST/.minecraft/mods/user-personal.jar"
@@ -484,6 +692,154 @@ jobs:
           test -f "$FLATPAK_INST/instance.cfg"
           ! grep -q -- '-javaagent:unsup.jar' "$FLATPAK_INST/instance.cfg"
           echo "✅ Linux [L] rename & [U] Safe Uninstall guardrails verified"
+
+      - name: Verify Linux manager-only update & auto self-update + reload + offline/HTML fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import http.server, json, os, pathlib, socketserver, subprocess, tempfile, threading
+
+          repo = pathlib.Path.cwd()
+          expected_ver = (repo / "manager-version.txt").read_text(encoding="utf-8").strip()
+          new_ver = "2099.01.01-9"
+          lin_src = (repo / "install-linux.sh").read_text(encoding="utf-8")
+          bumped_src = (
+              lin_src.replace(f'MANAGER_VERSION="{expected_ver}"', f'MANAGER_VERSION="{new_ver}"')
+              .replace(
+                  '=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} (Linux) ===',
+                  '=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} [UPGRADED-2099] (Linux) ===',
+              )
+          )
+
+          with tempfile.TemporaryDirectory(prefix="jtmtr-lin-su-") as home:
+              mc_dir = pathlib.Path(home) / ".minecraft"
+              inst_dir = mc_dir / "instances" / "JustinTse257MTR"
+              inst_dir.mkdir(parents=True, exist_ok=True)
+              mgr = inst_dir / "manager.sh"
+
+              sentinels = {
+                  mc_dir / "launcher_profiles.json": '{"profiles":{"vanilla":{"javaArgs":"-Xmx2G"}}}\n',
+                  inst_dir / "options.txt": "lang:zh_hk\nfov:0.7\n",
+                  inst_dir / "servers.dat": "KEEP_ME",
+                  inst_dir / "unsup.ini": "version=1\nsource=https://example.invalid/pack.toml\n",
+                  inst_dir / "last_target.txt": f"{inst_dir}\n",
+                  inst_dir / "last_target_meta.json": json.dumps({"kind": "standalone", "targetDir": str(inst_dir), "lang": "zh"}) + "\n",
+              }
+              for p, content in sentinels.items():
+                  p.write_text(content, encoding="utf-8")
+
+              def assert_sentinels():
+                  for p, content in sentinels.items():
+                      assert p.read_text(encoding="utf-8") == content, f"Sentinel modified: {p}"
+
+              base_env = {
+                  "HOME": home,
+                  "USER": os.environ.get("USER", "runner"),
+                  "TMPDIR": home,
+                  "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+              }
+
+              # 1. JTMTR_UPDATE_MANAGER_ONLY=1 & --update-manager-only
+              mgr.write_text("#!/bin/bash\necho OLD\n", encoding="utf-8")
+              r1 = subprocess.run(["bash", str(repo / "install-linux.sh")], input="", text=True, capture_output=True, env={**base_env, "JTMTR_UPDATE_MANAGER_ONLY": "1"})
+              assert r1.returncode == 0, r1.stderr
+              assert "[1] 繁體中文" not in r1.stdout
+              assert os.access(mgr, os.X_OK)
+              assert "check_and_self_update_manager" in mgr.read_text(encoding="utf-8")
+              assert_sentinels()
+
+              mgr.write_text("#!/bin/bash\necho OLD2\n", encoding="utf-8")
+              r2 = subprocess.run(["bash", str(repo / "install-linux.sh"), "--update-manager-only"], input="", text=True, capture_output=True, env=base_env)
+              assert r2.returncode == 0, r2.stderr
+              assert os.access(mgr, os.X_OK)
+              assert "check_and_self_update_manager" in mgr.read_text(encoding="utf-8")
+              assert_sentinels()
+
+              state = {"mode": "upgrade", "ver_hits": 0, "inst_hits": 0}
+
+              class Handler(http.server.BaseHTTPRequestHandler):
+                  def log_message(self, *args): pass
+                  def do_GET(self):
+                      if self.path == "/manager-version.txt":
+                          state["ver_hits"] += 1
+                          if state["mode"] == "html":
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/html")
+                              self.end_headers()
+                              self.wfile.write(b"<!DOCTYPE html><html>502 Bad Gateway</html>")
+                          else:
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/plain")
+                              self.end_headers()
+                              self.wfile.write(f"{new_ver}\n".encode("utf-8"))
+                      elif self.path == "/install-linux.sh":
+                          state["inst_hits"] += 1
+                          if state["mode"] == "download_500":
+                              self.send_response(500)
+                              self.end_headers()
+                              return
+                          self.send_response(200)
+                          self.send_header("Content-Type", "text/plain; charset=utf-8")
+                          self.end_headers()
+                          if state["mode"] == "corrupt":
+                              self.wfile.write(b"#!/bin/bash\n# JTMTR_UPDATE_MANAGER_ONLY MANAGER_VERSION=bad\nif [ ; then\n")
+                          elif state["mode"] == "exec_fail":
+                              self.wfile.write(b"#!/bin/bash\n# JTMTR_UPDATE_MANAGER_ONLY\nMANAGER_VERSION=\"2099.01.01-9\"\nexit 1\n")
+                          else:
+                              self.wfile.write(bumped_src.encode("utf-8"))
+                      else:
+                          self.send_response(404)
+                          self.end_headers()
+
+              zh_notice = "⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新"
+              en_notice = "⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website."
+              httpd = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+              port = httpd.server_address[1]
+              t = threading.Thread(target=httpd.serve_forever, daemon=True)
+              t.start()
+              mirror = f"http://127.0.0.1:{port}"
+              try:
+                  r_skip = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror, "JTMTR_MANAGER_RELOADED": "1"})
+                  assert r_skip.returncode == 0 and state["ver_hits"] == 0 and "JustinTse257MTR 管理器" in r_skip.stdout
+                  assert zh_notice not in r_skip.stdout
+
+                  state["mode"] = "html"
+                  r_html = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_html.returncode == 0 and state["ver_hits"] == 1 and state["inst_hits"] == 0 and "JustinTse257MTR 管理器" in r_html.stdout
+                  assert zh_notice not in r_html.stdout and en_notice not in r_html.stdout
+
+                  r_off = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": "http://127.0.0.1:1", "JTMTR_MIRROR_BACKUP": "http://127.0.0.1:1"})
+                  assert r_off.returncode == 0 and "JustinTse257MTR 管理器" in r_off.stdout
+                  assert zh_notice not in r_off.stdout and en_notice not in r_off.stdout
+
+                  state.update(mode="download_500", ver_hits=0, inst_hits=0)
+                  r_500 = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_500.returncode == 0 and state["inst_hits"] == 1 and f"\033[33m{zh_notice}\033[0m" in r_500.stdout
+
+                  state.update(mode="corrupt", ver_hits=0, inst_hits=0)
+                  before = mgr.read_text(encoding="utf-8")
+                  r_bad = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_LANG": "en", "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_bad.returncode == 0 and state["inst_hits"] == 1 and mgr.read_text(encoding="utf-8") == before
+                  assert f"\033[33m{en_notice}\033[0m" in r_bad.stdout
+
+                  state.update(mode="exec_fail", ver_hits=0, inst_hits=0)
+                  r_ex = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_ex.returncode == 0 and state["inst_hits"] == 1 and f"\033[33m{zh_notice}\033[0m" in r_ex.stdout
+
+                  state.update(mode="upgrade", ver_hits=0, inst_hits=0)
+                  r_up = subprocess.run(["bash", str(mgr)], input="q\n", text=True, capture_output=True, env={**base_env, "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_up.returncode == 0, r_up.stderr
+                  assert state["ver_hits"] == 1 and state["inst_hits"] == 1, f"Unexpected hits: {state}"
+                  assert "[UPGRADED-2099]" in r_up.stdout
+                  assert zh_notice not in r_up.stdout
+                  assert f'MANAGER_VERSION="{new_ver}"' in mgr.read_text(encoding="utf-8")
+                  assert_sentinels()
+              finally:
+                  httpd.shutdown()
+                  httpd.server_close()
+          print("✅ Linux manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
+          PY
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: bash
@@ -713,6 +1069,7 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path $InstDir ".unsup-state.json"), $MaliciousState, $Utf8NoBom)
 
           # Run manager.ps1 under PS 5.1: L (toggle language) -> U -> UNINSTALL -> 1 (keep manager) -> q
+          $env:JTMTR_MANAGER_RELOADED = "1"
           $answers = "L`nU`nUNINSTALL`n1`nq`n"
           $answers | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstDir "manager.ps1")
           if ($LASTEXITCODE -ne 0) { throw "manager.ps1 failed with exit code $LASTEXITCODE" }
@@ -732,6 +1089,198 @@ jobs:
             if (-not (Test-Path -LiteralPath $keep)) { throw "Protected file missing after Safe Uninstall: $keep" }
           }
           Write-Host "✅ Windows [L] rename & [U] Safe Uninstall 4-layer guardrails verified"
+
+      - name: Verify Windows manager-only update & auto self-update + reload + offline/HTML fallback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python - << 'PY'
+          import http.server, json, os, pathlib, socketserver, subprocess, tempfile, threading
+
+          repo = pathlib.Path.cwd()
+          expected_ver = (repo / "manager-version.txt").read_text(encoding="utf-8").strip()
+          new_ver = "2099.01.01-9"
+          win_src = (repo / "install-win.ps1").read_text(encoding="utf-8")
+          bumped_src = (
+              win_src.replace(f'$MANAGER_VERSION = "{expected_ver}"', f'$MANAGER_VERSION = "{new_ver}"')
+              .replace(
+                  '=== JustinTse257MTR 管理器 v$ScriptVersion (Windows) ===',
+                  '=== JustinTse257MTR 管理器 v$ScriptVersion [UPGRADED-2099] (Windows) ===',
+              )
+          )
+
+          with tempfile.TemporaryDirectory(prefix="jtmtr-win-su-") as tmp_root:
+              root = pathlib.Path(tmp_root)
+              fake_appdata = root / "appdata"
+              fake_profile = root / "profile"
+              desktop_dir = fake_profile / "Desktop"
+              mc_dir = fake_appdata / ".minecraft"
+              inst_dir = mc_dir / "instances" / "JustinTse257MTR"
+              inst_dir.mkdir(parents=True, exist_ok=True)
+              desktop_dir.mkdir(parents=True, exist_ok=True)
+
+              mgr = inst_dir / "manager.ps1"
+              bat = desktop_dir / "JustinTse257MTR 管理器.bat"
+              # Pre-populate an outdated .bat with UTF-8 BOM to verify conditional cleanup
+              bat.write_bytes(b"\xef\xbb\xbf@echo off\r\necho OUTDATED\r\n")
+
+              sentinels = {
+                  mc_dir / "launcher_profiles.json": '{"profiles":{"vanilla":{"javaArgs":"-Xmx2G"}}}\n',
+                  inst_dir / "options.txt": "lang:zh_hk\nfov:0.7\n",
+                  inst_dir / "servers.dat": "KEEP_ME",
+                  inst_dir / "unsup.ini": "version=1\nsource=https://example.invalid/pack.toml\n",
+                  inst_dir / "last_target.txt": f"{inst_dir}\r\n",
+                  inst_dir / "last_target_meta.json": json.dumps({
+                      "kind": "standalone",
+                      "targetDir": str(inst_dir),
+                      "lang": "zh",
+                      "desktopShortcutPath": str(bat),
+                  }) + "\n",
+              }
+              for p, content in sentinels.items():
+                  p.write_text(content, encoding="utf-8")
+
+              def assert_sentinels():
+                  for p, content in sentinels.items():
+                      assert p.read_text(encoding="utf-8") == content, f"Sentinel modified: {p}"
+
+              base_env = os.environ.copy()
+              base_env["APPDATA"] = str(fake_appdata)
+              base_env["USERPROFILE"] = str(fake_profile)
+              base_env.pop("JTMTR_MANAGER_RELOADED", None)
+              base_env.pop("JTMTR_UPDATE_MANAGER_ONLY", None)
+              base_env.pop("CI", None)
+
+              # 1. JTMTR_UPDATE_MANAGER_ONLY=1 updates manager.ps1 (UTF-8 BOM) & outdated .bat (no BOM), no prompts, untouched game files
+              mgr.write_text("# OLD_MANAGER\r\n", encoding="utf-8")
+              r1 = subprocess.run(
+                  ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(repo / "install-win.ps1")],
+                  input="",
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+                  capture_output=True,
+                  env={**base_env, "JTMTR_UPDATE_MANAGER_ONLY": "1"},
+              )
+              assert r1.returncode == 0, f"r1 failed: {r1.stdout}\n{r1.stderr}"
+              assert "[1] 繁體中文" not in r1.stdout
+              mgr_bytes = mgr.read_bytes()
+              assert mgr_bytes.startswith(b"\xef\xbb\xbf"), "manager.ps1 must have UTF-8 BOM"
+              assert "Invoke-ManagerSelfUpdateCheck" in mgr.read_text(encoding="utf-8-sig")
+              bat_bytes = bat.read_bytes()
+              assert not bat_bytes.startswith(b"\xef\xbb\xbf"), "Desktop .bat must not have UTF-8 BOM"
+              assert str(mgr) in bat_bytes.decode("utf-8")
+              assert_sentinels()
+
+              state = {"mode": "upgrade", "ver_hits": 0, "inst_hits": 0}
+
+              class Handler(http.server.BaseHTTPRequestHandler):
+                  def log_message(self, *args): pass
+                  def do_GET(self):
+                      if self.path == "/manager-version.txt":
+                          state["ver_hits"] += 1
+                          if state["mode"] == "html":
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/html; charset=utf-8")
+                              self.end_headers()
+                              self.wfile.write(b"<!DOCTYPE html><html>502 Bad Gateway</html>")
+                          else:
+                              self.send_response(200)
+                              self.send_header("Content-Type", "text/plain; charset=utf-8")
+                              self.end_headers()
+                              self.wfile.write(f"{new_ver}\n".encode("utf-8"))
+                      elif self.path == "/install-win.ps1":
+                          state["inst_hits"] += 1
+                          if state["mode"] == "download_500":
+                              self.send_response(500)
+                              self.end_headers()
+                              return
+                          self.send_response(200)
+                          self.send_header("Content-Type", "text/plain; charset=utf-8")
+                          self.end_headers()
+                          if state["mode"] == "corrupt":
+                              self.wfile.write(b"# JTMTR_UPDATE_MANAGER_ONLY MANAGER_VERSION\nfunction Broken { if (\n")
+                          elif state["mode"] == "exec_fail":
+                              self.wfile.write(b"# JTMTR_UPDATE_MANAGER_ONLY\n$MANAGER_VERSION = '2099.01.01-9'\nexit 1\n")
+                          else:
+                              self.wfile.write(bumped_src.encode("utf-8"))
+                      else:
+                          self.send_response(404)
+                          self.end_headers()
+
+              zh_notice = "⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新"
+              en_notice = "⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website."
+              httpd = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+              port = httpd.server_address[1]
+              t = threading.Thread(target=httpd.serve_forever, daemon=True)
+              t.start()
+              mirror = f"http://127.0.0.1:{port}"
+              try:
+                  def run_mgr(extra_env):
+                      return subprocess.run(
+                          ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(mgr)],
+                          input="q\n",
+                          text=True,
+                          encoding="utf-8",
+                          errors="replace",
+                          capture_output=True,
+                          env={**base_env, **extra_env},
+                      )
+
+                  # 2. JTMTR_MANAGER_RELOADED=1 skips remote check completely
+                  r_skip = run_mgr({"JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror, "JTMTR_MANAGER_RELOADED": "1"})
+                  assert r_skip.returncode == 0, f"r_skip failed: {r_skip.stdout}\n{r_skip.stderr}"
+                  assert state["ver_hits"] == 0 and "JustinTse257MTR" in r_skip.stdout
+                  assert zh_notice not in r_skip.stdout
+
+                  # 3. HTML error page silently skipped (zero failure notice)
+                  state["mode"] = "html"
+                  r_html = run_mgr({"JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_html.returncode == 0, f"r_html failed: {r_html.stdout}\n{r_html.stderr}"
+                  assert state["ver_hits"] == 1 and state["inst_hits"] == 0 and "JustinTse257MTR" in r_html.stdout
+                  assert zh_notice not in r_html.stdout and en_notice not in r_html.stdout
+
+                  # 4. Offline mirror silently skipped (zero failure notice)
+                  r_off = run_mgr({"JTMTR_MIRROR_PRIMARY": "http://127.0.0.1:1", "JTMTR_MIRROR_BACKUP": "http://127.0.0.1:1"})
+                  assert r_off.returncode == 0, f"r_off failed: {r_off.stdout}\n{r_off.stderr}"
+                  assert "JustinTse257MTR" in r_off.stdout
+                  assert zh_notice not in r_off.stdout and en_notice not in r_off.stdout
+
+                  # 5a. Download 500 after version detected -> enters menu with zh non-blocking notice
+                  state.update(mode="download_500", ver_hits=0, inst_hits=0)
+                  r_500 = run_mgr({"JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_500.returncode == 0, f"r_500 failed: {r_500.stdout}\n{r_500.stderr}"
+                  assert state["inst_hits"] == 1 and zh_notice in r_500.stdout
+
+                  # 5b. Corrupt installer blocked by PowerShell Parser -> local untouched, enters menu with en notice
+                  state.update(mode="corrupt", ver_hits=0, inst_hits=0)
+                  before = mgr.read_bytes()
+                  r_bad = run_mgr({"JTMTR_LANG": "en", "JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_bad.returncode == 0, f"r_bad failed: {r_bad.stdout}\n{r_bad.stderr}"
+                  assert state["inst_hits"] == 1 and mgr.read_bytes() == before
+                  assert en_notice in r_bad.stdout
+
+                  # 5c. Installer exec failure (exit 1) -> enters menu with zh non-blocking notice
+                  state.update(mode="exec_fail", ver_hits=0, inst_hits=0)
+                  r_ex = run_mgr({"JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_ex.returncode == 0, f"r_ex failed: {r_ex.stdout}\n{r_ex.stderr}"
+                  assert state["inst_hits"] == 1 and zh_notice in r_ex.stdout
+
+                  # 6. Valid upgrade -> updates & reloads in-place exactly once (releases Mutex cleanly)
+                  state.update(mode="upgrade", ver_hits=0, inst_hits=0)
+                  r_up = run_mgr({"JTMTR_MIRROR_PRIMARY": mirror, "JTMTR_MIRROR_BACKUP": mirror})
+                  assert r_up.returncode == 0, f"r_up failed: {r_up.stdout}\n{r_up.stderr}"
+                  assert state["ver_hits"] == 1 and state["inst_hits"] == 1, f"Unexpected hits: {state}"
+                  assert "[UPGRADED-2099]" in r_up.stdout, f"Missing upgraded banner in stdout: {r_up.stdout}"
+                  assert zh_notice not in r_up.stdout
+                  assert mgr.read_bytes().startswith(b"\xef\xbb\xbf"), "Updated manager.ps1 must retain UTF-8 BOM"
+                  assert f'$MANAGER_VERSION = "{new_ver}"' in mgr.read_text(encoding="utf-8-sig")
+                  assert_sentinels()
+              finally:
+                  httpd.shutdown()
+                  httpd.server_close()
+          print("✅ Windows manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
+          PY
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: pwsh
