@@ -80,7 +80,9 @@ jobs:
           ignore_lines = [l.strip() for l in pathlib.Path(".packwizignore").read_text(encoding="utf-8").splitlines() if l.strip()]
           assert "manager-version.txt" in ignore_lines, "manager-version.txt missing from .packwizignore"
 
-          win = pathlib.Path("install-win.ps1").read_text(encoding="utf-8")
+          win_bytes = pathlib.Path("install-win.ps1").read_bytes()
+          assert win_bytes.startswith(b"\xef\xbb\xbf"), "install-win.ps1 must retain UTF-8 BOM for PowerShell 5.1"
+          win = win_bytes.decode("utf-8-sig")
           mac = pathlib.Path("install-mac.sh").read_text(encoding="utf-8")
           lin = pathlib.Path("install-linux.sh").read_text(encoding="utf-8")
 
@@ -1094,13 +1096,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python - << 'PY'
+          $PyScript = @'
           import http.server, json, os, pathlib, socketserver, subprocess, tempfile, threading
 
           repo = pathlib.Path.cwd()
           expected_ver = (repo / "manager-version.txt").read_text(encoding="utf-8").strip()
           new_ver = "2099.01.01-9"
-          win_src = (repo / "install-win.ps1").read_text(encoding="utf-8")
+          win_src = (repo / "install-win.ps1").read_text(encoding="utf-8-sig")
           bumped_src = (
               win_src.replace(f'$MANAGER_VERSION = "{expected_ver}"', f'$MANAGER_VERSION = "{new_ver}"')
               .replace(
@@ -1280,7 +1282,11 @@ jobs:
                   httpd.shutdown()
                   httpd.server_close()
           print("✅ Windows manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
-          PY
+          '@
+          $PyPath = Join-Path $env:RUNNER_TEMP "win_selfupdate_test.py"
+          [System.IO.File]::WriteAllText($PyPath, $PyScript, (New-Object System.Text.UTF8Encoding($false)))
+          & python $PyPath
+          if ($LASTEXITCODE -ne 0) { throw "Windows self-update E2E test failed with exit code $LASTEXITCODE" }
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: pwsh

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 
 $ErrorActionPreference = "Stop"
 
@@ -1314,7 +1314,7 @@ function Invoke-OptInClipboardCopy {
     }
 }
 
-function Update-DesktopShortcutIfNeeded {
+function Write-DesktopShortcutIfNeeded {
     param(
         [Parameter(Mandatory = $true)][string]$ManagerPath,
         [Parameter(Mandatory = $true)][string]$MetaPath
@@ -2405,7 +2405,7 @@ while ($true) {
 Write-Utf8Bom -Path $ManagerPs1 -Content (($ManagerTemplate -replace "`r?`n", "`r`n") + "`r`n")
 
 if ($UpdateManagerOnly) {
-    Update-DesktopShortcutIfNeeded -ManagerPath $ManagerPs1 -MetaPath $MetaFile
+    Write-DesktopShortcutIfNeeded -ManagerPath $ManagerPs1 -MetaPath $MetaFile
     Write-Host (Get-Text "✅ 桌面管理器已更新至版本 $MANAGER_VERSION。" "✅ Desktop Manager updated to version $MANAGER_VERSION.") -ForegroundColor Green
     return
 }

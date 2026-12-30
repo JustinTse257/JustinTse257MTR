@@ -134,7 +134,9 @@ describe("desktop manager auto self-update guardrails", () => {
       .filter(Boolean);
     expect(ignoreEntries).toContain("manager-version.txt");
 
-    const winSrc = fs.readFileSync(path.join(REPO_ROOT, "install-win.ps1"), "utf8");
+    const winRaw = fs.readFileSync(path.join(REPO_ROOT, "install-win.ps1"), "utf8");
+    expect(winRaw.charCodeAt(0), "install-win.ps1 must retain UTF-8 BOM for PS 5.1").toBe(0xfeff);
+    const winSrc = winRaw.slice(1);
     const macSrc = fs.readFileSync(path.join(REPO_ROOT, "install-mac.sh"), "utf8");
     const linuxSrc = fs.readFileSync(path.join(REPO_ROOT, "install-linux.sh"), "utf8");
 
