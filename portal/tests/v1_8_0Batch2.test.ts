@@ -14,11 +14,9 @@ import { buildOrderedDisplayEntries } from "../src/worker/visibility";
 import type { Env } from "../src/worker/types";
 import type { PackModItem } from "../src/shared/types";
 
-const fsModId = "node:fs";
-const { readFileSync } = (await import(/* @vite-ignore */ fsModId)) as {
-  readFileSync: (p: URL | string, enc: string) => string;
-};
-const stylesSource = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+import { readPortalCss } from "./helpers/readPortalCss";
+
+const stylesSource = readPortalCss();
 
 class MemoryKV {
   store = new Map<string, string>();

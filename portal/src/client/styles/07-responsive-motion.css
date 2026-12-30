@@ -1,0 +1,461 @@
+/* Tablet & Mobile Responsive (360px - 900px) */
+@media (max-width: 900px) {
+  .suggest-layout,
+  .admin-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .queue-sidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Clean 2-row Header on mobile */
+  .topbar-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem 0.5rem;
+  }
+
+  .topbar-row-primary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .topbar-right {
+    grid-column: auto;
+    grid-row: auto;
+    justify-self: auto;
+  }
+
+  .brand {
+    grid-column: auto;
+    grid-row: auto;
+    gap: 0.5rem;
+  }
+
+  .brand-logo {
+    height: 28px;
+  }
+
+  .brand-title {
+    font-size: 0.94rem;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .hide-mobile {
+    display: none;
+  }
+
+  .show-mobile {
+    display: inline;
+  }
+
+  .user-pill-name {
+    max-width: 68px;
+  }
+
+  /* Compact single-row nav strip: 2 columns by default, 3 columns when admin signed in */
+  .main-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-self: stretch;
+    gap: 0.35rem;
+    width: 100%;
+    padding-top: 0.35rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .main-nav.has-admin-tab {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .nav-btn {
+    padding: 0.38rem 0.4rem;
+    font-size: 0.82rem;
+    border-radius: 8px;
+  }
+
+  .container {
+    margin: 0.85rem auto 2rem;
+    padding: 0 0.75rem;
+  }
+
+  .card {
+    padding: 0.9rem;
+    border-radius: 12px;
+  }
+
+  .faq-card {
+    padding: 0;
+  }
+
+  .faq-summary {
+    padding: 0.85rem 0.95rem;
+  }
+
+  .faq-list {
+    padding: 0.75rem 0.9rem 0.95rem;
+  }
+
+  .hero-title {
+    font-size: 1.18rem;
+  }
+
+  .hero-subtitle {
+    font-size: 0.86rem;
+  }
+
+  /* Tight 3-column version cards on mobile (3.2.2-hotfix-1 stays fully readable) */
+  .version-specs {
+    max-width: none;
+    gap: 0.38rem;
+  }
+
+  .spec-box {
+    padding: 0.42rem 0.44rem;
+  }
+
+  .spec-label {
+    font-size: 0.64rem;
+  }
+
+  .spec-box strong {
+    font-size: clamp(0.72rem, 3.1vw, 0.85rem);
+  }
+
+  .install-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .profile-avatar-editor {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  /* Pack inventory 2-column full-width segmented tabs (never clipped!) */
+  .pack-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pack-tablist {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .pack-tablist .tab-btn {
+    width: 100%;
+    padding: 0.48rem 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .pack-toolbar-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  .pack-search-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .inventory-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Suggestion type & Auth 3-column mobile segmented bar */
+  .seg-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .seg-3 .seg-btn {
+    padding: 0.42rem 0.3rem;
+    font-size: 0.77rem;
+    text-align: center;
+  }
+
+  .board-toolbar-actions {
+    width: 100%;
+  }
+
+  .board-toolbar-actions .input-sm {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* Narrow Portrait Mobile (< 560px): keep Header right side ultra-clean ([EN] + circular avatar only) */
+@media (max-width: 560px) {
+  .user-pill {
+    padding: 0.12rem;
+    gap: 0;
+    background: transparent;
+    border-color: rgba(255, 255, 255, 0.32);
+  }
+
+  .user-pill-text {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 0.96rem;
+  }
+}
+
+
+@media (max-width: 720px) {
+  .two-col-grid,
+  .launcher-account-split,
+  .launcher-grid,
+  .vis-skel-grid-2,
+  .vis-skel-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .vis-admin-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vis-exception-actions {
+    width: 100%;
+  }
+
+  .vis-exception-actions .btn {
+    flex: 1;
+  }
+}
+
+
+
+@media (max-width: 720px) {
+  .vis-batch-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .poll-comment-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (max-width: 720px) {
+  .field-grid-3,
+  .cat-manager-row,
+  .cat-manager-add {
+    grid-template-columns: 1fr;
+  }
+
+  .batch-row-controls .input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* v1.6.3: Unified narrow-screen server IP layout (ZH & EN identical), pinned notices & item highlights */
+@media (max-width: 520px) {
+  .server-addr-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .server-addr-row .server-addr-value-wrap {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .server-addr-row > .btn,
+  .server-addr-row > button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 720px) {
+  .add-tablist {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    margin: 0.65rem -0.9rem 0;
+    padding: 0 0.2rem;
+    overflow-x: visible;
+  }
+
+  .add-tab-btn {
+    justify-content: center;
+    padding: 0.68rem 0.22rem;
+    font-size: clamp(0.74rem, 3.2vw, 0.84rem);
+    gap: 0.26rem;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .add-tab-btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+}
+
+/* 8. Visibility Panel: @container Lock Shell Grid (Mobile 2 / Tablet 4 / Desktop 6), 2x2 Role Pills & Sticky Save Bar */
+.vis-lock-shell-grid {
+  container: vis-lock-grid / inline-size;
+  min-height: 220px;
+}
+
+@container vis-lock-grid (max-width: 559px) {
+  .vis-skel-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .vis-skel-grid-3 > .vis-skel-block:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@container vis-lock-grid (min-width: 560px) and (max-width: 899px) {
+  .vis-skel-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vis-skel-grid-3 > .vis-skel-block:nth-child(n + 5) {
+    display: none;
+  }
+}
+
+@container vis-lock-grid (min-width: 900px) {
+  .vis-skel-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* 10. Unified Site-Wide Button & Touch Feedback Polish */
+button,
+a,
+summary,
+.btn,
+.nav-btn,
+.btn-lang,
+.lang-toggle,
+.user-pill,
+.user-pill-btn,
+.account-menu-item,
+.account-dropdown-item,
+.view-as-trigger,
+.view-as-option,
+.tab-btn,
+.seg-btn,
+.filter-pill,
+.vis-pill-tab,
+.chip-btn,
+.scheme-a-ctrl-btn,
+.modal-close,
+.btn-icon,
+.footer-version-btn,
+.footer-share-btn,
+.btn-link-inline {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.btn:active:not(:disabled),
+.nav-btn:active:not(:disabled),
+.btn-lang:active:not(:disabled),
+.lang-toggle:active:not(:disabled),
+.user-pill:active:not(:disabled),
+.user-pill-btn:active:not(:disabled),
+.account-menu-item:active:not(:disabled),
+.account-dropdown-item:active:not(:disabled),
+.view-as-trigger:active:not(:disabled),
+.view-as-option:active:not(:disabled),
+.tab-btn:active:not(:disabled),
+.seg-btn:active:not(:disabled),
+.filter-pill:active:not(:disabled),
+.vis-pill-tab:active:not(:disabled),
+.chip-btn:active:not(:disabled),
+.scheme-a-ctrl-btn:active:not(:disabled),
+.modal-close:active:not(:disabled),
+.btn-icon:active:not(:disabled),
+.footer-version-btn:active:not(:disabled),
+.footer-share-btn:active:not(:disabled),
+.btn-link-inline:active:not(:disabled),
+summary:active:not(:disabled) {
+  transform: scale(0.97);
+  transition: transform 90ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled),
+  .nav-btn:active:not(:disabled),
+  .btn-lang:active:not(:disabled),
+  .lang-toggle:active:not(:disabled),
+  .user-pill:active:not(:disabled),
+  .user-pill-btn:active:not(:disabled),
+  .account-menu-item:active:not(:disabled),
+  .account-dropdown-item:active:not(:disabled),
+  .view-as-trigger:active:not(:disabled),
+  .view-as-option:active:not(:disabled),
+  .tab-btn:active:not(:disabled),
+  .seg-btn:active:not(:disabled),
+  .filter-pill:active:not(:disabled),
+  .vis-pill-tab:active:not(:disabled),
+  .chip-btn:active:not(:disabled),
+  .scheme-a-ctrl-btn:active:not(:disabled),
+  .modal-close:active:not(:disabled),
+  .btn-icon:active:not(:disabled),
+  .footer-version-btn:active:not(:disabled),
+  .footer-share-btn:active:not(:disabled),
+  .btn-link-inline:active:not(:disabled),
+  summary:active:not(:disabled) {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (hover: none) {
+  .btn:hover,
+  .tab-btn:hover,
+  .seg-btn:hover,
+  .filter-pill:hover,
+  .vis-pill-tab:hover,
+  .scheme-a-ctrl-btn:hover,
+  .text-link:hover {
+    text-decoration: none;
+  }
+
+  .btn-primary:active:not(:disabled) {
+    filter: brightness(0.92);
+  }
+
+  .btn-secondary:active:not(:disabled),
+  .btn-ghost:active:not(:disabled),
+  .tab-btn:active:not(:disabled),
+  .filter-pill:active:not(:disabled) {
+    background: #e2ecf7;
+  }
+}
+

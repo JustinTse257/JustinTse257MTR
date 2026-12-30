@@ -1,0 +1,708 @@
+/* Toolbars & Tabs */
+.section-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.8rem;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 1.12rem;
+  color: var(--navy);
+}
+
+.section-title-sm {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--navy);
+}
+
+.icon-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.tablist {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.wrap-tabs {
+  flex-wrap: wrap;
+}
+
+.tab-bar-card {
+  padding: 0.65rem 0.8rem;
+}
+
+.tab-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  padding: 0.45rem 0.85rem;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.tab-btn.active {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #ffffff;
+}
+
+.count-pill {
+  background: rgba(16, 32, 51, 0.12);
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.tab-btn.active .count-pill {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Inventory Cards */
+.inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 0.8rem;
+}
+
+.item-card {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 12px;
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.item-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.item-name {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--text);
+  min-width: 0;
+  flex: 1;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.item-meta {
+  margin: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-desc-btn {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  text-align: left;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+  transition: color 0.15s ease;
+}
+
+.item-desc-btn:hover {
+  color: var(--navy);
+}
+
+.item-desc-btn.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  color: var(--text);
+}
+
+.item-card-bottom {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.35rem;
+  min-width: 0;
+}
+
+.item-bottom-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.item-source-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-left: auto;
+  align-self: center;
+}
+
+.badge-optional-mod {
+  background: #e6f7f9;
+  color: #0e7490;
+  border: 1px solid #bae6ed;
+}
+
+.version-tag {
+  background: #edf2f7;
+  color: #475569;
+  padding: 0.16rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.text-link {
+  color: var(--blue);
+  text-decoration: none;
+  font-size: 0.84rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+
+.text-link:hover {
+  text-decoration: underline;
+}
+
+.link-nowrap {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Wide native <dialog> for Launcher Guide Modal */
+dialog.portal-dialog.portal-dialog-wide {
+  width: min(860px, calc(100vw - 1.5rem));
+}
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+/* Launcher Guide Modal */
+.launcher-modal-body {
+  font-size: 0.9rem;
+}
+
+.launcher-onboarding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(11, 60, 93, 0.22);
+  background: linear-gradient(135deg, rgba(11, 60, 93, 0.05), rgba(189, 1, 60, 0.04));
+}
+
+.launcher-section-head,
+.launcher-group-header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--navy);
+}
+
+.launcher-section-head h3,
+.launcher-group-header h3,
+.launcher-universal-card h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.launcher-onboarding-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--text);
+}
+
+.launcher-onboarding-steps code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  padding: 0.08rem 0.35rem;
+  border-radius: 5px;
+  background: rgba(11, 60, 93, 0.08);
+  color: var(--navy);
+}
+
+.launcher-account-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.launcher-account-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.launcher-account-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chip-static {
+  cursor: default;
+  pointer-events: none;
+}
+
+.launcher-search-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.launcher-search-box {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+}
+
+.launcher-search-icon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.launcher-search-input {
+  width: 100%;
+  padding-left: 2.1rem;
+}
+
+.launcher-isolation-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.launcher-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.launcher-guide-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.launcher-guide-name-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.launcher-guide-name {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.launcher-official-link {
+  font-size: 0.78rem;
+}
+
+.badge-ms-account {
+  background: rgba(11, 60, 93, 0.1);
+  color: var(--navy);
+  border: 1px solid rgba(11, 60, 93, 0.22);
+  width: fit-content;
+}
+
+.badge-offline-account {
+  background: rgba(15, 157, 88, 0.12);
+  color: #0b6e3e;
+  border: 1px solid rgba(15, 157, 88, 0.28);
+  width: fit-content;
+}
+
+.launcher-warn-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  color: #92400e;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.launcher-warn-icon {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.launcher-steps-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.launcher-universal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-alt);
+}
+
+.launcher-unsupported-box p {
+  margin: 0.3rem 0 0;
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+/* v1.4.0: Optional mod/resourcepack note on inventory cards */
+.item-option-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #0369a1;
+  background: color-mix(in oklab, #e0f2fe 72%, var(--surface));
+  border: 1px solid color-mix(in oklab, #0369a1 18%, var(--border));
+  border-radius: 8px;
+  padding: 0.35rem 0.55rem;
+  word-break: break-word;
+}
+
+/* v1.5.0: Implicit grid-auto-rows, locked/merged cards, View As banner, unsaved batch bar & official polls */
+.inventory-grid {
+  grid-auto-rows: minmax(auto, 1fr);
+}
+
+.item-card-locked,
+.item-card-locked-merged {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--navy) 28%, var(--border));
+  background: color-mix(in oklab, var(--surface-alt) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.item-card-locked-merged {
+  background: color-mix(in oklab, var(--amber-soft) 28%, var(--surface));
+  border-color: color-mix(in oklab, var(--amber) 45%, var(--border));
+}
+
+.item-locked-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  padding: 0.4rem;
+}
+
+.item-locked-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.item-locked-title {
+  font-size: 0.94rem;
+  color: var(--ink);
+}
+
+.item-locked-msg {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+/* 4. Collapsible Multi-Select Pack Filter Panel & Compact Changelog */
+.pack-filter-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-alt);
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.pack-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.pack-filter-group-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 0.2rem;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.filter-pill.active {
+  background: #e8f1ff;
+  border-color: #93bbfc;
+  color: #1e40af;
+}
+
+/* 5. 28 Launchers Accordion & Collapsible Recommendations */
+.launcher-recommend-details {
+  border: 1px solid #c7dcfe;
+  border-radius: 12px;
+  background: #f4f8ff;
+  overflow: hidden;
+}
+
+.launcher-recommend-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.65rem 0.85rem;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--navy);
+}
+
+.launcher-recommend-summary::-webkit-details-marker {
+  display: none;
+}
+
+.launcher-expand-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #bfd5e8;
+  color: var(--navy);
+}
+
+.launcher-recommend-body {
+  padding: 0 0.85rem 0.85rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+@media (max-width: 640px) {
+  .launcher-recommend-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.launcher-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.launcher-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+}
+
+.launcher-group-header-action {
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.launcher-group-header-action h4 {
+  margin: 0 0 0.18rem;
+}
+
+.launcher-group-header-action .btn {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.launcher-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.launcher-acc-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.launcher-acc-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.56rem 0.78rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.88rem;
+}
+
+.launcher-acc-summary::-webkit-details-marker {
+  display: none;
+}
+
+.launcher-acc-title,
+.launcher-acc-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.launcher-acc-body {
+  padding: 0.65rem 0.85rem 0.8rem;
+  border-top: 1px solid #ebf0f6;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  font-size: 0.84rem;
+}
+
+.badge-launcher-verified {
+  background: #e6f7ef;
+  color: #0f7650;
+  border: 1px solid #b9e8d2;
+}
+
+.badge-launcher-untested {
+  background: #edf2f7;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.badge-launcher-issue {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid rgba(180, 83, 9, 0.3);
+}
+

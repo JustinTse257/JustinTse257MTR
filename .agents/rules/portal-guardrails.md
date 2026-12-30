@@ -29,6 +29,7 @@
 - Topbar above `720px` uses 3-column CSS Grid (`1fr auto 1fr`) so center controls never jump.
 - Avoid vertical stretching on uneven 2-column grids (`align-items: start`).
 - Verify zero horizontal overflow, zero label truncation, and zero redundant double borders at `390px` mobile width.
+- Edit the corresponding domain file under `portal/src/client/styles/0X-*.css` for frontend style changes; keep `portal/src/client/styles.css` as a thin `@import` entrypoint.
 
 ## 6. Safety & Testing Rules
 - Never weaken existing unit, Playwright E2E, or CI tests to make builds pass.

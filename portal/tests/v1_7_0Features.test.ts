@@ -19,7 +19,8 @@ import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel
 import profileModalSource from "../src/client/components/ProfileSettingsModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import suggestionsSource from "../src/client/components/SuggestionsView.tsx?raw";
-const stylesCss = nodeFs.readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+import { readPortalCss } from "./helpers/readPortalCss";
+const stylesCss = readPortalCss();
 import { computeAvatarDrawMetrics } from "../src/client/avatarCrop";
 import {
   inferCategoryForPackItem,

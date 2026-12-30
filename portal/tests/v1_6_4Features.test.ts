@@ -16,11 +16,9 @@ import i18nSource from "../src/client/i18n.ts?raw";
 import { getDict, SAFE_RESOURCE_SITES } from "../src/client/i18n";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 
-const fsModId = "node:fs";
-const { readFileSync } = (await import(/* @vite-ignore */ fsModId)) as {
-  readFileSync: (path: URL, encoding: string) => string;
-};
-const stylesSource = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+import { readPortalCss } from "./helpers/readPortalCss";
+
+const stylesSource = readPortalCss();
 
 const manifest = JSON.parse(manifestRaw) as {
   icons: Array<{ src: string; sizes: string; type: string }>;

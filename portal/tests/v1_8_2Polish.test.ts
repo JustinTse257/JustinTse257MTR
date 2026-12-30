@@ -9,7 +9,8 @@ const { readFileSync } = (await import(/* @vite-ignore */ fsModId)) as {
   readFileSync: (p: URL | string, enc: string) => string;
 };
 const publicHomeRaw = readFileSync(new URL("../src/client/components/PublicHome.tsx", import.meta.url), "utf8");
-const stylesSource = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+import { readPortalCss } from "./helpers/readPortalCss";
+const stylesSource = readPortalCss();
 import { getDict } from "../src/client/i18n";
 import {
   clearAllRamCache,
