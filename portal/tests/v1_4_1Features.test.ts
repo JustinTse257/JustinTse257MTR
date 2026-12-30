@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import swPublicSource from "../public/sw.js?raw";
 import appSource from "../src/client/App.tsx?raw";
-import adminSource from "../src/client/components/AdminDashboard.tsx?raw";
 import draftsPanelSource from "../src/client/components/AdminDraftsPanel.tsx?raw";
 import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import suggestionsSource from "../src/client/components/SuggestionsView.tsx?raw";
@@ -10,6 +9,9 @@ import i18nSource from "../src/client/i18n.ts?raw";
 import { buildVisibilitySummary } from "../src/client/components/AdminVisibilityPanel";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 import type { AdminVisibilityItem, PublicUser, VisibilityRuleRecord } from "../src/shared/types";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
+
+const adminSource = readAdminDashboardSource();
 import { DEFAULT_VISIBILITY_MESSAGES } from "../src/shared/visibilityDefaults";
 import { handleApiRequest } from "../src/worker/index";
 import type { Env } from "../src/worker/types";

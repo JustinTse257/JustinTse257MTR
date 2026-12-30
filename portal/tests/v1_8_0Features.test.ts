@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import { AI_FALLBACK_MODEL, AI_PRIMARY_MODEL, generateBilingualDescription } from "../src/worker/ai";
 import { signHmacHex, verifySessionToken } from "../src/worker/crypto";
 import {
@@ -11,6 +10,9 @@ import {
 import { handleApiRequest, injectDynamicOriginMeta } from "../src/worker/index";
 import { handleMirrorRequest } from "../src/worker/mirror";
 import type { Env } from "../src/worker/types";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
+
+const adminDashboardSource = readAdminDashboardSource();
 
 class MockKV {
   store = new Map<string, string | ArrayBuffer>();

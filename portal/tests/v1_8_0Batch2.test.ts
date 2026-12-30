@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import appSource from "../src/client/App.tsx?raw";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
@@ -14,8 +13,10 @@ import { buildOrderedDisplayEntries } from "../src/worker/visibility";
 import type { Env } from "../src/worker/types";
 import type { PackModItem } from "../src/shared/types";
 
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
 import { readPortalCss } from "./helpers/readPortalCss";
 
+const adminDashboardSource = readAdminDashboardSource();
 const stylesSource = readPortalCss();
 
 class MemoryKV {

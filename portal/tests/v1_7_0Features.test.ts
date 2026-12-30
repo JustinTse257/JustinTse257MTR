@@ -14,12 +14,14 @@ const importExternalAssetYml = nodeFs.readFileSync(
   "utf8"
 );
 import appSource from "../src/client/App.tsx?raw";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import adminVisibilitySource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import profileModalSource from "../src/client/components/ProfileSettingsModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
 import suggestionsSource from "../src/client/components/SuggestionsView.tsx?raw";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
 import { readPortalCss } from "./helpers/readPortalCss";
+
+const adminDashboardSource = readAdminDashboardSource();
 const stylesCss = readPortalCss();
 import { computeAvatarDrawMetrics } from "../src/client/avatarCrop";
 import {

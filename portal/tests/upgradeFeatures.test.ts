@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import appSource from "../src/client/App.tsx?raw";
-import adminSource from "../src/client/components/AdminDashboard.tsx?raw";
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
 import profileModalSource from "../src/client/components/ProfileSettingsModal.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
@@ -9,6 +8,9 @@ import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalCh
 import { handleApiRequest } from "../src/worker/index";
 import { upsertTrashedSuggestion } from "../src/worker/kv";
 import type { Env } from "../src/worker/types";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
+
+const adminSource = readAdminDashboardSource();
 
 class MemoryKV {
   store = new Map<string, string>();

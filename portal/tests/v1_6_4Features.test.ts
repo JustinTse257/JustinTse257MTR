@@ -5,7 +5,6 @@ import routesRaw from "../public/_routes.json?raw";
 import icon512DataUrl from "../public/icon-512.png?inline";
 import manifestRaw from "../public/manifest.webmanifest?raw";
 import appSource from "../src/client/App.tsx?raw";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import draftsSource from "../src/client/components/AdminDraftsPanel.tsx?raw";
 import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import iconsSource from "../src/client/components/Icons.tsx?raw";
@@ -16,8 +15,10 @@ import i18nSource from "../src/client/i18n.ts?raw";
 import { getDict, SAFE_RESOURCE_SITES } from "../src/client/i18n";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
 import { readPortalCss } from "./helpers/readPortalCss";
 
+const adminDashboardSource = readAdminDashboardSource();
 const stylesSource = readPortalCss();
 
 const manifest = JSON.parse(manifestRaw) as {

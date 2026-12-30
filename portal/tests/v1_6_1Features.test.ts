@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import overlaySource from "../src/client/components/VisibilityNoticeOverlay.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
+
+const adminDashboardSource = readAdminDashboardSource();
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 import {
   DEFAULT_MERGED_INSTALL_TERMINAL_EN,

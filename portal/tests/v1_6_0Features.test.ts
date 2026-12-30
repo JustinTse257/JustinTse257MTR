@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import panelSource from "../src/client/components/AdminVisibilityPanel.tsx?raw";
 import publicHomeSource from "../src/client/components/PublicHome.tsx?raw";
+import { readAdminDashboardSource } from "./helpers/readAdminDashboardSource";
+
+const adminDashboardSource = readAdminDashboardSource();
 import {
   analyzeQueueCollisions,
   applyBatchDefaultsToQueue,
