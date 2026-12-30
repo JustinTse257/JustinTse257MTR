@@ -2253,11 +2253,12 @@ function Test-DownloadedInstallerScript {
 }
 
 $Script:ManagerUpdateFailed = $false
+$Script:ManagerNeedsReload = $false
 
 function Invoke-ManagerSelfUpdateCheck {
-    if ($env:JTMTR_MANAGER_RELOADED -eq "1") { return $false }
+    if ($env:JTMTR_MANAGER_RELOADED -eq "1") { return }
     $remoteVer = Get-RemoteManagerVersion
-    if (-not $remoteVer -or $remoteVer -eq $MANAGER_VERSION) { return $false }
+    if (-not $remoteVer -or $remoteVer -eq $MANAGER_VERSION) { return }
 
     Write-Host (Get-Text "🔄 發現桌面管理器新版（$MANAGER_VERSION → $remoteVer），正在自動更新..." "🔄 New Desktop Manager version found ($MANAGER_VERSION -> $remoteVer), updating automatically...") -ForegroundColor Cyan
 
@@ -2300,7 +2301,7 @@ function Invoke-ManagerSelfUpdateCheck {
     if (-not $validated) {
         if (Test-Path -LiteralPath $tmpInstaller) { Remove-Item -LiteralPath $tmpInstaller -Force -ErrorAction SilentlyContinue }
         $Script:ManagerUpdateFailed = $true
-        return $false
+        return
     }
 
     # Release manager mutex BEFORE running updater so child never collides with parent lock
@@ -2312,7 +2313,7 @@ function Invoke-ManagerSelfUpdateCheck {
     $updateOk = $false
     try {
         $psExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell.exe" }
-        & $psExe -NoProfile -ExecutionPolicy Bypass -File $tmpInstaller
+        & $psExe -NoProfile -ExecutionPolicy Bypass -InputFormat None -File $tmpInstaller | Out-Null
         $updateOk = ($LASTEXITCODE -eq 0)
     } catch {
         $null = $_
@@ -2325,6 +2326,17 @@ function Invoke-ManagerSelfUpdateCheck {
 
     if ($updateOk -and (Test-Path -LiteralPath $ManagerSelf -PathType Leaf)) {
         Write-Host (Get-Text "✅ 桌面管理器已更新至 $remoteVer，正在重新載入..." "✅ Desktop Manager updated to $remoteVer, reloading...") -ForegroundColor Green
+        $Script:ManagerNeedsReload = $true
+        return
+    }
+
+    $null = Lock-ManagerInstance
+    $Script:ManagerUpdateFailed = $true
+}
+
+if ($env:JTMTR_MANAGER_RELOADED -ne "1") {
+    Invoke-ManagerSelfUpdateCheck
+    if ($Script:ManagerNeedsReload) {
         $prevReloaded = $env:JTMTR_MANAGER_RELOADED
         $prevLangReload = $env:JTMTR_LANG
         $env:JTMTR_MANAGER_RELOADED = "1"
@@ -2336,16 +2348,8 @@ function Invoke-ManagerSelfUpdateCheck {
             $env:JTMTR_MANAGER_RELOADED = $prevReloaded
             $env:JTMTR_LANG = $prevLangReload
         }
-        return $true
+        return
     }
-
-    $null = Lock-ManagerInstance
-    $Script:ManagerUpdateFailed = $true
-    return $false
-}
-
-if ($env:JTMTR_MANAGER_RELOADED -ne "1") {
-    if (Invoke-ManagerSelfUpdateCheck) { return }
 }
 
 # === Manager Main Loop ===
