@@ -1156,8 +1156,8 @@ export function SuggestionsView({
                         maxLength={140}
                         placeholder={
                           lang === "zh"
-                            ? "例如：啟動器安裝失敗、某功能建議或申請理由..."
-                            : "e.g. Launcher setup issue, feature idea, or application summary..."
+                            ? "例：啟動器問題、建議或申請"
+                            : "e.g. Launcher issue, idea, or request"
                         }
                         required
                       />

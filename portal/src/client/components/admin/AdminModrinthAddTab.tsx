@@ -390,7 +390,7 @@ export function AdminModrinthAddTab({
                     abortAndClearMrFormVersions(true);
                   }
                 }}
-                placeholder={lang === "zh" ? "從上方搜尋結果按「套用」或手動填寫" : "Pick from search above or enter manually"}
+                placeholder={lang === "zh" ? "上方點「套用」或手動填寫" : "Apply from search or enter manually"}
                 maxLength={140}
               />
             </div>

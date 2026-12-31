@@ -252,8 +252,8 @@ export function LauncherGuideModal({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 lang === "zh"
-                  ? "搜尋全部 28 款啟動器（如 Prism、Freesm、SKlauncher、HMCL、PCL2）..."
-                  : "Search all 28 launchers (Prism, Freesm, SKlauncher, HMCL, PCL2)..."
+                  ? "搜尋 28 款啟動器..."
+                  : "Search 28 launchers..."
               }
               aria-label={lang === "zh" ? "搜尋啟動器" : "Search launchers"}
             />

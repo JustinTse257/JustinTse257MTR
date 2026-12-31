@@ -895,7 +895,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await expect(page.locator(".vis-sticky-action-bar")).toContainText("靜默儲存");
 
     // Check custom View As picker: no native <select>, bilingual preset labels, member pills & 5+ local scroll
-    await expect(page.locator(".footer-version-btn")).toHaveText("v1.8.1");
+    await expect(page.locator(".footer-version-btn")).toHaveText("v1.8.2");
     await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
     await expect(page.locator(".account-dropdown select")).toHaveCount(0);
     const viewAsTrigger = page.locator("#view-as-select");
@@ -1348,7 +1348,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await context.close();
   });
 
-  test("v1.8.3: site-wide vertical card spacing audit across Desktop/iPad/Mobile & touch motion/sticky-hover checks", async ({
+  test("v1.8.2: 4-viewport + landscape geometry audit (overflow, card spacing, placeholder truncation, sticky/fixed bars, footer share popover & icon consistency)", async ({
     browser
   }) => {
     const errors: string[] = [];
@@ -1391,46 +1391,60 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       ".panel"
     ].join(", ");
 
+    const allOverflowViolations: string[] = [];
     const allSpacingViolations: string[] = [];
+    const allPlaceholderViolations: string[] = [];
+    const allOverlayViolations: string[] = [];
+    const allEmojiButtonViolations: string[] = [];
 
-    const scanVerticalSpacing = async (page: Page, contextLabel: string) => {
-      const violations = await page.evaluate(
+    const scanPageGeometry = async (page: Page, contextLabel: string) => {
+      const report = await page.evaluate(
         ({ selector, label }) => {
           const MIN_GAP_PX = 8;
+          const overflow: string[] = [];
+          const spacing: string[] = [];
+          const placeholders: string[] = [];
+          const overlays: string[] = [];
+          const emojiButtons: string[] = [];
 
-          // Explicit small whitelist for intentionally tight internal structures:
-          // 1. Elements inside a closed <dialog> or closed <details> body (not rendered)
-          // 2. Fixed-position overlays/bars outside normal flow (e.g. .mobile-queue-bar)
-          // 3. Elements inside an attached tablist header seam (.add-item-tabs-card / [role="tablist"])
+          // 1) Horizontal overflow check (scrollWidth <= innerWidth)
+          const sw = document.documentElement.scrollWidth;
+          const iw = window.innerWidth;
+          if (sw > iw + 1) {
+            overflow.push(`[${label}] horizontal overflow: scrollWidth=${sw} > innerWidth=${iw}`);
+          }
+
+          // 2) Adjacent vertical card spacing >= 8px
           const isWhitelistedPair = (a: Element, b: Element): boolean => {
             if (a.closest('[role="tablist"]') || b.closest('[role="tablist"]')) return true;
-            // When a modal <dialog open> is open, only compare elements within the same dialog layer (avoid backdrop overlap with page cards behind it)
             const aDialog = a.closest("dialog[open]");
             const bDialog = b.closest("dialog[open]");
             if (aDialog !== bDialog) return true;
             return false;
           };
 
-          const isVisibleInFlow = (el: Element): boolean => {
+          const isVisibleElement = (el: Element): boolean => {
             const closedDialog = el.closest("dialog:not([open])");
             if (closedDialog) return false;
             const style = window.getComputedStyle(el);
-            if (
-              style.display === "none" ||
-              style.visibility === "hidden" ||
-              style.opacity === "0" ||
-              style.position === "fixed"
-            ) {
+            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
               return false;
             }
             const rect = el.getBoundingClientRect();
             return rect.width >= 8 && rect.height >= 8;
           };
 
+          const isVisibleInFlow = (el: Element): boolean => {
+            if (!isVisibleElement(el)) return false;
+            const style = window.getComputedStyle(el);
+            return style.position !== "fixed";
+          };
+
           const describeEl = (el: Element): string => {
             const tag = el.tagName.toLowerCase();
+            const idPart = el.id ? `#${el.id}` : "";
             const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 3).join(".") : "";
-            return cls ? `${tag}.${cls}` : tag;
+            return cls ? `${tag}${idPart}.${cls}` : `${tag}${idPart}`;
           };
 
           const nodes = Array.from(document.querySelectorAll(selector)).filter(isVisibleInFlow);
@@ -1442,12 +1456,9 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           const horizOverlap = (a: DOMRect, b: DOMRect) =>
             Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4;
 
-          const found: string[] = [];
           const seen = new Set<string>();
-
           for (let i = 0; i < items.length; i++) {
             const prev = items[i];
-            // Find closest direct vertical neighbor below prev that is NOT ancestor/descendant
             let minGap = Infinity;
             const directBelow: typeof items = [];
 
@@ -1459,7 +1470,6 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
               if (isWhitelistedPair(prev.el, next.el)) continue;
 
               const gap = next.rect.top - prev.rect.bottom;
-              // Consider elements stacked below prev (allow -1px for subpixel border rounding)
               if (gap < -1) continue;
               if (gap < minGap - 0.5) {
                 minGap = gap;
@@ -1472,41 +1482,244 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
             if (minGap < MIN_GAP_PX) {
               for (const next of directBelow) {
-                // If an outer wrapper and its inner card share the exact same boundary, keep reporting clearly
                 const key = `${prev.desc}|${next.desc}|${Math.round(prev.rect.bottom)}|${Math.round(next.rect.top)}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
-                found.push(
+                spacing.push(
                   `[${label}] gap=${minGap.toFixed(2)}px (< ${MIN_GAP_PX}px) between ${prev.desc} (bottom=${prev.rect.bottom.toFixed(1)}) and ${next.desc} (top=${next.rect.top.toFixed(1)})`
                 );
               }
             }
           }
 
-          return found;
+          // 3) Visible <input placeholder> Canvas measureText truncation check
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            const activeDialog = document.querySelector("dialog[open]");
+            const inputRoot = activeDialog || document;
+            const inputs = Array.from(inputRoot.querySelectorAll("input[placeholder]"));
+            for (const rawEl of inputs) {
+              const input = rawEl as HTMLInputElement;
+              const inputType = (input.type || "text").toLowerCase();
+              if (["checkbox", "radio", "hidden", "color", "file", "range", "button", "submit"].includes(inputType)) {
+                continue;
+              }
+              if (!isVisibleElement(input)) continue;
+              const ph = (input.getAttribute("placeholder") || "").trim();
+              if (!ph) continue;
+
+              const cs = window.getComputedStyle(input);
+              const padL = parseFloat(cs.paddingLeft) || 0;
+              const padR = parseFloat(cs.paddingRight) || 0;
+              const inputRect = input.getBoundingClientRect();
+
+              // Account for absolutely positioned sibling icons/buttons overlapping inside the input box
+              let overlayRightPx = 0;
+              const parent = input.parentElement;
+              if (parent) {
+                for (const sib of Array.from(parent.children)) {
+                  if (sib === input || !isVisibleElement(sib)) continue;
+                  const sibCs = window.getComputedStyle(sib);
+                  if (sibCs.position !== "absolute") continue;
+                  const sibRect = sib.getBoundingClientRect();
+                  const overlapX = Math.min(inputRect.right, sibRect.right) - Math.max(inputRect.left, sibRect.left);
+                  const overlapY = Math.min(inputRect.bottom, sibRect.bottom) - Math.max(inputRect.top, sibRect.top);
+                  if (overlapX > 0 && overlapY > 0 && sibRect.left > inputRect.left + inputRect.width / 2) {
+                    overlayRightPx = Math.max(overlayRightPx, inputRect.right - sibRect.left);
+                  }
+                }
+              }
+
+              const availableWidth = input.clientWidth - padL - Math.max(padR, overlayRightPx);
+              const fontStr = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+              ctx.font = fontStr;
+              const measuredWidth = ctx.measureText(ph).width;
+
+              if (measuredWidth > availableWidth + 2) {
+                placeholders.push(
+                  `[${label}] input placeholder truncated on ${describeEl(input)}: measured=${measuredWidth.toFixed(1)}px > available=${availableWidth.toFixed(1)}px ("${ph}")`
+                );
+              }
+            }
+          }
+
+          // 4) Fixed/Sticky bar clearance & z-index checks (when no modal dialog is covering the viewport)
+          if (!document.querySelector("dialog[open]")) {
+            const topbar = document.querySelector(".topbar");
+            if (topbar && isVisibleElement(topbar)) {
+              const topRect = topbar.getBoundingClientRect();
+              const topZ = parseInt(window.getComputedStyle(topbar).zIndex || "0", 10);
+              if (topZ < 40) {
+                overlays.push(`[${label}] .topbar z-index too low (${topZ})`);
+              }
+              const mainEl = document.querySelector("main.container");
+              if (mainEl && window.scrollY === 0) {
+                const firstVisibleChild = Array.from(mainEl.children).find(isVisibleInFlow);
+                if (firstVisibleChild) {
+                  const childRect = firstVisibleChild.getBoundingClientRect();
+                  if (childRect.top < topRect.bottom + 8) {
+                    overlays.push(
+                      `[${label}] topbar overlaps or crowds first main element ${describeEl(firstVisibleChild)} (gap=${(childRect.top - topRect.bottom).toFixed(1)}px)`
+                    );
+                  }
+                }
+              }
+            }
+
+            const visSticky = document.querySelector(".vis-sticky-action-bar");
+            if (visSticky && isVisibleElement(visSticky)) {
+              const stickyRect = visSticky.getBoundingClientRect();
+              const stickyZ = parseInt(window.getComputedStyle(visSticky).zIndex || "0", 10);
+              if (stickyZ < 20) {
+                overlays.push(`[${label}] .vis-sticky-action-bar z-index too low (${stickyZ})`);
+              }
+              const stickyPrev = visSticky.previousElementSibling;
+              if (stickyPrev && isVisibleInFlow(stickyPrev)) {
+                const prevRect = stickyPrev.getBoundingClientRect();
+                const gap = stickyRect.top - prevRect.bottom;
+                if (gap < 8 && gap > -1) {
+                  overlays.push(
+                    `[${label}] .vis-sticky-action-bar too close to previous element ${describeEl(stickyPrev)} (gap=${gap.toFixed(1)}px)`
+                  );
+                }
+              }
+            }
+          }
+
+          // 5) Primary action button emoji check (nav, footer share, install copy, pack/suggestion tabs)
+          const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+          const primaryBtns = document.querySelectorAll(
+            ".main-nav .nav-btn, .footer-share-btn, .cmd-card button, .pack-tablist button, .seg-4 button"
+          );
+          for (const btn of Array.from(primaryBtns)) {
+            if (!isVisibleElement(btn)) continue;
+            const txt = (btn.textContent || "").trim();
+            if (emojiRegex.test(txt)) {
+              emojiButtons.push(`[${label}] primary button contains system emoji: ${describeEl(btn)} -> "${txt}"`);
+            }
+          }
+
+          return { overflow, spacing, placeholders, overlays, emojiButtons };
         },
         { selector: CARD_BLOCK_SELECTOR, label: contextLabel }
       );
 
-      allSpacingViolations.push(...violations);
+      allOverflowViolations.push(...report.overflow);
+      allSpacingViolations.push(...report.spacing);
+      allPlaceholderViolations.push(...report.placeholders);
+      allOverlayViolations.push(...report.overlays);
+      allEmojiButtonViolations.push(...report.emojiButtons);
+    };
+
+    const verifyFooterSharePopover = async (
+      page: Page,
+      vp: { label: string; width: number; height: number }
+    ) => {
+      const isCompact = vp.width <= 640 || vp.height <= 500;
+      const shareBtn = page.locator(".footer-share-btn");
+      await shareBtn.scrollIntoViewIfNeeded();
+      await shareBtn.click();
+
+      const popover = page.locator(".footer-share-popover");
+      await expect(popover, `${vp.label} share popover visible`).toBeVisible();
+
+      const metrics = await page.evaluate(() => {
+        const pop = document.querySelector(".footer-share-popover")!;
+        const popRect = pop.getBoundingClientRect();
+        const popStyle = window.getComputedStyle(pop);
+        const rows = Array.from(pop.querySelectorAll(".footer-share-row")).map((row) => {
+          const rStyle = window.getComputedStyle(row);
+          const metaRect = row.querySelector(".footer-share-meta")!.getBoundingClientRect();
+          const actRect = row.querySelector(".footer-share-actions")!.getBoundingClientRect();
+          const domainEl = row.querySelector(".footer-share-domain")!;
+          const descEl = row.querySelector(".footer-share-desc")!;
+          return {
+            display: rStyle.display,
+            bg: rStyle.backgroundColor,
+            metaRight: metaRect.right,
+            actionsLeft: actRect.left,
+            domainVisible: window.getComputedStyle(domainEl).display !== "none",
+            domainText: (domainEl.textContent || "").trim(),
+            descVisible: window.getComputedStyle(descEl).display !== "none",
+            descText: (descEl.textContent || "").trim()
+          };
+        });
+        const sepMeta = document.querySelector(".footer-sep-meta");
+        const mainGroup = document.querySelector(".footer-group-main");
+        const lastMainChildClass = mainGroup?.lastElementChild?.className || "";
+        return {
+          left: popRect.left,
+          right: popRect.right,
+          top: popRect.top,
+          bottom: popRect.bottom,
+          position: popStyle.position,
+          innerWidth: window.innerWidth,
+          contentWidth: document.body.getBoundingClientRect().width,
+          innerHeight: window.innerHeight,
+          rows,
+          sepMetaDisplay: sepMeta ? window.getComputedStyle(sepMeta).display : "none",
+          lastMainChildClass
+        };
+      });
+
+      // Completely inside viewport
+      expect(metrics.left, `${vp.label} share popover left >= 0`).toBeGreaterThanOrEqual(0);
+      expect(metrics.top, `${vp.label} share popover top >= 0`).toBeGreaterThanOrEqual(0);
+      expect(metrics.right, `${vp.label} share popover right <= contentWidth`).toBeLessThanOrEqual(
+        metrics.contentWidth + 1
+      );
+      expect(metrics.bottom, `${vp.label} share popover bottom <= innerHeight`).toBeLessThanOrEqual(
+        metrics.innerHeight + 1
+      );
+
+      // Two card rows with horizontal meta + actions alignment
+      expect(metrics.rows).toHaveLength(2);
+      for (const r of metrics.rows) {
+        expect(r.display).toBe("flex");
+        expect(r.bg).not.toBe("rgba(0, 0, 0, 0)");
+        expect(r.actionsLeft, `${vp.label} share row actions right of meta`).toBeGreaterThanOrEqual(r.metaRight - 1);
+      }
+
+      if (isCompact) {
+        expect(metrics.position, `${vp.label} mobile/landscape popover fixed`).toBe("fixed");
+        const rightMargin = metrics.contentWidth - metrics.right;
+        expect(
+          Math.abs(metrics.left - rightMargin),
+          `${vp.label} mobile/landscape popover centered horizontally (left=${metrics.left}, right=${metrics.right}, contentWidth=${metrics.contentWidth}, innerWidth=${metrics.innerWidth})`
+        ).toBeLessThanOrEqual(2);
+        expect(metrics.rows[0].domainVisible).toBe(false);
+        expect(metrics.rows[0].descVisible).toBe(true);
+        expect(metrics.rows[0].descText).toBe("日常首選 · 支援內地直連");
+        expect(metrics.rows[1].domainVisible).toBe(false);
+        expect(metrics.rows[1].descVisible).toBe(true);
+        expect(metrics.rows[1].descText).toBe("主網址無法連線時使用");
+      } else {
+        expect(metrics.rows[0].domainVisible).toBe(true);
+        expect(metrics.rows[0].domainText).toBe("justintse257mtr-server-web.jt257.is-a.dev");
+        expect(metrics.rows[0].descVisible).toBe(false);
+        expect(metrics.rows[1].domainVisible).toBe(true);
+        expect(metrics.rows[1].domainText).toBe("justintse257mtr-server-web.pages.dev");
+        expect(metrics.rows[1].descVisible).toBe(false);
+      }
+
+      if (vp.width <= 640) {
+        expect(metrics.sepMetaDisplay, `${vp.label} hides meta separator dot on narrow screens`).toBe("none");
+        expect(metrics.lastMainChildClass).toContain("footer-share-wrap");
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(popover).toHaveCount(0);
     };
 
     const viewports = [
       {
-        label: "Desktop 1280x800",
-        width: 1280,
-        height: 800,
-        hasTouch: false,
-        userAgent:
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-      },
-      {
-        label: "iPad 1024x768",
-        width: 1024,
-        height: 768,
+        label: "Android 360x780",
+        width: 360,
+        height: 780,
         hasTouch: true,
         userAgent:
-          "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+          "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
       },
       {
         label: "Mobile 390x844",
@@ -1515,6 +1728,22 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         hasTouch: true,
         userAgent:
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      {
+        label: "Tablet 768x1024",
+        width: 768,
+        height: 1024,
+        hasTouch: true,
+        userAgent:
+          "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      {
+        label: "Desktop 1280x800",
+        width: 1280,
+        height: 800,
+        hasTouch: false,
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
       }
     ];
 
@@ -1545,20 +1774,24 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       });
       expect(launcherGap, `${vp.label} .launcher-entry-card gap below OS cards`).toBeGreaterThanOrEqual(12);
 
+      // Footer share popover check on all 4 primary viewports
+      await verifyFooterSharePopover(page, vp);
+      await page.evaluate(() => window.scrollTo(0, 0));
+
       // 1) Home (Mods tab + expanded filter panel + Resource Packs tab + Launcher Guide Modal)
-      await scanVerticalSpacing(page, `${vp.label} Home (Mods)`);
+      await scanPageGeometry(page, `${vp.label} Home (Mods)`);
       const filterToggle = page.locator(".pack-toolbar-actions button").first();
       if (await filterToggle.isVisible()) {
         await filterToggle.click();
-        await scanVerticalSpacing(page, `${vp.label} Home (Filters Open)`);
+        await scanPageGeometry(page, `${vp.label} Home (Filters Open)`);
         await filterToggle.click();
       }
       await page.locator(".pack-tablist button").nth(1).click();
-      await scanVerticalSpacing(page, `${vp.label} Home (Resource Packs)`);
+      await scanPageGeometry(page, `${vp.label} Home (Resource Packs)`);
 
       await page.locator(".launcher-entry-card").getByRole("button").click();
       await page.waitForSelector("dialog.portal-dialog[open]");
-      await scanVerticalSpacing(page, `${vp.label} Launcher Guide Modal`);
+      await scanPageGeometry(page, `${vp.label} Launcher Guide Modal`);
       await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
 
       // 2) Suggestions Board (all 4 tabs)
@@ -1566,18 +1799,18 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       await page.waitForSelector(".suggest-layout");
       for (let i = 0; i < 4; i++) {
         await page.locator(".seg-4 button").nth(i).click();
-        await scanVerticalSpacing(page, `${vp.label} Suggestions Tab ${i + 1}`);
+        await scanPageGeometry(page, `${vp.label} Suggestions Tab ${i + 1}`);
       }
 
-      // 3) Admin Dashboard (all main tabs + Add sub-tabs)
+      // 3) Admin Dashboard (all main tabs + Add sub-tabs + mobile sticky queue bar check)
       await page.locator(".main-nav button").nth(2).click();
       await page.waitForSelector(".admin-layout");
-      await scanVerticalSpacing(page, `${vp.label} Admin Members`);
+      await scanPageGeometry(page, `${vp.label} Admin Members`);
 
       await page.getByRole("tab", { name: /新增模組／資源包/ }).click();
       for (const tabId of ["#add-tab-modrinth", "#add-tab-upload", "#add-tab-external"]) {
         await page.locator(tabId).click();
-        await scanVerticalSpacing(page, `${vp.label} Admin ${tabId}`);
+        await scanPageGeometry(page, `${vp.label} Admin ${tabId}`);
       }
 
       for (const tabPattern of [/整合包項目管理/, /草稿區/, /建議審核|審核建議/, /伺服器連線/, /頁面可見度/, /操作紀錄/]) {
@@ -1585,13 +1818,46 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         if (await tabBtn.isVisible()) {
           await tabBtn.click();
           await page.waitForTimeout(100);
-          await scanVerticalSpacing(page, `${vp.label} Admin ${tabPattern.source}`);
+          await scanPageGeometry(page, `${vp.label} Admin ${tabPattern.source}`);
+
+          // On mobile/tablet where .mobile-queue-bar is active, trigger 1 queued item and verify sticky clearance
+          if (tabPattern.source === "整合包項目管理" && vp.width <= 768) {
+            const firstSummary = page.locator(".vis-accordion-card summary").first();
+            if (await firstSummary.isVisible()) {
+              await firstSummary.click();
+              const removeBtn = page.getByRole("button", { name: "移除" }).first();
+              if (await removeBtn.isVisible()) {
+                await removeBtn.click();
+                const queueBar = page.locator(".mobile-queue-bar");
+                await expect(queueBar).toBeVisible();
+                const barCheck = await page.evaluate(() => {
+                  const bar = document.querySelector(".mobile-queue-bar")!;
+                  const barRect = bar.getBoundingClientRect();
+                  const barZ = parseInt(window.getComputedStyle(bar).zIndex || "0", 10);
+                  const footer = document.querySelector(".site-footer");
+                  const footerPadBottom = footer ? parseFloat(window.getComputedStyle(footer).paddingBottom) || 0 : 0;
+                  return {
+                    inViewport: barRect.left >= 0 && barRect.right <= window.innerWidth + 1 && barRect.bottom <= window.innerHeight + 1,
+                    zIndex: barZ,
+                    height: barRect.height,
+                    footerPadBottom
+                  };
+                });
+                expect(barCheck.inViewport, `${vp.label} .mobile-queue-bar inside viewport`).toBe(true);
+                expect(barCheck.zIndex, `${vp.label} .mobile-queue-bar z-index`).toBeGreaterThanOrEqual(40);
+                // Clear queued item so subsequent checks stay clean
+                const clearBtn = queueBar.getByRole("button", { name: /清空/ });
+                if (await clearBtn.isVisible()) {
+                  await clearBtn.click();
+                }
+              }
+            }
+          }
         }
       }
 
       // Touch & motion checks on Mobile 390x844
-      if (vp.label.startsWith("Mobile")) {
-        // Verify base transition on .nav-btn and .btn includes both transform and background-color (never only in :active)
+      if (vp.label === "Mobile 390x844") {
         const transitions = await page.evaluate(() => {
           const navStyle = window.getComputedStyle(document.querySelector(".nav-btn")!);
           const btnStyle = window.getComputedStyle(document.querySelector(".btn")!);
@@ -1605,7 +1871,6 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         expect(transitions.btnProp).toContain("transform");
         expect(transitions.btnProp).toContain("background-color");
 
-        // Tap between topbar nav buttons: only the active nav-btn may have white background; previous tab must stay transparent
         const navBtns = page.locator(".main-nav .nav-btn");
         await navBtns.nth(0).tap();
         await page.waitForSelector(".hero-card");
@@ -1633,7 +1898,35 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       await ctx.close();
     }
 
-    expect(allSpacingViolations, "Site-wide vertical card spacing violations").toEqual([]);
+    // Mobile Landscape 844x390: Footer Share Popover stays centered & never clips top of viewport
+    {
+      const landVp = { label: "Mobile Landscape 844x390", width: 844, height: 390 };
+      const lCtx = await browser.newContext({
+        viewport: { width: landVp.width, height: landVp.height },
+        hasTouch: true,
+        serviceWorkers: "block",
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      });
+      const lPage = await lCtx.newPage();
+      lPage.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`${landVp.label}: ${msg.text()}`);
+      });
+      lPage.on("pageerror", (err) => errors.push(`${landVp.label}: ${err.message}`));
+
+      await setupMockPortalApi(lPage, { persona: "member_no_mcid", announcementsEnabled: true });
+      await lPage.goto("/");
+      await lPage.waitForSelector(".hero-card");
+      await assertNoHorizontalOverflow(lPage, landVp.label);
+      await verifyFooterSharePopover(lPage, landVp);
+      await lCtx.close();
+    }
+
+    expect(allOverflowViolations, "4-viewport horizontal overflow violations").toEqual([]);
+    expect(allSpacingViolations, "4-viewport vertical card spacing violations").toEqual([]);
+    expect(allPlaceholderViolations, "4-viewport input placeholder truncation violations").toEqual([]);
+    expect(allOverlayViolations, "4-viewport sticky/fixed overlay clearance violations").toEqual([]);
+    expect(allEmojiButtonViolations, "Primary button emoji consistency violations").toEqual([]);
 
     // Verify prefers-reduced-motion: reduce removes transform transition on buttons while keeping color transitions
     const reducedCtx = await browser.newContext({
@@ -1653,7 +1946,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     expect(reducedNavTransition).toContain("background-color");
     await reducedCtx.close();
 
-    expect(errors, "v1.8.3 spacing & touch audit console/page errors").toEqual([]);
+    expect(errors, "v1.8.2 4-viewport geometry & touch audit console/page errors").toEqual([]);
   });
 });
 

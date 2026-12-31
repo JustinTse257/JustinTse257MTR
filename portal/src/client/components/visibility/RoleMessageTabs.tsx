@@ -61,7 +61,7 @@ export function RoleMessageTabs({
             className="input input-sm"
             maxLength={240}
             value={ov?.messageZh ?? ""}
-            placeholder={lang === "zh" ? `留空繼承預設：${inheritZh}` : `Inherits: ${inheritZh}`}
+            placeholder={lang === "zh" ? "留空即繼承預設提示" : "Blank = use default"}
             onChange={(e) => onChange(current, "messageZh", e.target.value)}
           />
         </div>
@@ -75,7 +75,7 @@ export function RoleMessageTabs({
             className="input input-sm"
             maxLength={240}
             value={ov?.messageEn ?? ""}
-            placeholder={lang === "zh" ? `留空繼承預設：${inheritEn}` : `Inherits: ${inheritEn}`}
+            placeholder={lang === "zh" ? "留空即繼承預設提示" : "Blank = use default"}
             onChange={(e) => onChange(current, "messageEn", e.target.value)}
           />
         </div>

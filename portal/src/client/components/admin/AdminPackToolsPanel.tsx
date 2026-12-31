@@ -325,8 +325,8 @@ export function AdminPackToolsPanel({
                   ? "AI 補齊中…"
                   : "Backfilling…"
                 : lang === "zh"
-                  ? "✨ 一鍵補齊缺少簡介"
-                  : "✨ Auto-Fill Missing Descriptions"}
+                  ? "一鍵補齊缺少簡介"
+                  : "Auto-Fill Missing Descriptions"}
             </span>
           </button>
         </div>

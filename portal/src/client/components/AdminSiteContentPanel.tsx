@@ -450,7 +450,7 @@ export function AdminSiteContentPanel({
               onChange={(e) => setMapUrl(e.target.value)}
               placeholder="https://map.example.com/"
             />
-            <div className="row-gap">
+            <div className="field-grid-2">
               <input
                 type="text"
                 className="input input-sm"
@@ -458,7 +458,7 @@ export function AdminSiteContentPanel({
                 maxLength={80}
                 value={mapLabelZh}
                 onChange={(e) => setMapLabelZh(e.target.value)}
-                placeholder={lang === "zh" ? "中文按鈕文字（可留空）" : "Chinese button label (optional)"}
+                placeholder={lang === "zh" ? "中文按鈕（選填）" : "ZH label (optional)"}
               />
               <input
                 type="text"
@@ -467,7 +467,7 @@ export function AdminSiteContentPanel({
                 maxLength={80}
                 value={mapLabelEn}
                 onChange={(e) => setMapLabelEn(e.target.value)}
-                placeholder={lang === "zh" ? "英文按鈕文字（可留空）" : "English button label (optional)"}
+                placeholder={lang === "zh" ? "英文按鈕（選填）" : "EN label (optional)"}
               />
             </div>
           </div>

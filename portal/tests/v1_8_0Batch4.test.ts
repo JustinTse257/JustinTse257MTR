@@ -173,10 +173,10 @@ describe("v1.8.0 Batch 4 — Final Polish, Custom View As, Version & API Parity"
     expect(resolvePreviewDisplayLabel("pending", "zh", { fallbackLabel: "Pending Member" })).toBe("待批核會員");
   });
 
-  it("synchronizes v1.8.1 version across package.json, changelog, /api/health, /api/config, and /api/bootstrap", async () => {
-    expect(pkgJson.version).toBe("1.8.1");
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.1");
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.8.1");
+  it("synchronizes v1.8.2 version across package.json, changelog, /api/health, /api/config, and /api/bootstrap", async () => {
+    expect(pkgJson.version).toBe("1.8.2");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
+    expect(PORTAL_CHANGELOG[0].version).toBe("v1.8.2");
 
     // Player-facing changelog must never expose internal technical jargon
     const latestText = [
@@ -194,7 +194,7 @@ describe("v1.8.0 Batch 4 — Final Polish, Custom View As, Version & API Parity"
     const healthJson = (await healthRes.json()) as { ok: boolean; version: string; mcVersion: string; mtrVersion: string };
     expect(healthJson).toEqual({
       ok: true,
-      version: "v1.8.1",
+      version: "v1.8.2",
       mcVersion: "1.19.4",
       mtrVersion: "3.2.2-hotfix-1"
     });
@@ -202,11 +202,11 @@ describe("v1.8.0 Batch 4 — Final Polish, Custom View As, Version & API Parity"
     const configRes = await handleApiRequest(new Request("https://portal.example/api/config"), env);
     expect(configRes.status).toBe(200);
     const configJson = (await configRes.json()) as { portalVersion?: string };
-    expect(configJson.portalVersion).toBe("v1.8.1");
+    expect(configJson.portalVersion).toBe("v1.8.2");
 
     const bootRes = await handleApiRequest(new Request("https://portal.example/api/bootstrap"), env);
     expect(bootRes.status).toBe(200);
     const bootJson = (await bootRes.json()) as { config: { portalVersion?: string } };
-    expect(bootJson.config.portalVersion).toBe("v1.8.1");
+    expect(bootJson.config.portalVersion).toBe("v1.8.2");
   });
 });

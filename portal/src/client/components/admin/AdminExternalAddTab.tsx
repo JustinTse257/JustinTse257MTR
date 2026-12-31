@@ -311,8 +311,8 @@ export function AdminExternalAddTab({
               onChange={(e) => setExtUrl(e.target.value)}
               placeholder={
                 lang === "zh"
-                  ? "https://drive.google.com/file/d/... 或 https://github.com/..."
-                  : "https://drive.google.com/file/d/... or https://github.com/..."
+                  ? "https://...（貼上直接下載連結）"
+                  : "https://... (direct download URL)"
               }
               required
             />

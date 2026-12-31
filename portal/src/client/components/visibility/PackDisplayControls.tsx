@@ -165,7 +165,7 @@ export function PackDisplayControls({
                   maxLength={120}
                   value={mergedTemplateEn}
                   onChange={(e) => setMergedTemplateEn(e.target.value)}
-                  placeholder="{count} items in preparation"
+                  placeholder="{count} coming soon"
                 />
                 <button
                   type="button"
@@ -261,7 +261,7 @@ export function PackDisplayControls({
                       maxLength={240}
                       value={banner.messageZh}
                       onChange={(e) => setBanner((prev) => ({ ...prev, messageZh: e.target.value }))}
-                      placeholder={lang === "zh" ? "例如：已更新 MTR 擴展，重開遊戲即自動同步" : "Chinese notice"}
+                      placeholder={lang === "zh" ? "例：已更新，重開自動同步" : "Chinese notice"}
                     />
                   </div>
                   <div className="field">
@@ -275,7 +275,7 @@ export function PackDisplayControls({
                       maxLength={240}
                       value={banner.messageEn}
                       onChange={(e) => setBanner((prev) => ({ ...prev, messageEn: e.target.value }))}
-                      placeholder="e.g. Updated addons — restart game to auto-sync."
+                      placeholder="e.g. Updated, restart game"
                     />
                   </div>
                 </div>

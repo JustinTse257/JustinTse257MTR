@@ -103,7 +103,7 @@ describe("Frontend UX & Android File Input Static Checks", () => {
     expect(launcherGuideSource).not.toContain("launcher-conflict-box");
     expect(appSource).toContain("account-dropdown");
     expect(appSource).toContain("footer-version-btn");
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.1");
+    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
     expect(PORTAL_CHANGELOG.length).toBeGreaterThanOrEqual(11);
   });
 });

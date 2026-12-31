@@ -1522,112 +1522,123 @@ export function App() {
 
       <footer className="site-footer">
         <div className="footer-row">
-          <span>
-            {t.siteName}
-            {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""} ·
-          </span>
-          <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
-            <span>GitHub</span>
-            <ExternalLinkIcon size={12} />
-          </a>
-          <span aria-hidden="true">·</span>
-          <div className="footer-share-wrap" ref={shareMenuRef}>
+          <div className="footer-group footer-group-main">
+            <span className="footer-site-name">
+              {t.siteName}
+              {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""}
+            </span>
+            <span className="footer-sep" aria-hidden="true">·</span>
+            <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
+              <span>GitHub</span>
+              <ExternalLinkIcon size={12} />
+            </a>
+            <span className="footer-sep" aria-hidden="true">·</span>
+            <div className="footer-share-wrap" ref={shareMenuRef}>
+              <button
+                type="button"
+                className="footer-share-btn"
+                onClick={() => setShareMenuOpen((prev) => !prev)}
+                aria-expanded={shareMenuOpen}
+                aria-label={t.sharePageBtn}
+              >
+                <ShareIcon size={12} />
+                <span>{t.sharePageBtn}</span>
+              </button>
+              {shareMenuOpen && (
+                <div
+                  className="footer-share-popover"
+                  role="dialog"
+                  aria-label={lang === "zh" ? "分享網站網址" : "Share Site URLs"}
+                >
+                  <div className="footer-share-row">
+                    <div className="footer-share-meta">
+                      <strong>{lang === "zh" ? "主網址" : "Primary URL"}</strong>
+                      <span className="footer-share-domain mono">justintse257mtr-server-web.jt257.is-a.dev</span>
+                      <span className="footer-share-desc">
+                        {lang === "zh" ? "日常首選 · 支援內地直連" : "Primary · Mainland-friendly"}
+                      </span>
+                    </div>
+                    <div className="footer-share-actions">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-secondary btn-nowrap"
+                        onClick={() => void handleShareUrl(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL")}
+                      >
+                        {lang === "zh" ? "分享" : "Share"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost btn-nowrap"
+                        onClick={() => {
+                          void handleCopy(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL");
+                          setShareMenuOpen(false);
+                        }}
+                      >
+                        {lang === "zh" ? "複製" : "Copy"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="footer-share-row">
+                    <div className="footer-share-meta">
+                      <strong>{lang === "zh" ? "備用網址" : "Backup URL"}</strong>
+                      <span className="footer-share-domain mono">justintse257mtr-server-web.pages.dev</span>
+                      <span className="footer-share-desc">
+                        {lang === "zh" ? "主網址無法連線時使用" : "Fallback if primary is unreachable"}
+                      </span>
+                    </div>
+                    <div className="footer-share-actions">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-secondary btn-nowrap"
+                        onClick={() => void handleShareUrl(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL")}
+                      >
+                        {lang === "zh" ? "分享" : "Share"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost btn-nowrap"
+                        onClick={() => {
+                          void handleCopy(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL");
+                          setShareMenuOpen(false);
+                        }}
+                      >
+                        {lang === "zh" ? "複製" : "Copy"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary btn-full"
+                    onClick={() => void handleCopyBothUrls()}
+                  >
+                    <CopyIcon size={12} />
+                    <span>{lang === "zh" ? "一鍵複製雙網址" : "Copy Both URLs"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <span className="footer-sep footer-sep-meta" aria-hidden="true">·</span>
+          <div className="footer-group footer-group-meta">
             <button
               type="button"
-              className="footer-share-btn"
-              onClick={() => setShareMenuOpen((prev) => !prev)}
-              aria-expanded={shareMenuOpen}
-              aria-label={t.sharePageBtn}
+              className="footer-version-btn"
+              onClick={() => setVersionModalOpen(true)}
+              title={lang === "zh" ? "查看版本紀錄" : "View Changelog"}
             >
-              <ShareIcon size={12} />
-              <span>{t.sharePageBtn}</span>
+              {CURRENT_PORTAL_VERSION}
             </button>
-            {shareMenuOpen && (
-              <div
-                className="footer-share-popover"
-                role="dialog"
-                aria-label={lang === "zh" ? "分享網站網址" : "Share Site URLs"}
-              >
-                <div className="footer-share-item">
-                  <div className="footer-share-meta">
-                    <strong>{lang === "zh" ? "主網址" : "Primary URL"}</strong>
-                    <span className="muted-xs mono">.jt257.is-a.dev</span>
-                  </div>
-                  <div className="row-gap">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary btn-nowrap"
-                      onClick={() => void handleShareUrl(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL")}
-                    >
-                      {lang === "zh" ? "分享" : "Share"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost btn-nowrap"
-                      onClick={() => {
-                        void handleCopy(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL");
-                        setShareMenuOpen(false);
-                      }}
-                    >
-                      {lang === "zh" ? "複製" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="footer-share-item">
-                  <div className="footer-share-meta">
-                    <strong>{lang === "zh" ? "備用網址" : "Backup URL"}</strong>
-                    <span className="muted-xs mono">.pages.dev</span>
-                  </div>
-                  <div className="row-gap">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary btn-nowrap"
-                      onClick={() => void handleShareUrl(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL")}
-                    >
-                      {lang === "zh" ? "分享" : "Share"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost btn-nowrap"
-                      onClick={() => {
-                        void handleCopy(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL");
-                        setShareMenuOpen(false);
-                      }}
-                    >
-                      {lang === "zh" ? "複製" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary btn-full"
-                  onClick={() => void handleCopyBothUrls()}
-                >
-                  <CopyIcon size={12} />
-                  <span>{lang === "zh" ? "一鍵複製雙網址" : "Copy Both URLs"}</span>
-                </button>
-              </div>
+            {user?.role === "owner" && user.devMode && (BUILD_COMMIT_SHA || config.commitSha) && (
+              <>
+                <span className="footer-sep" aria-hidden="true">·</span>
+                <code className="footer-commit-sha" title={lang === "zh" ? "開發者模式：目前版本 Commit" : "Dev Mode: Build Commit"}>
+                  {(config.commitSha || BUILD_COMMIT_SHA).slice(0, 7)}
+                </code>
+              </>
             )}
           </div>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            className="footer-version-btn"
-            onClick={() => setVersionModalOpen(true)}
-            title={lang === "zh" ? "查看版本紀錄" : "View Changelog"}
-          >
-            {CURRENT_PORTAL_VERSION}
-          </button>
-          {user?.role === "owner" && user.devMode && (BUILD_COMMIT_SHA || config.commitSha) && (
-            <>
-              <span aria-hidden="true">·</span>
-              <code className="footer-commit-sha" title={lang === "zh" ? "開發者模式：目前版本 Commit" : "Dev Mode: Build Commit"}>
-                {(config.commitSha || BUILD_COMMIT_SHA).slice(0, 7)}
-              </code>
-            </>
-          )}
         </div>
       </footer>
 

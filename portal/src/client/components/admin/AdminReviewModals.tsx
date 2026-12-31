@@ -2,7 +2,7 @@ import React from "react";
 import type { Lang, SuggestionItem } from "../../../shared/types";
 import { bothOptionalWarning, serverOnlyInstallNote } from "../../../shared/sideOptional";
 import { DECLINE_PRESETS, getDict } from "../../i18n";
-import { PackageIcon } from "../Icons";
+import { PackageIcon, SparklesIcon } from "../Icons";
 import { ModalDialog } from "../ModalDialog";
 import type { ModSide, RpMode } from "./adminTypes";
 
@@ -274,13 +274,16 @@ export function AdminReviewModals({
                   disabled={approveAiLoading}
                   onClick={onGenerateApproveDesc}
                 >
-                  {approveAiLoading
-                    ? lang === "zh"
-                      ? "AI 生成中..."
-                      : "Generating..."
-                    : lang === "zh"
-                      ? "✨ AI 預填正式描述"
-                      : "✨ AI Prefill Description"}
+                  <SparklesIcon size={13} />
+                  <span>
+                    {approveAiLoading
+                      ? lang === "zh"
+                        ? "AI 生成中..."
+                        : "Generating..."
+                      : lang === "zh"
+                        ? "AI 預填正式描述"
+                        : "AI Prefill Description"}
+                  </span>
                 </button>
               </div>
               <input

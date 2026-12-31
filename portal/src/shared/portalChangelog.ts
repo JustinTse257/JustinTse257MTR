@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.8.1";
+export const CURRENT_PORTAL_VERSION = "v1.8.2";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.8.2",
+    date: "2026-12-31",
+    titleZh: "頁尾雙網址分享彈層優化、窄屏輸入框防截字與全站按鈕圖示統一",
+    titleEn: "Footer Dual-URL Share Polish, Narrow-Screen Input Fixes & Unified Button Icons",
+    itemsZh: [
+      "修復手機直屏與橫屏的頁尾雙網址分享彈層排版：改為置中底部浮層且不頂出螢幕上緣，桌面／平板顯示完整主備用網域，手機改顯示簡潔用途說明。",
+      "整理頁尾結構，消除手機窄屏換行時於「分享」右側殘留孤立圓點的問題。",
+      "針對窄屏手機至桌面 4 種螢幕尺寸優化首頁搜尋欄、啟動器指南搜尋、建議板與管理後台多處輸入框提示文字與排版，徹底消除截字問題。",
+      "統一管理後台輔助按鈕改採內嵌向量圖示，提升跨裝置顯示一致性。"
+    ],
+    itemsEn: [
+      "Fixed the footer dual-URL share popover on mobile portrait and landscape: centered bottom sheet that stays within the viewport, full clean domains on desktop/tablet, and concise purpose subtitles on mobile.",
+      "Reorganized the footer layout so narrow mobile screens wrap cleanly without leaving an orphaned dot beside Share.",
+      "Refined input placeholders and narrow-screen wrapping across the homepage search, Launcher Guides, Suggestions Board, and Admin panel to eliminate text truncation across all screen sizes.",
+      "Unified remaining admin action buttons to use crisp inline vector icons for consistent cross-device rendering."
+    ]
+  },
   {
     version: "v1.8.1",
     date: "2026-12-30",
