@@ -366,55 +366,24 @@ export function VisibilitySectionsPanel({
           </div>
         </div>
 
-        <p className="muted-sm" style={{ margin: 0 }}>
-          {isOwner
-            ? lang === "zh"
-              ? "修改後會於標題列標記「未儲存」，可按「一次儲存全部已修改版塊」即時生效（與右側整合包待發佈清單完全獨立）。"
-              : "Modified sections show an Unsaved badge. Save all at once — visibility rules take effect immediately and are independent from the modpack publish queue."
-            : lang === "zh"
-              ? "可為已批核會員、待批核會員與訪客設定逐頁遮蓋與普通成員例外；修改後可按「一次儲存全部已修改版塊」。"
-              : "Configure per-section visibility for approved members, pending accounts, guests, and regular member exceptions."}
-        </p>
-
-        {loading && sections.length === 0 ? (
-          <p className="muted-note">{lang === "zh" ? "載入中..." : "Loading..."}</p>
-        ) : sections.length === 0 ? (
-          <p className="muted-note">
-            {lang === "zh" ? "目前沒有可管理的頁面可見度項目。" : "No visibility sections available."}
-          </p>
-        ) : (
-          <div className="vis-admin-list">
-            {parentNodes}
-            {restNodes}
-          </div>
-        )}
-
-        {/* Single Sticky Bottom Action Bar: Save Bundle + Revert + Silent Save + Unsaved Draft Preview */}
         {editableSections.length > 0 && (
-          <div className="vis-sticky-action-bar" role="region" aria-label={lang === "zh" ? "可見度儲存列" : "Visibility save bar"}>
-            <div className="vis-sticky-left">
-              <span className="muted-sm">
-                {totalSectionsBundleDirty > 0
-                  ? lang === "zh"
-                    ? `尚有 ${totalSectionsBundleDirty} 項未儲存變更`
-                    : `${totalSectionsBundleDirty} unsaved change(s)`
-                  : lang === "zh"
-                    ? "所有可見度設定已同步"
-                    : "All visibility settings saved"}
-              </span>
-              <label className="check-inline muted-xs">
-                <input
-                  type="checkbox"
-                  checked={silentSave}
-                  disabled={writeDisabled}
-                  onChange={(e) => setSilentSave(e.target.checked)}
-                />
-                <span>{lang === "zh" ? "靜默儲存（不發送通知）" : "Silent save (no notification)"}</span>
-              </label>
-            </div>
-            <div className="row-gap wrap-row">
+          <div
+            className="vis-top-controls"
+            role="region"
+            aria-label={lang === "zh" ? "可見度儲存與預覽選項" : "Visibility save and preview options"}
+          >
+            <label className="check-inline muted-xs vis-silent-check">
+              <input
+                type="checkbox"
+                checked={silentSave}
+                disabled={writeDisabled}
+                onChange={(e) => setSilentSave(e.target.checked)}
+              />
+              <span>{lang === "zh" ? "靜默儲存（不發送通知）" : "Silent save (no notification)"}</span>
+            </label>
+            <div className="vis-top-controls-right">
               {isOwner && onPreviewDraftVisibility && (
-                <div className="row-gap">
+                <div className="vis-draft-preview-group" role="group" aria-label={lang === "zh" ? "預覽草稿身分組" : "Preview draft role"}>
                   <select
                     className="input input-xs"
                     aria-label={lang === "zh" ? "草稿預覽角色" : "Draft preview role"}
@@ -447,6 +416,49 @@ export function VisibilitySectionsPanel({
                   <span>{lang === "zh" ? "還原變更" : "Revert"}</span>
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        <p className="muted-sm" style={{ margin: 0 }}>
+          {isOwner
+            ? lang === "zh"
+              ? "修改後會於標題列標記「未儲存」，可按「儲存全部變更」即時生效（與右側整合包待發佈清單完全獨立）。"
+              : "Modified sections show an Unsaved badge. Save all at once — visibility rules take effect immediately and are independent from the modpack publish queue."
+            : lang === "zh"
+              ? "可為已批核會員、待批核會員與訪客設定逐頁遮蓋與普通成員例外；修改後可按「儲存全部變更」。"
+              : "Configure per-section visibility for approved members, pending accounts, guests, and regular member exceptions."}
+        </p>
+
+        {loading && sections.length === 0 ? (
+          <p className="muted-note">{lang === "zh" ? "載入中..." : "Loading..."}</p>
+        ) : sections.length === 0 ? (
+          <p className="muted-note">
+            {lang === "zh" ? "目前沒有可管理的頁面可見度項目。" : "No visibility sections available."}
+          </p>
+        ) : (
+          <div className="vis-admin-list">
+            {parentNodes}
+            {restNodes}
+          </div>
+        )}
+
+        {/* Compact Sticky Bottom Save Bar: visible only when there are unsaved changes */}
+        {editableSections.length > 0 && totalSectionsBundleDirty > 0 && (
+          <div className="vis-sticky-action-bar" role="region" aria-label={lang === "zh" ? "可見度儲存列" : "Visibility save bar"}>
+            <div className="vis-sticky-left">
+              <span className="muted-sm" role="status">
+                {lang === "zh"
+                  ? `尚有 ${totalSectionsBundleDirty} 項未儲存變更`
+                  : `${totalSectionsBundleDirty} unsaved change(s)`}
+              </span>
+              {silentSave && (
+                <span className="badge badge-warn-subtle">
+                  {lang === "zh" ? "靜默儲存中" : "Silent"}
+                </span>
+              )}
+            </div>
+            <div className="vis-sticky-right">
               {batchButton}
             </div>
           </div>

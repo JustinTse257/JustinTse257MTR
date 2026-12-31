@@ -9,8 +9,8 @@ import type { Env } from "./types";
 export const PORTAL_PRIMARY_URL = "https://justintse257mtr-server-web.jt257.is-a.dev/";
 export const PORTAL_BACKUP_URL = "https://justintse257mtr-server-web.pages.dev/";
 
-export const ADMIN_LOG_USERNAME = "JT257 審計日誌";
-export const ADMIN_INBOX_USERNAME = "JT257 待辦審批";
+export const ADMIN_LOG_USERNAME = "JustinTse257MTR 審計日誌";
+export const ADMIN_INBOX_USERNAME = "JustinTse257MTR 待辦審批";
 export const PUBLIC_UPDATE_USERNAME = "JustinTse257MTR 伺服器更新通知";
 
 function formatHkTime(iso: string): string {

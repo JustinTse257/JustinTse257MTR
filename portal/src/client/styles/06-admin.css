@@ -1351,6 +1351,45 @@ html.vis-dragging * {
   }
 }
 
+.vis-top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  min-width: 0;
+}
+
+.vis-silent-check {
+  min-width: 0;
+}
+
+.vis-top-controls-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.vis-draft-preview-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vis-draft-preview-group select {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .vis-sticky-action-bar {
   position: sticky;
   bottom: 0.5rem;
@@ -1358,9 +1397,9 @@ html.vis-dragging * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.55rem 0.75rem;
   flex-wrap: wrap;
-  padding: 0.75rem 0.95rem;
+  padding: 0.65rem 0.9rem;
   border-radius: 12px;
   border: 1px solid #bfd5e8;
   background: rgba(255, 255, 255, 0.96);
@@ -1371,8 +1410,17 @@ html.vis-dragging * {
 .vis-sticky-left {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.45rem 0.6rem;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vis-sticky-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 @media (max-width: 639px) {

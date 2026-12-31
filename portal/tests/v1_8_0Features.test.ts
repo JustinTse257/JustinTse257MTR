@@ -664,6 +664,10 @@ describe("v1.8.0 Batch 1 — Core Backend, KV Schema, Security & Dual Discord Ro
     expect(webhookCalls.length).toBe(1);
     expect(webhookCalls[0].url).toBe(env.ADMIN_DISCORD_WEBHOOK_URL);
     expect(webhookCalls[0].body.username).toBe(ADMIN_LOG_USERNAME);
+    expect(ADMIN_LOG_USERNAME).toBe("JustinTse257MTR 審計日誌");
+    expect(ADMIN_INBOX_USERNAME).toBe("JustinTse257MTR 待辦審批");
+    expect(ADMIN_LOG_USERNAME).not.toContain("JT257");
+    expect(ADMIN_INBOX_USERNAME).not.toContain("JT257");
 
     // Re-saving exact same state -> no-op, skips audit & Discord completely
     webhookCalls = [];

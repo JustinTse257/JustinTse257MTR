@@ -927,10 +927,33 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await page.getByRole("tab", { name: /整合包項目管理/ }).click();
     await expect(page.locator(".queue-sidebar .queue-item")).toHaveCount(1);
 
-    // Check Visibility tab: unified labels + single sticky bottom bar
+    // Check Visibility tab: top compact controls + conditional compact sticky bottom bar
     await page.getByRole("tab", { name: /頁面可見度/ }).click();
-    await expect(page.locator(".vis-sticky-action-bar")).toBeVisible();
-    await expect(page.locator(".vis-sticky-action-bar")).toContainText("靜默儲存");
+    const visTopControls = page.locator(".vis-top-controls");
+    await expect(visTopControls).toBeVisible();
+    await expect(visTopControls).toContainText("靜默儲存");
+    await expect(visTopControls.getByRole("button", { name: /預覽草稿/ })).toBeVisible();
+    await expect(visTopControls.getByRole("button", { name: /還原變更/ })).toHaveCount(0);
+    await expect(page.locator(".vis-sticky-action-bar")).toHaveCount(0);
+
+    // Enable silent save and dirty a visibility option -> bottom compact bar appears with Silent badge
+    const silentCheckbox = visTopControls.locator('input[type="checkbox"]');
+    await silentCheckbox.check();
+    const mergeCheckbox = page.locator('.vis-terminal-merge-card input[type="checkbox"]').first();
+    await mergeCheckbox.check();
+    await expect(visTopControls.getByRole("button", { name: /還原變更/ })).toBeVisible();
+    const visStickyBar = page.locator(".vis-sticky-action-bar");
+    await expect(visStickyBar).toBeVisible();
+    await expect(visStickyBar).toContainText("尚有 1 項未儲存變更");
+    await expect(visStickyBar).toContainText("靜默儲存中");
+    await expect(visStickyBar.getByRole("button", { name: /儲存全部變更 \(1\)/ })).toBeVisible();
+    await expect(visStickyBar).not.toContainText("預覽草稿");
+    await expect(visStickyBar.locator('input[type="checkbox"]')).toHaveCount(0);
+
+    // Revert draft from top controls -> bottom bar hides again
+    await visTopControls.getByRole("button", { name: /還原變更/ }).click();
+    await expect(visStickyBar).toHaveCount(0);
+    await silentCheckbox.uncheck();
 
     // Check custom View As picker: no native <select>, bilingual preset labels, member pills & 5+ local scroll
     await expect(page.locator(".footer-version-btn")).toHaveText(CURRENT_PORTAL_VERSION);
@@ -1162,7 +1185,47 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         await mergeCard.locator('input[type="checkbox"]').first().check();
         await expect(mergeCard.locator(".vis-dirty-badge")).toHaveText(/未儲存|Unsaved/);
         await expect(standaloneMergeSave).toBeEnabled();
-        await assertNoHorizontalOverflow(page, "Mobile Admin Visibility Panel");
+        await assertNoHorizontalOverflow(page, "Mobile 390px Admin Visibility Panel");
+        const assertButtonGaps = async (label: string) => {
+          const violations = await page.evaluate(() => {
+            const out: string[] = [];
+            const bars = document.querySelectorAll(".section-toolbar, .vis-top-controls, .vis-sticky-action-bar");
+            for (const bar of Array.from(bars)) {
+              const controls = Array.from(bar.querySelectorAll("button, select")).filter((el) => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+              for (let i = 0; i < controls.length; i++) {
+                for (let j = i + 1; j < controls.length; j++) {
+                  const a = controls[i].getBoundingClientRect();
+                  const b = controls[j].getBoundingClientRect();
+                  const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                  if (overlapY > 2) {
+                    const gapX = b.left >= a.left ? b.left - a.right : a.left - b.right;
+                    if (gapX < 5.5) {
+                      out.push(`${bar.className}: gapX=${gapX.toFixed(1)}px`);
+                    }
+                  } else {
+                    const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                    if (overlapX > 2) {
+                      const gapY = b.top >= a.top ? b.top - a.bottom : a.top - b.bottom;
+                      if (gapY < 5.5) {
+                        out.push(`${bar.className}: gapY=${gapY.toFixed(1)}px`);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            return out;
+          });
+          expect(violations, `${label} button/select spacing >= 6px`).toEqual([]);
+        };
+        await assertButtonGaps("Mobile 390px");
+        await page.setViewportSize({ width: 360, height: 740 });
+        await assertNoHorizontalOverflow(page, "Mobile 360px Admin Visibility Panel");
+        await assertButtonGaps("Mobile 360px");
+        await page.setViewportSize({ width: 390, height: 844 });
 
         // Click top batch save button -> sends PUT /api/admin/visibility-bundle with mergeInstallTerminalLocks: true
         const prevCount = bundlePayloads.length;
