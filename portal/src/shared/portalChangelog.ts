@@ -7,9 +7,27 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.8.2";
+export const CURRENT_PORTAL_VERSION = "v1.8.3";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.8.3",
+    date: "2026-12-31",
+    titleZh: "頁尾分享氣泡彈層統一與三平台安裝腳本路徑選擇全面優化",
+    titleEn: "Unified Footer Share Bubble & Tri-OS Installer Folder Picker Upgrade",
+    itemsZh: [
+      "頁尾「分享」彈層全面統一為按鈕上方指向氣泡樣式（附動態對齊尖角、進出過場動畫與寬度自適應），完整呈現主網址與備用網址，全裝置操作更直覺。",
+      "三平台安裝腳本（Windows / macOS / Linux）統一強化「拖資料夾入終端機」路徑清洗與驗證：自動處理空格、中文路徑、單雙引號、PowerShell 前導「& 」、反斜線跳脫與「~」展開，拒絕檔案路徑並於資料夾不存在時詢問建立 [y/N]。",
+      "三平台統一以 [f] 觸發系統原生資料夾選擇視窗（Windows 帶 TopMost 防收埋並支援無 GUI 靜默回退；macOS 免 Finder Automation 權限；Linux 依序偵測 zenity / kdialog / yad 且無 GUI 時靜默隱藏），[b] 始終專職返回上一頁。",
+      "Windows 安裝腳本新增靜默偵測已開啟的檔案總管視窗：自動篩選疑似 Minecraft 實例資料夾，已知啟動器設定檔於第 2 頁去重標記「目前開啟」並置頂，全新路徑最多前 2 個置頂於第 1 頁直選。"
+    ],
+    itemsEn: [
+      "Unified the footer Share popover into an above-button speech bubble with a dynamically aligned caret, smooth open/close transitions, and full-URL width across all viewports.",
+      "Upgraded drag-and-drop folder path cleaning and validation across Windows, macOS, and Linux installers: handles spaces, CJK paths, quotes, PowerShell leading '& ', escaped characters, and '~' expansion, rejects file paths, and prompts [y/N] before creating missing folders.",
+      "Standardized [f] to open the native OS folder dialog across all three platforms (Windows TopMost with silent non-STA/headless fallback; macOS without Finder Automation prompts; Linux auto-detecting zenity/kdialog/yad and hiding [f] when headless), keeping [b] dedicated to going back.",
+      "Added silent open File Explorer window detection on Windows: filters for Minecraft instance folders, marks and pins matching launcher profiles as [Open] on Page 2 without duplicates, and surfaces up to 2 newly opened folders at the top of Page 1."
+    ]
+  },
   {
     version: "v1.8.2",
     date: "2026-12-31",

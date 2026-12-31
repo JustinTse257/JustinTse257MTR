@@ -509,25 +509,188 @@ function Select-RamInteractive {
     }
 }
 
-function Select-FolderInteractive {
-    if (-not (Test-IsInteractive)) { return $null }
+function ConvertFrom-DraggedPath {
+    param([AllowEmptyString()][string]$RawPath)
+    if ($null -eq $RawPath) { return "" }
+    $p = $RawPath.Trim()
+    while ($p.Length -gt 0) {
+        $prev = $p
+        if ($p -match '^&\s+(.+)$') {
+            $p = $Matches[1].Trim()
+        }
+        if ($p.Length -ge 2) {
+            if (($p.StartsWith('"') -and $p.EndsWith('"')) -or ($p.StartsWith("'") -and $p.EndsWith("'"))) {
+                $p = $p.Substring(1, $p.Length - 2).Trim()
+            }
+        }
+        if ($p -eq $prev) { break }
+    }
+    return $p
+}
+
+function Invoke-NativeFolderDialog {
+    if (-not (Test-IsInteractive)) {
+        return [PSCustomObject]@{ Status = "Unavailable"; Path = "" }
+    }
+    if (-not [Environment]::UserInteractive) {
+        return [PSCustomObject]@{ Status = "Unavailable"; Path = "" }
+    }
+    if ([System.Threading.Thread]::CurrentThread.ApartmentState -ne [System.Threading.ApartmentState]::STA) {
+        return [PSCustomObject]@{ Status = "Unavailable"; Path = "" }
+    }
+    $owner = $null
+    $dlg = $null
     try {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $owner = New-Object System.Windows.Forms.Form
+        $owner.TopMost = $true
+        $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+        $owner.ShowInTaskbar = $false
+        $owner.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+        $owner.Opacity = 0
+        $owner.Show()
+        $owner.Activate()
+
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
         $dlg.Description = Get-Text "選擇 Minecraft 遊戲資料夾" "Select Minecraft Game Directory"
         $dlg.ShowNewFolderButton = $true
-        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
-            return $dlg.SelectedPath
+        $res = $dlg.ShowDialog($owner)
+        if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+            return [PSCustomObject]@{ Status = "Selected"; Path = $dlg.SelectedPath }
         }
-    } catch { $null = $_ }
+        return [PSCustomObject]@{ Status = "Cancelled"; Path = "" }
+    } catch {
+        $null = $_
+        return [PSCustomObject]@{ Status = "Unavailable"; Path = "" }
+    } finally {
+        if ($dlg) { try { $dlg.Dispose() } catch { $null = $_ } }
+        if ($owner) { try { $owner.Close(); $owner.Dispose() } catch { $null = $_ } }
+    }
+}
+
+function Get-NormalizedFolderKey {
+    param([string]$Path)
+    if (-not $Path) { return "" }
+    try {
+        return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/').ToLowerInvariant()
+    } catch {
+        $null = $_
+        return $Path.Trim().TrimEnd('\', '/').ToLowerInvariant()
+    }
+}
+
+function Test-MinecraftInstanceFolder {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+    if ($Path -match '(?i)(minecraft|prismlauncher|modrinthapp|hmcl|pcl)') { return $true }
+    if (Test-Path -LiteralPath (Join-Path $Path "mods") -PathType Container) { return $true }
+    if (Test-Path -LiteralPath (Join-Path $Path "config") -PathType Container) { return $true }
+    if (Test-Path -LiteralPath (Join-Path $Path "options.txt") -PathType Leaf) { return $true }
+    if (Test-Path -LiteralPath (Join-Path $Path "instance.cfg") -PathType Leaf) { return $true }
+    if (Test-Path -LiteralPath (Join-Path $Path "mmc-pack.json") -PathType Leaf) { return $true }
+    return $false
+}
+
+function Get-OpenExplorerFolder {
+    $rawPaths = @()
+    if ($env:JTMTR_TEST_OPEN_FOLDERS) {
+        foreach ($cand in ($env:JTMTR_TEST_OPEN_FOLDERS -split ';')) {
+            $t = $cand.Trim()
+            if ($t -and (Test-Path -LiteralPath $t -PathType Container)) {
+                $rawPaths += $t
+            }
+        }
+    } else {
+        try {
+            $shell = New-Object -ComObject Shell.Application -ErrorAction Stop
+            $wins = $shell.Windows()
+            if ($wins) {
+                $count = 0
+                try { $count = [int]$wins.Count } catch { $count = 0 }
+                for ($i = $count - 1; $i -ge 0; $i--) {
+                    try {
+                        $w = $wins.Item($i)
+                        if (-not $w) { continue }
+                        $doc = $w.Document
+                        if (-not $doc) { continue }
+                        $folder = $doc.Folder
+                        if (-not $folder -or -not $folder.Self) { continue }
+                        $p = [string]$folder.Self.Path
+                        if (-not $p) { continue }
+                        $p = $p.Trim()
+                        if ($p -match '^(::\{|shell:|http://|https://|ftp://)') { continue }
+                        if (Test-Path -LiteralPath $p -PathType Container) {
+                            $rawPaths += $p
+                        }
+                    } catch {
+                        $null = $_
+                    }
+                }
+            }
+        } catch {
+            $null = $_
+        }
+    }
+
+    $result = @()
+    $seen = @{}
+    foreach ($p in $rawPaths) {
+        $key = Get-NormalizedFolderKey -Path $p
+        if (-not $key -or $seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        if (Test-MinecraftInstanceFolder -Path $p) {
+            $result += $p
+        }
+    }
+    return @($result)
+}
+
+function Select-FolderInteractive {
+    if (-not (Test-IsInteractive)) { return $null }
+    Write-Host ""
+    Write-Host (Get-Text "提示：可直接貼上路徑，或將資料夾拖入此終端機視窗後按 Enter（亦可輸入 f 開啟視窗選擇，b 返回，q 離開）。" "Tip: Paste a path or drag a folder into this terminal window and press Enter (or type f to browse, b to go back, q to quit).") -ForegroundColor Cyan
     while ($true) {
-        $p = Read-Host (Get-Text "請輸入或拖入目標遊戲資料夾路徑（輸入 b 返回，q 離開）" "Enter or drag the target game folder path (b to go back, q to quit)")
-        if ($null -eq $p) { return $null }
-        $p = $p.Trim().Trim('"').Trim("'")
-        if ($p -eq "q" -or $p -eq "Q") { return "__QUIT__" }
-        if ($p -eq "b" -or $p -eq "B") { return "__BACK__" }
-        if ($p -ne "") { return $p }
-        Write-Host (Get-Text "⚠️  路徑不可為空，請重新輸入。" "⚠️  Path cannot be empty. Please try again.") -ForegroundColor Yellow
+        $raw = Read-Host (Get-Text "請輸入或拖入遊戲資料夾路徑（f 視窗選擇，b 返回，q 離開）" "Enter or drag game folder path (f=browse, b=back, q=quit)")
+        if ($null -eq $raw) { return $null }
+        $tr = $raw.Trim()
+        if ($tr -eq "q" -or $tr -eq "Q") { return "__QUIT__" }
+        if ($tr -eq "b" -or $tr -eq "B") { return "__BACK__" }
+        if ($tr -eq "f" -or $tr -eq "F") {
+            $dlgRes = Invoke-NativeFolderDialog
+            if ($dlgRes.Status -eq "Selected" -and $dlgRes.Path) {
+                return $dlgRes.Path
+            }
+            if ($dlgRes.Status -eq "Unavailable") {
+                Write-Host (Get-Text "ℹ️  目前終端機環境無法開啟系統視窗，請直接貼上路徑或拖入資料夾後按 Enter。" "ℹ️  Native folder dialog is unavailable in this terminal environment; please paste a path or drag a folder and press Enter.") -ForegroundColor Yellow
+            }
+            continue
+        }
+        $cleaned = ConvertFrom-DraggedPath -RawPath $raw
+        if (-not $cleaned) {
+            Write-Host (Get-Text "⚠️  路徑不可為空，請重新輸入。" "⚠️  Path cannot be empty. Please try again.") -ForegroundColor Yellow
+            continue
+        }
+        if (Test-Path -LiteralPath $cleaned -PathType Leaf) {
+            Write-Host (Get-Text "⚠️  路徑「$cleaned」為檔案而非資料夾，請重新輸入資料夾路徑。" "⚠️  '$cleaned' is a file, not a folder. Please enter a folder path.") -ForegroundColor Yellow
+            continue
+        }
+        if (Test-Path -LiteralPath $cleaned -PathType Container) {
+            return $cleaned
+        }
+        Write-Host (Get-Text "⚠️  資料夾不存在：$cleaned" "⚠️  Folder does not exist: $cleaned") -ForegroundColor Yellow
+        $mkAns = Read-Host (Get-Text "是否立即建立此資料夾？[y/N]" "Create this folder now? [y/N]")
+        if ($null -eq $mkAns) { return $null }
+        $mkTr = $mkAns.Trim()
+        if ($mkTr -eq "y" -or $mkTr -eq "Y") {
+            try {
+                New-Item -ItemType Directory -Path $cleaned -Force -ErrorAction Stop | Out-Null
+                Write-Host (Get-Text "✅ 已建立資料夾：$cleaned" "✅ Created folder: $cleaned") -ForegroundColor Green
+                return $cleaned
+            } catch {
+                Write-Host (Get-Text "⚠️  無法建立資料夾「$cleaned」：$($_.Exception.Message)" "⚠️  Failed to create folder '$cleaned': $($_.Exception.Message)") -ForegroundColor Yellow
+                continue
+            }
+        }
     }
 }
 
@@ -812,22 +975,90 @@ function Get-LauncherProfile {
 function Select-TwoPageTarget {
     param([string]$McDir, [string]$InstDir)
     $launchers = @(Get-DetectedLauncher -McDir $McDir)
+    $profileCache = @{}
+    $openRankMap = @{}
+    $quickOpenFolders = @()
+
+    if (Test-IsInteractive) {
+        $openFolders = @(Get-OpenExplorerFolder)
+        if ($openFolders.Count -gt 0) {
+            $knownDirSet = @{}
+            foreach ($l in $launchers) {
+                $lProfs = @(Get-LauncherProfile -LauncherEntry $l)
+                $profileCache[$l.Id] = $lProfs
+                foreach ($lp in $lProfs) {
+                    $gk = Get-NormalizedFolderKey -Path $lp.GameDir
+                    if ($gk) { $knownDirSet[$gk] = $true }
+                    if ($lp.Key -and (Test-Path -LiteralPath $lp.Key -PathType Container)) {
+                        $kk = Get-NormalizedFolderKey -Path $lp.Key
+                        if ($kk) { $knownDirSet[$kk] = $true }
+                    }
+                }
+            }
+
+            $rank = 0
+            foreach ($of in $openFolders) {
+                $ok = Get-NormalizedFolderKey -Path $of
+                if ($ok -and (-not $openRankMap.ContainsKey($ok))) {
+                    $openRankMap[$ok] = $rank
+                }
+                $resolvedTarget = $of
+                $subMatched = $false
+                if (Test-Path -LiteralPath (Join-Path $of "instance.cfg") -PathType Leaf) {
+                    $dotMc = Join-Path $of ".minecraft"
+                    $plainMc = Join-Path $of "minecraft"
+                    if (Test-Path -LiteralPath $dotMc -PathType Container) {
+                        $resolvedTarget = $dotMc
+                    } elseif (Test-Path -LiteralPath $plainMc -PathType Container) {
+                        $resolvedTarget = $plainMc
+                    }
+                    $rk = Get-NormalizedFolderKey -Path $resolvedTarget
+                    if ($rk -and (-not $openRankMap.ContainsKey($rk))) {
+                        $openRankMap[$rk] = $rank
+                    }
+                    if ($rk -and $knownDirSet.ContainsKey($rk)) {
+                        $subMatched = $true
+                    }
+                }
+                $isKnown = ($ok -and $knownDirSet.ContainsKey($ok)) -or $subMatched
+                if ((-not $isKnown) -and $quickOpenFolders.Count -lt 2) {
+                    $leafName = Split-Path -Leaf $of
+                    if (-not $leafName) { $leafName = $of }
+                    $quickOpenFolders += [PSCustomObject]@{
+                        Name        = $leafName
+                        DisplayPath = $of
+                        TargetDir   = $resolvedTarget
+                    }
+                }
+                $rank++
+            }
+        }
+    }
+
+    $quickCount = $quickOpenFolders.Count
+    $totalP1 = $quickCount + $launchers.Count
 
     while ($true) {
         Write-Host ""
-        if ($launchers.Count -gt 0) {
+        if ($totalP1 -gt 0) {
             Write-Host (Get-Text "=== 第 1 頁：選擇目標啟動器 ===" "=== Page 1: Select Launcher ===") -ForegroundColor Cyan
+            for ($q = 0; $q -lt $quickCount; $q++) {
+                $qo = $quickOpenFolders[$q]
+                $openTag = Get-Text "[目前開啟]" "[Open]"
+                Write-Host ("  [{0}] {1} {2} ({3})" -f ($q + 1), $openTag, $qo.Name, $qo.DisplayPath) -ForegroundColor Green
+            }
             for ($i = 0; $i -lt $launchers.Count; $i++) {
                 $l = $launchers[$i]
                 $tag = if ($l.Mode -eq "auto") { Get-Text "[自動設定]" "[Auto]" } else { Get-Text "[通用安全模式]" "[Universal Safe Mode]" }
                 $cntTxt = if ($Script:LangCode -eq "en") { "($($l.Count) profiles)" } else { "（$($l.Count) 個設定檔）" }
-                Write-Host ("  [{0}] {1} {2} {3}" -f ($i + 1), $l.Name, $tag, $cntTxt)
+                Write-Host ("  [{0}] {1} {2} {3}" -f ($quickCount + $i + 1), $l.Name, $tag, $cntTxt)
             }
         } else {
             Write-Host (Get-Text "=== 第 1 頁：未偵測到已知啟動器 ===" "=== Page 1: No Known Launchers Detected ===") -ForegroundColor Cyan
             Write-Host (Get-Text "  [0] 建立獨立整合包資料夾 (JustinTse257MTR)" "  [0] Create standalone modpack folder (JustinTse257MTR)") -ForegroundColor Green
         }
-        Write-Host (Get-Text "  [m] 手動選擇或拖入遊戲資料夾（支援所有其他啟動器）" "  [m] Manually pick or drag a game folder (all other launchers)")
+        Write-Host (Get-Text "  [m] 手動輸入或拖入遊戲資料夾（支援所有其他啟動器）" "  [m] Manually enter or drag a game folder (all other launchers)")
+        Write-Host (Get-Text "  [f] 開啟系統視窗選擇遊戲資料夾" "  [f] Browse for a game folder (native dialog)")
         Write-Host (Get-Text "  [q] 不儲存並離開" "  [q] Quit without saving")
         Write-Host ""
 
@@ -840,15 +1071,34 @@ function Select-TwoPageTarget {
                 return [PSCustomObject]@{ LauncherId = "standalone"; LauncherName = "Standalone"; Mode = "universal"; ConfigPath = ""; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
             }
         } else {
-            $p1Prompt = if ($launchers.Count -gt 0) {
-                Get-Text "請選擇啟動器 [1-$($launchers.Count)，Enter 預設 1，m 手動，q 離開]" "Select launcher [1-$($launchers.Count), Enter=1, m=manual, q=quit]"
+            $p1Prompt = if ($totalP1 -gt 0) {
+                Get-Text "請選擇啟動器 [1-$totalP1，Enter 預設 1，m 手動，f 視窗，q 離開]" "Select launcher [1-$totalP1, Enter=1, m=manual, f=browse, q=quit]"
             } else {
-                Get-Text "請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，q 離開]" "Choice [0=standalone, Enter=0, m=manual, q=quit]"
+                Get-Text "請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，f 視窗，q 離開]" "Choice [0=standalone, Enter=0, m=manual, f=browse, q=quit]"
             }
             $raw1 = Read-Host $p1Prompt
             if ($null -eq $raw1) { return $null }
             $tr1 = $raw1.Trim()
             if ($tr1 -eq "q" -or $tr1 -eq "Q") { return $null }
+            if ($tr1 -eq "f" -or $tr1 -eq "F") {
+                $dlgRes = Invoke-NativeFolderDialog
+                if ($dlgRes.Status -eq "Selected" -and $dlgRes.Path) {
+                    return [PSCustomObject]@{
+                        LauncherId   = "manual"
+                        LauncherName = (Get-Text "手動資料夾" "Manual Folder")
+                        Mode         = "universal"
+                        ConfigPath   = ""
+                        Kind         = "manual"
+                        Key          = "manual"
+                        Name         = (Split-Path -Leaf $dlgRes.Path)
+                        TargetDir    = $dlgRes.Path
+                    }
+                }
+                if ($dlgRes.Status -eq "Unavailable") {
+                    Write-Host (Get-Text "ℹ️  目前終端機環境無法開啟系統視窗，請改用 [m] 貼上路徑或拖入資料夾。" "ℹ️  Native folder dialog is unavailable in this terminal environment; please use [m] to paste or drag a folder.") -ForegroundColor Yellow
+                }
+                continue
+            }
             if ($tr1 -eq "m" -or $tr1 -eq "M") {
                 $picked = Select-FolderInteractive
                 if ($picked -eq "__QUIT__" -or -not $picked) { return $null }
@@ -864,13 +1114,40 @@ function Select-TwoPageTarget {
                     TargetDir    = $picked
                 }
             }
-            if ($launchers.Count -eq 0 -and ($tr1 -eq "" -or $tr1 -eq "0")) {
+            if ($totalP1 -eq 0 -and ($tr1 -eq "" -or $tr1 -eq "0")) {
                 return [PSCustomObject]@{ LauncherId = "standalone"; LauncherName = "Standalone"; Mode = "universal"; ConfigPath = ""; Kind = "standalone"; Key = "JustinTse257MTR"; Name = "JustinTse257MTR"; TargetDir = $InstDir }
             }
-            if ($launchers.Count -gt 0 -and $tr1 -eq "") {
+            if ($totalP1 -gt 0 -and $tr1 -eq "") {
+                if ($quickCount -gt 0) {
+                    $qo0 = $quickOpenFolders[0]
+                    return [PSCustomObject]@{
+                        LauncherId   = "manual"
+                        LauncherName = (Get-Text "目前開啟資料夾" "Open Explorer Folder")
+                        Mode         = "universal"
+                        ConfigPath   = ""
+                        Kind         = "manual"
+                        Key          = "manual"
+                        Name         = $qo0.Name
+                        TargetDir    = $qo0.TargetDir
+                    }
+                }
                 $chosenLauncher = $launchers[0]
-            } elseif ($tr1 -match '^\d+$' -and [int]$tr1 -ge 1 -and [int]$tr1 -le $launchers.Count) {
-                $chosenLauncher = $launchers[[int]$tr1 - 1]
+            } elseif ($tr1 -match '^\d+$' -and [int]$tr1 -ge 1 -and [int]$tr1 -le $totalP1) {
+                $pickIdx = [int]$tr1
+                if ($pickIdx -le $quickCount) {
+                    $qoSel = $quickOpenFolders[$pickIdx - 1]
+                    return [PSCustomObject]@{
+                        LauncherId   = "manual"
+                        LauncherName = (Get-Text "目前開啟資料夾" "Open Explorer Folder")
+                        Mode         = "universal"
+                        ConfigPath   = ""
+                        Kind         = "manual"
+                        Key          = "manual"
+                        Name         = $qoSel.Name
+                        TargetDir    = $qoSel.TargetDir
+                    }
+                }
+                $chosenLauncher = $launchers[$pickIdx - $quickCount - 1]
             } else {
                 Write-Host (Get-Text "⚠️  輸入無效「$tr1」。" "⚠️  Invalid choice '$tr1'.") -ForegroundColor Yellow
                 continue
@@ -878,7 +1155,40 @@ function Select-TwoPageTarget {
         }
 
         # --- Page 2: Profiles / Instances ---
-        $profs = @(Get-LauncherProfile -LauncherEntry $chosenLauncher)
+        $rawProfs = if ($profileCache.ContainsKey($chosenLauncher.Id)) {
+            @($profileCache[$chosenLauncher.Id])
+        } else {
+            @(Get-LauncherProfile -LauncherEntry $chosenLauncher)
+        }
+        $profs = @()
+        foreach ($rp in $rawProfs) {
+            $openRank = [int]::MaxValue
+            $gk = Get-NormalizedFolderKey -Path $rp.GameDir
+            if ($gk -and $openRankMap.ContainsKey($gk)) {
+                $openRank = [Math]::Min($openRank, [int]$openRankMap[$gk])
+            }
+            if ($rp.Key -and $openRankMap.Count -gt 0) {
+                $kk = Get-NormalizedFolderKey -Path $rp.Key
+                if ($kk -and $openRankMap.ContainsKey($kk)) {
+                    $openRank = [Math]::Min($openRank, [int]$openRankMap[$kk])
+                }
+            }
+            $profs += [PSCustomObject]@{
+                Kind     = $rp.Kind
+                Key      = $rp.Key
+                Name     = $rp.Name
+                Version  = $rp.Version
+                GameDir  = $rp.GameDir
+                Group    = $rp.Group
+                Score    = $rp.Score
+                IsOpen   = ($openRank -lt [int]::MaxValue)
+                OpenRank = $openRank
+            }
+        }
+        if ($openRankMap.Count -gt 0 -and $profs.Count -gt 1) {
+            $profs = @($profs | Sort-Object @{ Expression = { if ($_.IsOpen) { 0 } else { 1 } } }, OpenRank, @{ Expression = { -$_.Score } }, Name, Key)
+        }
+
         $showAll = $false; $filterKw = ""; $goBack = $false
 
         while ($true) {
@@ -899,8 +1209,13 @@ function Select-TwoPageTarget {
             }
             for ($i = 0; $i -lt $limit; $i++) {
                 $e = $visible[$i]
+                $oTag = if ($e.IsOpen) { (Get-Text "[目前開啟] " "[Open] ") } else { "" }
                 $gTag = if ($e.Group) { "[$($e.Group)] " } else { "" }
-                Write-Host ("  [{0}] {1}{2} ({3})" -f ($i + 1), $gTag, $e.Name, $e.Version)
+                if ($e.IsOpen) {
+                    Write-Host ("  [{0}] {1}{2}{3} ({4})" -f ($i + 1), $oTag, $gTag, $e.Name, $e.Version) -ForegroundColor Green
+                } else {
+                    Write-Host ("  [{0}] {1}{2} ({3})" -f ($i + 1), $gTag, $e.Name, $e.Version)
+                }
             }
             if ($profs.Count -eq 0 -and -not $chosenLauncher.CanCreate) {
                 Write-Host (Get-Text "  （此啟動器尚未有現成實例，請先建立 MC 1.19.4 + Fabric 實例，或按 b 返回）" "  (No existing instances found. Create an MC 1.19.4 + Fabric instance first, or press b to go back.)") -ForegroundColor Yellow

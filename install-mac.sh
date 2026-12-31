@@ -509,39 +509,114 @@ clean_dragged_path() {
   p="${p//$'\r'/}"
   p="${p#"${p%%[![:space:]]*}"}"
   p="${p%"${p##*[![:space:]]}"}"
-  if [[ "$p" == \'*\' ]] || [[ "$p" == \"*\" ]]; then
+  if [ "${#p}" -ge 2 ] && [[ "$p" == \'*\' ]]; then
     p="${p:1:${#p}-2}"
+  elif [ "${#p}" -ge 2 ] && [[ "$p" == \"*\" ]]; then
+    p="${p:1:${#p}-2}"
+    p="$(printf '%s' "$p" | /usr/bin/sed -E 's/\\(["\\$`])/\1/g')"
+  else
+    p="$(printf '%s' "$p" | /usr/bin/sed -E 's/\\(.)/\1/g')"
   fi
-  p="$(printf '%s' "$p" | /usr/bin/sed -E 's/\\(.)/\1/g')"
-  if [[ "$p" == "~"* ]]; then
+  if [ "$p" = "~" ]; then
+    p="$HOME"
+  elif [[ "$p" == "~/"* ]]; then
     p="${HOME}${p#\~}"
   fi
+  while [ "$p" != "/" ] && [[ "$p" == */ ]]; do
+    p="${p%/}"
+  done
   printf '%s' "$p"
 }
 
-pick_folder_interactive() {
-  local picked=""
-  if is_interactive && [ -x /usr/bin/osascript ]; then
-    local dlg_prompt
-    dlg_prompt="$(t '選擇 Minecraft 遊戲資料夾' 'Select Minecraft Game Directory')"
-    picked="$(/usr/bin/osascript -e 'on run argv' -e 'try' -e 'return POSIX path of (choose folder with prompt (item 1 of argv))' -e 'on error' -e 'return ""' -e 'end try' -e 'end run' "$dlg_prompt" 2>/dev/null || true)"
-    picked="${picked%/}"
+has_native_folder_dialog() {
+  is_interactive && [ -x /usr/bin/osascript ]
+}
+
+open_native_folder_dialog() {
+  if ! has_native_folder_dialog; then
+    return 1
   fi
+  local dlg_prompt picked=""
+  dlg_prompt="$(t '選擇 Minecraft 遊戲資料夾' 'Select Minecraft Game Directory')"
+  picked="$(/usr/bin/osascript -e 'on run argv' -e 'try' -e 'return POSIX path of (choose folder with prompt (item 1 of argv))' -e 'on error' -e 'return ""' -e 'end try' -e 'end run' "$dlg_prompt" 2>/dev/null || true)"
+  while [ "$picked" != "/" ] && [[ "$picked" == */ ]]; do
+    picked="${picked%/}"
+  done
   if [ -n "$picked" ]; then
     printf '%s' "$picked"
     return 0
   fi
+  return 1
+}
+
+PICKED_FOLDER=""
+pick_folder_interactive() {
+  PICKED_FOLDER=""
+  local has_dlg=0
+  if has_native_folder_dialog; then
+    has_dlg=1
+  fi
+  echo ""
+  if [ "$has_dlg" -eq 1 ]; then
+    echo "$(t '提示：可直接貼上路徑，或將資料夾拖入此終端機視窗後按 Enter（亦可輸入 f 開啟視窗選擇，b 返回，q 離開）。' 'Tip: Paste a path or drag a folder into this terminal window and press Enter (or type f to browse, b to go back, q to quit).')"
+  else
+    echo "$(t '提示：可直接貼上路徑，或將資料夾拖入此終端機視窗後按 Enter（輸入 b 返回，q 離開）。' 'Tip: Paste a path or drag a folder into this terminal window and press Enter (b to go back, q to quit).')"
+  fi
   while true; do
-    if ! read_tty_choice "$(t '請輸入或拖入目標遊戲資料夾路徑（輸入 b 返回，q 離開）：' 'Enter or drag the target game folder path (b to go back, q to quit): ')"; then
+    local p_msg=""
+    if [ "$has_dlg" -eq 1 ]; then
+      p_msg="$(t '請輸入或拖入遊戲資料夾路徑（f 視窗選擇，b 返回，q 離開）：' 'Enter or drag game folder path (f=browse, b=back, q=quit): ')"
+    else
+      p_msg="$(t '請輸入或拖入遊戲資料夾路徑（b 返回，q 離開）：' 'Enter or drag game folder path (b=back, q=quit): ')"
+    fi
+    if ! read_tty_choice "$p_msg"; then
       return 1
     fi
     case "$TTY_CHOICE" in
       q|Q) return 2 ;;
       b|B) return 3 ;;
-      "") echo "$(t '⚠️  路徑不可為空，請重新輸入。' '⚠️  Path cannot be empty. Please try again.')" >/dev/tty ;;
-      *)
-        printf '%s' "$(clean_dragged_path "$TTY_CHOICE")"
-        return 0
+      f|F)
+        if [ "$has_dlg" -eq 1 ]; then
+          local dlg_dir=""
+          if dlg_dir="$(open_native_folder_dialog)" && [ -n "$dlg_dir" ]; then
+            PICKED_FOLDER="$dlg_dir"
+            return 0
+          fi
+          continue
+        fi
+        ;;
+      "")
+        echo "$(t '⚠️  路徑不可為空，請重新輸入。' '⚠️  Path cannot be empty. Please try again.')"
+        continue
+        ;;
+    esac
+    local cleaned=""
+    cleaned="$(clean_dragged_path "$TTY_CHOICE")"
+    if [ -z "$cleaned" ]; then
+      echo "$(t '⚠️  路徑不可為空，請重新輸入。' '⚠️  Path cannot be empty. Please try again.')"
+      continue
+    fi
+    if [ -e "$cleaned" ] && [ ! -d "$cleaned" ]; then
+      echo "$(t "⚠️  路徑「${cleaned}」為檔案而非資料夾，請重新輸入資料夾路徑。" "⚠️  '${cleaned}' is a file, not a folder. Please enter a folder path.")"
+      continue
+    fi
+    if [ -d "$cleaned" ]; then
+      PICKED_FOLDER="$cleaned"
+      return 0
+    fi
+    echo "$(t "⚠️  資料夾不存在：${cleaned}" "⚠️  Folder does not exist: ${cleaned}")"
+    if ! read_tty_choice "$(t '是否立即建立此資料夾？[y/N]: ' 'Create this folder now? [y/N]: ')"; then
+      return 1
+    fi
+    case "$TTY_CHOICE" in
+      y|Y)
+        if /bin/mkdir -p "$cleaned" 2>/dev/null; then
+          echo "$(t "✅ 已建立資料夾：${cleaned}" "✅ Created folder: ${cleaned}")"
+          PICKED_FOLDER="$cleaned"
+          return 0
+        else
+          echo "$(t "⚠️  無法建立資料夾「${cleaned}」，請檢查路徑與權限後重試。" "⚠️  Failed to create folder '${cleaned}'. Check path/permissions and try again.")"
+        fi
         ;;
     esac
   done
@@ -1073,7 +1148,12 @@ prompt_two_page_selection() {
       echo "$(t '=== 第 1 頁：未偵測到已知啟動器 ===' '=== Page 1: No Known Launchers Detected ===')"
       echo "  [0] $(t '建立獨立整合包資料夾 (JustinTse257MTR)' 'Create standalone modpack folder (JustinTse257MTR)')"
     fi
-    echo "  [m] $(t '手動選擇或拖入遊戲資料夾（支援所有其他啟動器）' 'Manually pick or drag a game folder (all other launchers)')"
+    echo "  [m] $(t '手動輸入或拖入遊戲資料夾（支援所有其他啟動器）' 'Manually enter or drag a game folder (all other launchers)')"
+    local has_dlg=0
+    if has_native_folder_dialog; then
+      has_dlg=1
+      echo "  [f] $(t '開啟系統視窗選擇遊戲資料夾' 'Browse for a game folder (native dialog)')"
+    fi
     echo "  [q] $(t '不儲存並離開' 'Quit without saving')"
     echo ""
 
@@ -1096,28 +1176,55 @@ prompt_two_page_selection() {
     else
       local p1_prompt=""
       if [ "$l_total" -gt 0 ]; then
-        p1_prompt="$(t "請選擇啟動器 [1-${l_total}，Enter 預設 1，m 手動，q 離開]: " "Select launcher [1-${l_total}, Enter=1, m=manual, q=quit]: ")"
+        if [ "$has_dlg" -eq 1 ]; then
+          p1_prompt="$(t "請選擇啟動器 [1-${l_total}，Enter 預設 1，m 手動，f 視窗，q 離開]: " "Select launcher [1-${l_total}, Enter=1, m=manual, f=browse, q=quit]: ")"
+        else
+          p1_prompt="$(t "請選擇啟動器 [1-${l_total}，Enter 預設 1，m 手動，q 離開]: " "Select launcher [1-${l_total}, Enter=1, m=manual, q=quit]: ")"
+        fi
       else
-        p1_prompt="$(t '請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，q 離開]: ' 'Choice [0=standalone, Enter=0, m=manual, q=quit]: ')"
+        if [ "$has_dlg" -eq 1 ]; then
+          p1_prompt="$(t '請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，f 視窗，q 離開]: ' 'Choice [0=standalone, Enter=0, m=manual, f=browse, q=quit]: ')"
+        else
+          p1_prompt="$(t '請輸入選項 [0 獨立資料夾，Enter 預設 0，m 手動，q 離開]: ' 'Choice [0=standalone, Enter=0, m=manual, q=quit]: ')"
+        fi
       fi
       if ! read_tty_choice "$p1_prompt"; then
         chosen_idx=0
       else
         case "$TTY_CHOICE" in
           q|Q) return 2 ;;
+          f|F)
+            if [ "$has_dlg" -eq 1 ]; then
+              local fdir=""
+              if fdir="$(open_native_folder_dialog)" && [ -n "$fdir" ]; then
+                SEL_LAUNCHER_ID="manual"
+                SEL_LAUNCHER_NAME="$(t '手動資料夾' 'Manual Folder')"
+                SEL_MODE="universal"
+                SEL_CFG_PATH=""
+                SEL_KIND="manual"
+                SEL_KEY="manual"
+                SEL_NAME="$(/usr/bin/basename "$fdir")"
+                SEL_DIR="$fdir"
+                return 0
+              fi
+              continue
+            fi
+            echo "$(t "⚠️  輸入無效「${TTY_CHOICE}」。" "⚠️  Invalid choice '${TTY_CHOICE}'.")"
+            continue
+            ;;
           m|M)
-            local mdir="" mrc=0
-            mdir="$(pick_folder_interactive)" || mrc=$?
+            local mrc=0
+            pick_folder_interactive || mrc=$?
             if [ "$mrc" -eq 2 ]; then return 2; fi
-            if [ "$mrc" -eq 3 ] || [ -z "$mdir" ]; then continue; fi
+            if [ "$mrc" -ne 0 ] || [ -z "$PICKED_FOLDER" ]; then continue; fi
             SEL_LAUNCHER_ID="manual"
             SEL_LAUNCHER_NAME="$(t '手動資料夾' 'Manual Folder')"
             SEL_MODE="universal"
             SEL_CFG_PATH=""
             SEL_KIND="manual"
             SEL_KEY="manual"
-            SEL_NAME="$(/usr/bin/basename "$mdir")"
-            SEL_DIR="$mdir"
+            SEL_NAME="$(/usr/bin/basename "$PICKED_FOLDER")"
+            SEL_DIR="$PICKED_FOLDER"
             return 0
             ;;
           ""|0)
