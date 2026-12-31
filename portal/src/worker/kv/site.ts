@@ -2,10 +2,16 @@ import type {
   AnnouncementTone,
   SiteAnnouncementItem,
   SiteContentConfig,
-  SiteFaqItem
+  SiteFaqContext,
+  SiteFaqItem,
+  SiteRuleItem
 } from "../../shared/types";
 import { LAUNCHER_GUIDES } from "../../shared/launchers";
-import { DEFAULT_BUILTIN_RP_FAQ, DEFAULT_SITE_CONTENT } from "../../shared/visibilityDefaults";
+import {
+  DEFAULT_BUILTIN_RP_FAQ,
+  DEFAULT_SITE_CONTENT,
+  SITE_FAQ_CONTEXT_VALUES
+} from "../../shared/visibilityDefaults";
 import { generateRandomHex } from "../crypto";
 import { kvPutWithRetry } from "./shared";
 
@@ -262,6 +268,36 @@ function sanitizeSiteAnnouncements(raw: unknown): SiteAnnouncementItem[] {
   return out;
 }
 
+const VALID_FAQ_CONTEXTS = new Set<string>(SITE_FAQ_CONTEXT_VALUES);
+
+function normalizeFaqContext(raw: unknown): SiteFaqContext {
+  const s = String(raw || "").trim();
+  return VALID_FAQ_CONTEXTS.has(s) ? (s as SiteFaqContext) : "general";
+}
+
+function sanitizeTags(raw: unknown): string[] | undefined {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[,，、\n]/)
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of list) {
+    const clean = String(entry || "")
+      .replace(/[\r\n\t]+/g, " ")
+      .trim()
+      .slice(0, 24);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function sanitizeSiteFaqItems(raw: unknown): SiteFaqItem[] {
   if (!Array.isArray(raw)) return [{ ...DEFAULT_BUILTIN_RP_FAQ }];
   const out: SiteFaqItem[] = [];
@@ -278,13 +314,46 @@ function sanitizeSiteFaqItems(raw: unknown): SiteFaqItem[] {
     const rawId = String(obj.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
     const id = rawId && !seen.has(rawId) ? rawId : `faq_${i + 1}_${generateRandomHex(4)}`;
     seen.add(id);
+    const context = normalizeFaqContext(obj.context);
+    const tags = sanitizeTags(obj.tags);
     out.push({
       id,
       questionZh: questionZh || questionEn,
       questionEn: questionEn || questionZh,
       answerZh: answerZh || answerEn,
       answerEn: answerEn || answerZh,
-      ...(obj.builtin ? { builtin: true } : {})
+      ...(obj.builtin ? { builtin: true } : {}),
+      ...(context !== "general" ? { context } : {}),
+      ...(tags ? { tags } : {})
+    });
+  }
+  return out;
+}
+
+function sanitizeSiteRuleItems(raw: unknown): SiteRuleItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteRuleItem[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const titleZh = String(obj.titleZh || "").trim().slice(0, 200);
+    const titleEn = String(obj.titleEn || "").trim().slice(0, 200);
+    const bodyZh = String(obj.bodyZh || "").trim().slice(0, 2000);
+    const bodyEn = String(obj.bodyEn || "").trim().slice(0, 2000);
+    if (!titleZh && !titleEn && !bodyZh && !bodyEn) continue;
+    const rawId = String(obj.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const id = rawId && !seen.has(rawId) ? rawId : `rule_${i + 1}_${generateRandomHex(4)}`;
+    seen.add(id);
+    const tags = sanitizeTags(obj.tags);
+    out.push({
+      id,
+      titleZh: titleZh || titleEn || `規則 #${out.length + 1}`,
+      titleEn: titleEn || titleZh || `Rule #${out.length + 1}`,
+      bodyZh: bodyZh || bodyEn,
+      bodyEn: bodyEn || bodyZh,
+      ...(tags ? { tags } : {})
     });
   }
   return out;
@@ -296,7 +365,9 @@ export function normalizeSiteContent(raw: unknown): SiteContentConfig {
       ...DEFAULT_SITE_CONTENT,
       announcements: [],
       mapLink: { ...DEFAULT_SITE_CONTENT.mapLink },
-      faqItems: [{ ...DEFAULT_BUILTIN_RP_FAQ }]
+      faqItems: [{ ...DEFAULT_BUILTIN_RP_FAQ }],
+      rulesEnabled: false,
+      ruleItems: []
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -311,7 +382,9 @@ export function normalizeSiteContent(raw: unknown): SiteContentConfig {
       labelEn: String(mapObj.labelEn || "").trim().slice(0, 80)
     },
     faqEnabled: obj.faqEnabled === undefined ? true : Boolean(obj.faqEnabled),
-    faqItems: obj.faqItems === undefined ? [{ ...DEFAULT_BUILTIN_RP_FAQ }] : sanitizeSiteFaqItems(obj.faqItems)
+    faqItems: obj.faqItems === undefined ? [{ ...DEFAULT_BUILTIN_RP_FAQ }] : sanitizeSiteFaqItems(obj.faqItems),
+    rulesEnabled: Boolean(obj.rulesEnabled),
+    ruleItems: sanitizeSiteRuleItems(obj.ruleItems)
   };
 }
 
@@ -336,7 +409,9 @@ export async function saveSiteContent(
     announcements: patch.announcements !== undefined ? patch.announcements : current.announcements,
     mapLink: patch.mapLink !== undefined ? { ...current.mapLink, ...patch.mapLink } : current.mapLink,
     faqEnabled: patch.faqEnabled !== undefined ? patch.faqEnabled : current.faqEnabled,
-    faqItems: patch.faqItems !== undefined ? patch.faqItems : current.faqItems
+    faqItems: patch.faqItems !== undefined ? patch.faqItems : current.faqItems,
+    rulesEnabled: patch.rulesEnabled !== undefined ? patch.rulesEnabled : current.rulesEnabled,
+    ruleItems: patch.ruleItems !== undefined ? patch.ruleItems : current.ruleItems
   });
   const currentJson = JSON.stringify(current);
   const mergedJson = JSON.stringify(merged);

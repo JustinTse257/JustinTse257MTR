@@ -1,6 +1,7 @@
 import type {
   PackCategory,
   SiteContentConfig,
+  SiteFaqContext,
   SiteFaqItem,
   VisibilityRole,
   VisibilityRoleMessages,
@@ -113,9 +114,51 @@ export const HIGHLIGHT_PRESETS = [
   { key: "recommended", tone: "warning" as const, zh: "⭐ 推薦", en: "⭐ Recommended" }
 ] as const;
 
+export const SITE_FAQ_CONTEXT_VALUES: readonly SiteFaqContext[] = [
+  "general",
+  "home:server",
+  "home:install",
+  "home:mods",
+  "home:rps",
+  "home:changelog",
+  "suggestions"
+] as const;
+
+export interface SiteFaqContextGroup {
+  groupZh: string;
+  groupEn: string;
+  options: ReadonlyArray<{ value: SiteFaqContext; labelZh: string; labelEn: string }>;
+}
+
+export const SITE_FAQ_CONTEXT_GROUPS: readonly SiteFaqContextGroup[] = [
+  {
+    groupZh: "通用",
+    groupEn: "General",
+    options: [{ value: "general", labelZh: "通用（不自動置頂）", labelEn: "General (no auto-pin)" }]
+  },
+  {
+    groupZh: "首頁區塊",
+    groupEn: "Home Sections",
+    options: [
+      { value: "home:server", labelZh: "伺服器連線與狀態", labelEn: "Server Connection & Status" },
+      { value: "home:install", labelZh: "一鍵安裝與啟動器指南", labelEn: "One-Line Install & Launchers" },
+      { value: "home:mods", labelZh: "模組清單", labelEn: "Mods List" },
+      { value: "home:rps", labelZh: "資源包清單", labelEn: "Resource Packs List" },
+      { value: "home:changelog", labelZh: "近期更新紀錄", labelEn: "Recent Updates" }
+    ]
+  },
+  {
+    groupZh: "其他分頁",
+    groupEn: "Other Pages",
+    options: [{ value: "suggestions", labelZh: "建議與意見回饋板", labelEn: "Suggestions & Feedback Board" }]
+  }
+] as const;
+
 export const DEFAULT_BUILTIN_RP_FAQ: SiteFaqItem = {
   id: "builtin-rp-guide",
   builtin: true,
+  context: "home:rps",
+  tags: ["資源包", "安裝"],
   questionZh: "遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？",
   questionEn: "What do pink/purple text, red backgrounds, or locked items in Resource Packs mean?",
   answerZh:
@@ -123,6 +166,54 @@ export const DEFAULT_BUILTIN_RP_FAQ: SiteFaqItem = {
   answerEn:
     "1. Pink/purple locked entries (Auto-Apply): Core server resource packs marked Auto-Apply load automatically and stay locked so trains, signs, and assets match for everyone — this is expected.\n2. Red version warning banner: Some packs display an older/newer version warning in MC 1.19.4 due to pack format metadata. They are tested for this server and safe to keep enabled.\n3. Movable entries (Manual Enable): Optional packs marked Manual Enable appear in your in-game list — open Options → Resource Packs anytime to toggle them on or off."
 };
+
+export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
+  {
+    id: "preset-faq-saves",
+    context: "home:install",
+    tags: ["安裝", "存檔"],
+    questionZh: "會唔會覆蓋我原本嘅世界存檔、按鍵或模組？",
+    questionEn: "Will this overwrite my existing worlds, keybinds, or mods?",
+    answerZh:
+      "不會！安裝程式預設會為本服建立完全獨立的遊戲資料夾，亦可於安裝選單中手動選擇現有設定檔。使用獨立資料夾時，首次安裝會自動複製你原本的按鍵設定與伺服器清單，之後同步更新亦絕不會覆蓋你的存檔或其他版本的模組。",
+    answerEn:
+      "No! By default the installer sets up a completely separate game folder for this server, or you can manually pick an existing launcher profile during setup. On first run it safely copies your keybinds and server list without touching your saves or other profiles."
+  },
+  {
+    id: "preset-faq-updates",
+    context: "home:install",
+    tags: ["更新", "安裝"],
+    questionZh: "之後伺服器更新模組或資源包我要點做？",
+    questionEn: "What should I do when the server updates mods or resource packs?",
+    answerZh:
+      "使用官方啟動器的玩家直接開啟遊戲便會自動同步最新版本；使用 TLauncher 或其他啟動器的玩家，只需雙擊桌面上的「更新 JustinTse257MTR」捷徑（會自動記住上次的位置，按 Enter 即可完成同步）。",
+    answerEn:
+      "On the Official Launcher, simply start the game and updates sync automatically. On TLauncher or other launchers, double-click the desktop shortcut \"Update JustinTse257MTR\" — it remembers your last folder, so just press Enter."
+  },
+  {
+    id: "preset-faq-suggestions",
+    context: "suggestions",
+    tags: ["建議板", "帳號"],
+    questionZh: "點樣建議新模組、資源包或催促更新？",
+    questionEn: "How do I suggest a new mod, resource pack, or request a mod update?",
+    answerZh:
+      "瀏覽主頁清單無需登入；登入後（含待批核帳號）可即時複製安裝指令。如需提交建議、催更或查看進度板成員名稱，請註冊帳號並等待管理員批核，開通後即可於「建議板」提交及追蹤進度。",
+    answerEn:
+      "Browsing the home page requires no login, and signing in (including pending accounts) unlocks the install commands. To submit requests or view member names on the Board, register an account and wait for admin approval."
+  },
+  {
+    id: "preset-faq-ram",
+    context: "home:install",
+    tags: ["效能", "RAM"],
+    questionZh: "應該分配幾多記憶體 (RAM) 俾 Minecraft？",
+    questionEn: "How much RAM should I allocate to Minecraft?",
+    answerZh:
+      "安裝程式會自動偵測你的電腦處理器、顯示卡類型與總記憶體，並建議最合適的容量（3G 至 8G，亦可輸入自訂數值）。日後亦隨時可在啟動器的遊戲記憶體設定中手動調整。",
+    answerEn:
+      "The installer automatically checks your CPU, graphics type, and total memory to recommend 3G–8G (custom values are also supported). You can change the memory limit anytime in your launcher settings."
+  },
+  DEFAULT_BUILTIN_RP_FAQ
+];
 
 export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
   announcementsEnabled: false,
@@ -134,7 +225,10 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
     labelEn: ""
   },
   faqEnabled: true,
-  faqItems: [DEFAULT_BUILTIN_RP_FAQ]
+  faqItems: [DEFAULT_BUILTIN_RP_FAQ],
+  rulesEnabled: false,
+  ruleItems: []
 };
+
 
 

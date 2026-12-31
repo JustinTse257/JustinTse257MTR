@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import type { Lang, PortalConfig, ServerConnectionResponse } from "../../../shared/types";
 import { api } from "../../api";
-import { AdminSiteContentPanel } from "../AdminSiteContentPanel";
 import { AlertIcon, CheckIcon, ServerIcon } from "../Icons";
+import { AdminLauncherStatusCard } from "./AdminLauncherStatusCard";
 
 export interface UseAdminServerInfoArgs {
   lang: Lang;
@@ -318,7 +318,7 @@ export function AdminServerInfoPanel({
         </form>
       </section>
 
-      <AdminSiteContentPanel
+      <AdminLauncherStatusCard
         lang={lang}
         config={config}
         isOffline={isOffline}

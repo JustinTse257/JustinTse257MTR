@@ -20,6 +20,7 @@ export type AdminSubTab =
   | "drafts"
   | "review"
   | "server"
+  | "site_content"
   | "visibility"
   | "audit";
 

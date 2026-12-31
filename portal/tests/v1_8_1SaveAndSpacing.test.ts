@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import adminSiteContentSource from "../src/client/components/AdminSiteContentPanel.tsx?raw";
+import adminLauncherStatusSource from "../src/client/components/admin/AdminLauncherStatusCard.tsx?raw";
 import { readAdminVisibilitySource } from "./helpers/readAdminVisibilitySource";
 const adminVisibilitySource = readAdminVisibilitySource();
 import appSource from "../src/client/App.tsx?raw";
@@ -79,7 +80,7 @@ describe("v1.8.1 Save Buttons, Dirty State Sync, Dropdown Overflow, Alignment & 
     expect(adminSiteContentSource).toContain("isSiteContentDirty");
     expect(adminSiteContentSource).toContain("setSavedContentSnap(serializeSiteContent(payload))");
     expect(adminSiteContentSource).toContain("disabled={writeLocked || savingContent || !isSiteContentDirty}");
-    expect(adminSiteContentSource).toContain("dirtyLauncherIds.length > 0 ? \"vis-admin-card-dirty\" : \"\"");
+    expect(adminLauncherStatusSource).toContain("dirtyLauncherIds.length > 0 ? \"vis-admin-card-dirty\" : \"\"");
 
     // 7. Server connection card guards preview & clean state
     expect(adminDashboardSource).toContain("disabled={srvSaving || !isOnline || isPreviewing || !isServerInfoDirty}");

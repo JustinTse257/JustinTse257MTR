@@ -1,18 +1,41 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { LAUNCHER_GUIDES } from "../../shared/launchers";
 import type {
   AnnouncementTone,
   Lang,
-  LauncherVerifiedMap,
-  LauncherVerifiedStatus,
   PortalConfig,
   SiteAnnouncementItem,
   SiteContentConfig,
-  SiteFaqItem
+  SiteFaqItem,
+  SiteRuleItem
 } from "../../shared/types";
-import { DEFAULT_BUILTIN_RP_FAQ, DEFAULT_SITE_CONTENT } from "../../shared/visibilityDefaults";
+import {
+  DEFAULT_BUILTIN_RP_FAQ,
+  DEFAULT_PRESET_FAQS,
+  DEFAULT_SITE_CONTENT
+} from "../../shared/visibilityDefaults";
 import { api } from "../api";
-import { CheckIcon, RefreshIcon, TrashIcon } from "./Icons";
+import { CheckIcon, TrashIcon } from "./Icons";
+import { AiTranslateButton } from "./admin/siteContent/AiTranslateButton";
+import { FaqEditorSection, RulesEditorSection } from "./admin/siteContent/FaqRulesSection";
+
+/**
+ * Safely appends any missing preset FAQs (by id) without overwriting or removing
+ * custom FAQs already authored by admins.
+ */
+export function mergePresetFaqs(existing: readonly SiteFaqItem[]): {
+  next: SiteFaqItem[];
+  addedCount: number;
+} {
+  const existingIds = new Set(existing.map((f) => f.id));
+  const toAdd = DEFAULT_PRESET_FAQS.filter((p) => !existingIds.has(p.id)).map((p) => ({
+    ...p,
+    ...(p.tags ? { tags: [...p.tags] } : {})
+  }));
+  return {
+    next: [...existing, ...toAdd],
+    addedCount: toAdd.length
+  };
+}
 
 interface AdminSiteContentPanelProps {
   lang: Lang;
@@ -35,7 +58,6 @@ export function AdminSiteContentPanel({
 }: AdminSiteContentPanelProps) {
   const writeLocked = isOffline || isPreviewing;
 
-  // ─── 1. Scheme A Announcements, Reserved Map Link & Collapsible Rules/FAQ ──
   const normalizeSiteContent = (src?: SiteContentConfig | null): SiteContentConfig => ({
     announcementsEnabled: Boolean(src?.announcementsEnabled),
     announcements: (src?.announcements || [])
@@ -59,9 +81,22 @@ export function AdminSiteContentPanel({
         questionZh: (f.questionZh || "").trim(),
         questionEn: (f.questionEn || "").trim(),
         answerZh: (f.answerZh || "").trim(),
-        answerEn: (f.answerEn || "").trim()
+        answerEn: (f.answerEn || "").trim(),
+        context: f.context && f.context !== "general" ? f.context : undefined,
+        tags: f.tags && f.tags.length > 0 ? f.tags : undefined
       }))
-      .filter((f) => f.questionZh || f.questionEn)
+      .filter((f) => f.questionZh || f.questionEn),
+    rulesEnabled: Boolean(src?.rulesEnabled),
+    ruleItems: (src?.ruleItems || [])
+      .map((r) => ({
+        ...r,
+        titleZh: (r.titleZh || "").trim(),
+        titleEn: (r.titleEn || "").trim(),
+        bodyZh: (r.bodyZh || "").trim(),
+        bodyEn: (r.bodyEn || "").trim(),
+        tags: r.tags && r.tags.length > 0 ? r.tags : undefined
+      }))
+      .filter((r) => r.titleZh || r.titleEn || r.bodyZh || r.bodyEn)
   });
 
   const serializeSiteContent = (c: SiteContentConfig) =>
@@ -84,10 +119,21 @@ export function AdminSiteContentPanel({
       faqItems: (c.faqItems || []).map((f) => ({
         id: f.id,
         builtin: Boolean(f.builtin),
+        context: f.context || "general",
+        tags: f.tags || [],
         questionZh: (f.questionZh || "").trim(),
         questionEn: (f.questionEn || "").trim(),
         answerZh: (f.answerZh || "").trim(),
         answerEn: (f.answerEn || "").trim()
+      })),
+      rulesEnabled: Boolean(c.rulesEnabled),
+      ruleItems: (c.ruleItems || []).map((r) => ({
+        id: r.id,
+        tags: r.tags || [],
+        titleZh: (r.titleZh || "").trim(),
+        titleEn: (r.titleEn || "").trim(),
+        bodyZh: (r.bodyZh || "").trim(),
+        bodyEn: (r.bodyEn || "").trim()
       }))
     });
 
@@ -104,12 +150,14 @@ export function AdminSiteContentPanel({
   const [faqItems, setFaqItems] = useState<SiteFaqItem[]>(
     initialContent.faqItems || [{ ...DEFAULT_BUILTIN_RP_FAQ }]
   );
+  const [rulesEnabled, setRulesEnabled] = useState(Boolean(initialContent.rulesEnabled));
+  const [ruleItems, setRuleItems] = useState<SiteRuleItem[]>(initialContent.ruleItems || []);
   const [savedContentSnap, setSavedContentSnap] = useState<string>(() =>
     serializeSiteContent(initialContent)
   );
   const [savingContent, setSavingContent] = useState(false);
+  const [translatingKey, setTranslatingKey] = useState<string | null>(null);
 
-  // Sync when server config refreshes
   useEffect(() => {
     const src = config.siteContent;
     if (!src) return;
@@ -121,6 +169,8 @@ export function AdminSiteContentPanel({
     setMapLabelEn(src.mapLink?.labelEn || "");
     setFaqEnabled(src.faqEnabled === undefined ? true : Boolean(src.faqEnabled));
     setFaqItems(src.faqItems || []);
+    setRulesEnabled(Boolean(src.rulesEnabled));
+    setRuleItems(src.ruleItems || []);
     setSavedContentSnap(serializeSiteContent(src));
   }, [config.siteContent]);
 
@@ -131,11 +181,45 @@ export function AdminSiteContentPanel({
         announcements,
         mapLink: { enabled: mapEnabled, url: mapUrl, labelZh: mapLabelZh, labelEn: mapLabelEn },
         faqEnabled,
-        faqItems
+        faqItems,
+        rulesEnabled,
+        ruleItems
       }) !== savedContentSnap
     );
-  }, [announcements, announcementsEnabled, faqEnabled, faqItems, mapEnabled, mapLabelEn, mapLabelZh, mapUrl, savedContentSnap]);
+  }, [
+    announcements,
+    announcementsEnabled,
+    faqEnabled,
+    faqItems,
+    mapEnabled,
+    mapLabelEn,
+    mapLabelZh,
+    mapUrl,
+    ruleItems,
+    rulesEnabled,
+    savedContentSnap
+  ]);
 
+  useEffect(() => {
+    onDirtyChange?.(isSiteContentDirty);
+  }, [isSiteContentDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const moveItem = <T,>(list: T[], idx: number, dir: -1 | 1): T[] => {
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return list;
+    const next = [...list];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    return next;
+  };
+
+  // Announcements handlers
   const handleAddAnnouncement = () => {
     setAnnouncements((prev) => [
       ...prev,
@@ -157,11 +241,35 @@ export function AdminSiteContentPanel({
     setAnnouncements((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const handleTranslateAnnouncement = async (idx: number, direction: "zh_to_en" | "en_to_zh") => {
+    const item = announcements[idx];
+    if (!item || writeLocked || translatingKey) return;
+    const key = `ann:${item.id}`;
+    setTranslatingKey(key);
+    try {
+      const res = await api.adminTranslateSiteContent({
+        kind: "announcement",
+        direction,
+        text: direction === "zh_to_en" ? item.textZh : item.textEn
+      });
+      if (res.text) {
+        handleUpdateAnnouncement(idx, direction === "zh_to_en" ? { textEn: res.text } : { textZh: res.text });
+        onToast(lang === "zh" ? "AI 翻譯已填入草稿（請按儲存生效）" : "AI translation filled into draft (click Save to apply)", "ok");
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI translation failed", "err");
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  // FAQ handlers
   const handleAddFaq = () => {
     setFaqItems((prev) => [
       ...prev,
       {
         id: `faq_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+        context: "general",
         questionZh: "",
         questionEn: "",
         answerZh: "",
@@ -178,14 +286,112 @@ export function AdminSiteContentPanel({
     setFaqItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleRestoreBuiltinRpFaq = () => {
-    setFaqItems((prev) => {
-      const exists = prev.some((f) => f.id === DEFAULT_BUILTIN_RP_FAQ.id);
-      if (exists) {
-        return prev.map((f) => (f.id === DEFAULT_BUILTIN_RP_FAQ.id ? { ...DEFAULT_BUILTIN_RP_FAQ } : f));
+  const handleLoadPresetFaqs = () => {
+    const { next, addedCount } = mergePresetFaqs(faqItems);
+    if (addedCount === 0) {
+      onToast(
+        lang === "zh" ? "全部 5 條預設 FAQ 已存在於清單中" : "All 5 preset FAQs are already in the list",
+        "ok"
+      );
+      return;
+    }
+    setFaqItems(next);
+    onToast(
+      lang === "zh"
+        ? `已補上 ${addedCount} 條預設 FAQ（保留原有自訂內容，請按儲存生效）`
+        : `Added ${addedCount} preset FAQ(s) without overwriting custom items (click Save to apply)`,
+      "ok"
+    );
+  };
+
+  const handleTranslateFaq = async (idx: number, direction: "zh_to_en" | "en_to_zh") => {
+    const item = faqItems[idx];
+    if (!item || writeLocked || translatingKey) return;
+    const key = `faq:${item.id}`;
+    setTranslatingKey(key);
+    try {
+      const res = await api.adminTranslateSiteContent({
+        kind: "faq",
+        direction,
+        title: direction === "zh_to_en" ? item.questionZh : item.questionEn,
+        body: direction === "zh_to_en" ? item.answerZh : item.answerEn
+      });
+      if (res.title || res.body) {
+        handleUpdateFaq(
+          idx,
+          direction === "zh_to_en"
+            ? {
+                ...(res.title ? { questionEn: res.title } : {}),
+                ...(res.body ? { answerEn: res.body } : {})
+              }
+            : {
+                ...(res.title ? { questionZh: res.title } : {}),
+                ...(res.body ? { answerZh: res.body } : {})
+              }
+        );
+        onToast(lang === "zh" ? "AI 翻譯已填入草稿（請按儲存生效）" : "AI translation filled into draft (click Save to apply)", "ok");
       }
-      return [{ ...DEFAULT_BUILTIN_RP_FAQ }, ...prev];
-    });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI translation failed", "err");
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  // Rules handlers
+  const handleAddRule = () => {
+    setRuleItems((prev) => [
+      ...prev,
+      {
+        id: `rule_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+        titleZh: "",
+        titleEn: "",
+        bodyZh: "",
+        bodyEn: ""
+      }
+    ]);
+  };
+
+  const handleUpdateRule = (idx: number, patch: Partial<SiteRuleItem>) => {
+    setRuleItems((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
+  const handleRemoveRule = (idx: number) => {
+    setRuleItems((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleTranslateRule = async (idx: number, direction: "zh_to_en" | "en_to_zh") => {
+    const item = ruleItems[idx];
+    if (!item || writeLocked || translatingKey) return;
+    const key = `rule:${item.id}`;
+    setTranslatingKey(key);
+    try {
+      const res = await api.adminTranslateSiteContent({
+        kind: "rule",
+        direction,
+        title: direction === "zh_to_en" ? item.titleZh : item.titleEn,
+        body: direction === "zh_to_en" ? item.bodyZh : item.bodyEn
+      });
+      if (res.title || res.body) {
+        handleUpdateRule(
+          idx,
+          direction === "zh_to_en"
+            ? {
+                ...(res.title ? { titleEn: res.title } : {}),
+                ...(res.body ? { bodyEn: res.body } : {})
+              }
+            : {
+                ...(res.title ? { titleZh: res.title } : {}),
+                ...(res.body ? { bodyZh: res.body } : {})
+              }
+        );
+        onToast(lang === "zh" ? "AI 翻譯已填入草稿（請按儲存生效）" : "AI translation filled into draft (click Save to apply)", "ok");
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI translation failed", "err");
+    } finally {
+      setTranslatingKey(null);
+    }
   };
 
   const handleSaveSiteContent = async () => {
@@ -202,7 +408,9 @@ export function AdminSiteContentPanel({
           labelEn: mapLabelEn
         },
         faqEnabled,
-        faqItems
+        faqItems,
+        rulesEnabled,
+        ruleItems
       });
       await api.adminSaveSiteContent(payload);
       setAnnouncementsEnabled(payload.announcementsEnabled);
@@ -213,9 +421,11 @@ export function AdminSiteContentPanel({
       setMapLabelEn(payload.mapLink.labelEn || "");
       setFaqEnabled(payload.faqEnabled);
       setFaqItems(payload.faqItems);
+      setRulesEnabled(Boolean(payload.rulesEnabled));
+      setRuleItems(payload.ruleItems || []);
       setSavedContentSnap(serializeSiteContent(payload));
       onToast(
-        lang === "zh" ? "已儲存網站公告、地圖與常見問題設定！" : "Saved announcements, map link & FAQ settings!",
+        lang === "zh" ? "已一次儲存網站公告、地圖、FAQ 與伺服器規則！" : "Saved announcements, map link, FAQs & server rules!",
         "ok"
       );
       onSaved();
@@ -226,91 +436,25 @@ export function AdminSiteContentPanel({
     }
   };
 
-  // ─── 2. 28-Launcher 3-State Verification Status Manager ────────────────────
-  const [launcherMap, setLauncherMap] = useState<LauncherVerifiedMap>(() => ({
-    ...(config.launcherVerifiedStatus || {})
-  }));
-  const [launcherSearch, setLauncherSearch] = useState("");
-  const [savingLaunchers, setSavingLaunchers] = useState(false);
-
-  useEffect(() => {
-    if (config.launcherVerifiedStatus) {
-      setLauncherMap({ ...config.launcherVerifiedStatus });
-    }
-  }, [config.launcherVerifiedStatus]);
-
-  const dirtyLauncherIds = useMemo(() => {
-    const base = config.launcherVerifiedStatus || {};
-    return LAUNCHER_GUIDES.filter((l) => (launcherMap[l.id] || "untested") !== (base[l.id] || "untested")).map(
-      (l) => l.id
-    );
-  }, [config.launcherVerifiedStatus, launcherMap]);
-
-  useEffect(() => {
-    onDirtyChange?.(isSiteContentDirty || dirtyLauncherIds.length > 0);
-  }, [dirtyLauncherIds.length, isSiteContentDirty, onDirtyChange]);
-
-  useEffect(() => {
-    return () => {
-      onDirtyChange?.(false);
-    };
-  }, [onDirtyChange]);
-
-  const visibleLaunchers = useMemo(() => {
-    const q = launcherSearch.trim().toLowerCase();
-    if (!q) return LAUNCHER_GUIDES;
-    return LAUNCHER_GUIDES.filter(
-      (l) =>
-        l.id.toLowerCase().includes(q) ||
-        l.name.toLowerCase().includes(q) ||
-        l.nameZh.toLowerCase().includes(q)
-    );
-  }, [launcherSearch]);
-
-  const handleSaveLauncherStatuses = async () => {
-    if (writeLocked || savingLaunchers || dirtyLauncherIds.length === 0) return;
-    setSavingLaunchers(true);
-    try {
-      const patch: Record<string, LauncherVerifiedStatus> = {};
-      for (const id of dirtyLauncherIds) {
-        patch[id] = launcherMap[id] || "untested";
-      }
-      const res = await api.adminUpdateLauncherStatus({ statuses: patch });
-      setLauncherMap(res.launcherVerifiedStatus);
-      onToast(
-        lang === "zh"
-          ? `已更新 ${res.changedCount} 款啟動器實測狀態！`
-          : `Updated ${res.changedCount} launcher status(es)!`,
-        "ok"
-      );
-      onSaved();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Update failed", "err");
-    } finally {
-      setSavingLaunchers(false);
-    }
-  };
-
   return (
-    <div className="stack-lg" style={{ marginTop: "1.25rem" }}>
-      {/* Scheme A Top Announcement Bar + Reserved Map Link + Collapsible Rules/FAQ */}
+    <div className="stack-md site-content-admin-wrap">
       <section className={`card stack-md ${isSiteContentDirty ? "vis-admin-card-dirty" : ""}`}>
         <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
           <div className="min-w-0">
             <div className="row-gap wrap-row">
-              <h3 className="section-title-sm" style={{ margin: 0 }}>
-                {lang === "zh" ? "頂部公告列、地圖連結與規則／常見問題" : "Top Announcement Bar, Map Link & Rules / FAQ"}
-              </h3>
+              <h2 className="section-title" style={{ margin: 0 }}>
+                {lang === "zh" ? "網站內容管理（公告／地圖／FAQ／規則）" : "Site Content (Notices / Map / FAQ / Rules)"}
+              </h2>
               {isSiteContentDirty && (
                 <span className="badge badge-warn-subtle vis-dirty-badge">
                   {lang === "zh" ? "未儲存" : "Unsaved"}
                 </span>
               )}
             </div>
-            <p className="muted-sm" style={{ margin: "0.2rem 0 0" }}>
+            <p className="muted-sm" style={{ margin: "0.25rem 0 0" }}>
               {lang === "zh"
-                ? "各區塊均設獨立開關；關閉或內容留空時前台不渲染任何佔位區塊。"
-                : "Each block has its own toggle; when disabled or empty, nothing is rendered on Home."}
+                ? "各分區皆設獨立開關；FAQ 與伺服器規則會顯示於頂欄「?」幫助中心，全部停用或留空時自動隱藏入口。按一次儲存即合併寫入單一設定檔。"
+                : "Each block has an independent toggle; FAQs and Rules appear in the topbar '?' Help Center and auto-hide when empty or off. Saving writes everything in one request."}
             </p>
           </div>
           <button
@@ -332,9 +476,9 @@ export function AdminSiteContentPanel({
           </button>
         </div>
 
-        {/* 1. Scheme A Top Announcements (unlimited items, no >5 warning) */}
+        {/* 1. Scheme A Top Announcements */}
         <div className="site-content-block stack-sm">
-          <div className="row-between wrap-row">
+          <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
             <label className="checkbox-inline">
               <input
                 type="checkbox"
@@ -367,68 +511,99 @@ export function AdminSiteContentPanel({
             </p>
           ) : (
             <div className="stack-sm">
-              {announcements.map((ann, idx) => (
-                <div key={ann.id} className="site-content-row">
-                  <div className="row-between wrap-row">
-                    <div className="row-gap">
-                      <span className="muted-xs">#{idx + 1}</span>
-                      <select
-                        className="input input-sm"
-                        value={ann.tone}
-                        disabled={writeLocked}
-                        onChange={(e) => handleUpdateAnnouncement(idx, { tone: e.target.value as AnnouncementTone })}
-                        aria-label={lang === "zh" ? "公告類型" : "Notice tone"}
-                      >
-                        <option value="notice">{lang === "zh" ? "公告" : "Notice"}</option>
-                        <option value="maintenance">{lang === "zh" ? "維護" : "Maintenance"}</option>
-                        <option value="important">{lang === "zh" ? "重要" : "Important"}</option>
-                      </select>
+              {announcements.map((ann, idx) => {
+                const tKey = `ann:${ann.id}`;
+                return (
+                  <div key={ann.id} className="site-content-row">
+                    <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+                      <div className="row-gap wrap-row">
+                        <span className="muted-xs">#{idx + 1}</span>
+                        <select
+                          className="input input-sm"
+                          value={ann.tone}
+                          disabled={writeLocked}
+                          onChange={(e) => handleUpdateAnnouncement(idx, { tone: e.target.value as AnnouncementTone })}
+                          aria-label={lang === "zh" ? "公告類型" : "Notice tone"}
+                        >
+                          <option value="notice">{lang === "zh" ? "公告" : "Notice"}</option>
+                          <option value="maintenance">{lang === "zh" ? "維護" : "Maintenance"}</option>
+                          <option value="important">{lang === "zh" ? "重要" : "Important"}</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          disabled={writeLocked || idx === 0}
+                          onClick={() => setAnnouncements((prev) => moveItem(prev, idx, -1))}
+                          aria-label={lang === "zh" ? `上移公告 #${idx + 1}` : `Move notice #${idx + 1} up`}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          disabled={writeLocked || idx === announcements.length - 1}
+                          onClick={() => setAnnouncements((prev) => moveItem(prev, idx, 1))}
+                          aria-label={lang === "zh" ? `下移公告 #${idx + 1}` : `Move notice #${idx + 1} down`}
+                        >
+                          ↓
+                        </button>
+                      </div>
+                      <div className="row-gap wrap-row">
+                        <AiTranslateButton
+                          lang={lang}
+                          hasZh={Boolean((ann.textZh || "").trim())}
+                          hasEn={Boolean((ann.textEn || "").trim())}
+                          disabled={writeLocked || (translatingKey !== null && translatingKey !== tKey)}
+                          loading={translatingKey === tKey}
+                          onTranslate={(dir) => void handleTranslateAnnouncement(idx, dir)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost btn-danger-text"
+                          disabled={writeLocked}
+                          onClick={() => handleRemoveAnnouncement(idx)}
+                        >
+                          <TrashIcon size={12} />
+                          <span>{lang === "zh" ? "刪除" : "Delete"}</span>
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost btn-danger-text"
-                      disabled={writeLocked}
-                      onClick={() => handleRemoveAnnouncement(idx)}
-                    >
-                      <TrashIcon size={12} />
-                      <span>{lang === "zh" ? "刪除" : "Delete"}</span>
-                    </button>
-                  </div>
-                  <div className="field-grid-2">
+                    <div className="field-grid-2">
+                      <input
+                        type="text"
+                        className="input input-sm"
+                        disabled={writeLocked}
+                        maxLength={300}
+                        value={ann.textZh}
+                        onChange={(e) => handleUpdateAnnouncement(idx, { textZh: e.target.value })}
+                        placeholder={lang === "zh" ? "繁體中文公告內容" : "Traditional Chinese announcement text"}
+                      />
+                      <input
+                        type="text"
+                        className="input input-sm"
+                        disabled={writeLocked}
+                        maxLength={300}
+                        value={ann.textEn}
+                        onChange={(e) => handleUpdateAnnouncement(idx, { textEn: e.target.value })}
+                        placeholder={lang === "zh" ? "English 公告內容" : "English announcement text"}
+                      />
+                    </div>
                     <input
-                      type="text"
+                      type="url"
                       className="input input-sm"
                       disabled={writeLocked}
-                      maxLength={300}
-                      value={ann.textZh}
-                      onChange={(e) => handleUpdateAnnouncement(idx, { textZh: e.target.value })}
-                      placeholder={lang === "zh" ? "繁體中文公告內容" : "Traditional Chinese announcement text"}
-                    />
-                    <input
-                      type="text"
-                      className="input input-sm"
-                      disabled={writeLocked}
-                      maxLength={300}
-                      value={ann.textEn}
-                      onChange={(e) => handleUpdateAnnouncement(idx, { textEn: e.target.value })}
-                      placeholder={lang === "zh" ? "English 公告內容" : "English announcement text"}
+                      value={ann.url || ""}
+                      onChange={(e) => handleUpdateAnnouncement(idx, { url: e.target.value })}
+                      placeholder={lang === "zh" ? "選填連結網址（https://...）" : "Optional link URL (https://...)"}
                     />
                   </div>
-                  <input
-                    type="url"
-                    className="input input-sm"
-                    disabled={writeLocked}
-                    value={ann.url || ""}
-                    onChange={(e) => handleUpdateAnnouncement(idx, { url: e.target.value })}
-                    placeholder={lang === "zh" ? "選填連結網址（https://...）" : "Optional link URL (https://...)"}
-                  />
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
-        {/* 2. Reserved Map Link (with side toggle, zero render when empty/off) */}
+        {/* 2. Reserved Map Link */}
         <div className="site-content-block stack-sm">
           <div className="row-between wrap-row">
             <label className="checkbox-inline">
@@ -473,191 +648,36 @@ export function AdminSiteContentPanel({
           </div>
         </div>
 
-        {/* 3. Flat Collapsible Rules & FAQ */}
-        <div className="site-content-block stack-sm">
-          <div className="row-between wrap-row">
-            <label className="checkbox-inline">
-              <input
-                type="checkbox"
-                checked={faqEnabled}
-                disabled={writeLocked}
-                onChange={(e) => setFaqEnabled(e.target.checked)}
-              />
-              <strong>
-                {lang === "zh"
-                  ? `啟用首頁規則與常見問題（${faqItems.length} 則）`
-                  : `Enable Homepage Rules & FAQ (${faqItems.length})`}
-              </strong>
-            </label>
-            <div className="row-gap wrap-row">
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost btn-nowrap"
-                disabled={writeLocked}
-                onClick={handleRestoreBuiltinRpFaq}
-              >
-                <RefreshIcon size={12} />
-                <span>{lang === "zh" ? "還原內建資源包說明" : "Restore Built-in Pack FAQ"}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs btn-secondary btn-nowrap"
-                disabled={writeLocked}
-                onClick={handleAddFaq}
-              >
-                <span aria-hidden="true">+</span>
-                <span>{lang === "zh" ? "新增問答" : "Add FAQ"}</span>
-              </button>
-            </div>
-          </div>
+        {/* 3. Custom FAQs (with Context Pinning, Tags, Reorder, Preset Loader & AI Translate) */}
+        <FaqEditorSection
+          lang={lang}
+          writeLocked={writeLocked}
+          faqEnabled={faqEnabled}
+          faqItems={faqItems}
+          translatingKey={translatingKey}
+          onToggleEnabled={setFaqEnabled}
+          onLoadPresets={handleLoadPresetFaqs}
+          onAdd={handleAddFaq}
+          onUpdate={handleUpdateFaq}
+          onMove={(idx, dir) => setFaqItems((prev) => moveItem(prev, idx, dir))}
+          onRemove={handleRemoveFaq}
+          onTranslate={(idx, dir) => void handleTranslateFaq(idx, dir)}
+        />
 
-          <div className="stack-sm">
-            {faqItems.map((item, idx) => (
-              <div key={item.id} className="site-content-row">
-                <div className="row-between wrap-row">
-                  <span className="muted-xs">
-                    #{idx + 1} {item.builtin ? (lang === "zh" ? "（內建資源包說明）" : "(Built-in Pack Guide)") : ""}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost btn-danger-text"
-                    disabled={writeLocked}
-                    onClick={() => handleRemoveFaq(idx)}
-                  >
-                    <TrashIcon size={12} />
-                    <span>{lang === "zh" ? "移除" : "Remove"}</span>
-                  </button>
-                </div>
-                <div className="field-grid-2">
-                  <input
-                    type="text"
-                    className="input input-sm"
-                    disabled={writeLocked}
-                    value={item.questionZh}
-                    onChange={(e) => handleUpdateFaq(idx, { questionZh: e.target.value })}
-                    placeholder={lang === "zh" ? "繁體中文標題" : "Traditional Chinese title"}
-                  />
-                  <input
-                    type="text"
-                    className="input input-sm"
-                    disabled={writeLocked}
-                    value={item.questionEn}
-                    onChange={(e) => handleUpdateFaq(idx, { questionEn: e.target.value })}
-                    placeholder={lang === "zh" ? "English 標題" : "English title"}
-                  />
-                </div>
-                <div className="field-grid-2">
-                  <textarea
-                    className="input input-sm"
-                    rows={3}
-                    disabled={writeLocked}
-                    value={item.answerZh}
-                    onChange={(e) => handleUpdateFaq(idx, { answerZh: e.target.value })}
-                    placeholder={lang === "zh" ? "繁體中文解答（支援換行分段）" : "Traditional Chinese answer"}
-                  />
-                  <textarea
-                    className="input input-sm"
-                    rows={3}
-                    disabled={writeLocked}
-                    value={item.answerEn}
-                    onChange={(e) => handleUpdateFaq(idx, { answerEn: e.target.value })}
-                    placeholder={lang === "zh" ? "English 解答" : "English answer"}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 3-State Launcher Verification Status Selector (all 28 launchers -> PUT /api/admin/launcher-status) */}
-      <section className={`card stack-md ${dirtyLauncherIds.length > 0 ? "vis-admin-card-dirty" : ""}`}>
-        <div className="row-between wrap-row" style={{ gap: "0.75rem" }}>
-          <div className="min-w-0">
-            <div className="row-gap wrap-row">
-              <h3 className="section-title-sm" style={{ margin: 0 }}>
-                {lang === "zh" ? "啟動器實測狀態管理（28 款）" : "Launcher Verification Status (28 Launchers)"}
-              </h3>
-              {dirtyLauncherIds.length > 0 && (
-                <span className="badge badge-warn-subtle vis-dirty-badge">
-                  {lang === "zh" ? `未儲存 (${dirtyLauncherIds.length})` : `Unsaved (${dirtyLauncherIds.length})`}
-                </span>
-              )}
-            </div>
-            <p className="muted-sm" style={{ margin: "0.2rem 0 0" }}>
-              {lang === "zh"
-                ? "即時同步至首頁指南摘要列與各啟動器徽章（已實測 / 待實測 / 異常待修）。"
-                : "Syncs directly to the Home guide summary and launcher badges (Verified / Untested / Degraded)."}
-            </p>
-          </div>
-          <div className="row-gap wrap-row">
-            <input
-              type="search"
-              className="input input-sm"
-              style={{ width: "180px" }}
-              value={launcherSearch}
-              onChange={(e) => setLauncherSearch(e.target.value)}
-              placeholder={lang === "zh" ? "篩選啟動器..." : "Filter launchers..."}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-primary btn-nowrap"
-              disabled={writeLocked || savingLaunchers || dirtyLauncherIds.length === 0}
-              onClick={() => void handleSaveLauncherStatuses()}
-            >
-              <CheckIcon size={14} />
-              <span>
-                {savingLaunchers
-                  ? lang === "zh"
-                    ? "儲存中..."
-                    : "Saving..."
-                  : lang === "zh"
-                    ? `儲存狀態變更${dirtyLauncherIds.length > 0 ? ` (${dirtyLauncherIds.length})` : ""}`
-                    : `Save Statuses${dirtyLauncherIds.length > 0 ? ` (${dirtyLauncherIds.length})` : ""}`}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="launcher-status-admin-grid">
-          {visibleLaunchers.map((l) => {
-            const curStatus = launcherMap[l.id] || "untested";
-            return (
-              <div key={l.id} className="launcher-status-admin-row">
-                <div className="min-w-0">
-                  <strong className="launcher-status-admin-name">
-                    {lang === "zh" ? l.nameZh : l.name}
-                  </strong>
-                  <span className="muted-xs">
-                    {l.category === "auto"
-                      ? lang === "zh"
-                        ? "全自動"
-                        : "Auto"
-                      : lang === "zh"
-                        ? "多實例"
-                        : "Multi-instance"}
-                  </span>
-                </div>
-                <select
-                  className={`input input-sm launcher-status-select status-${curStatus}`}
-                  value={curStatus}
-                  disabled={writeLocked}
-                  aria-label={`${l.name} status`}
-                  onChange={(e) =>
-                    setLauncherMap((prev) => ({
-                      ...prev,
-                      [l.id]: e.target.value as LauncherVerifiedStatus
-                    }))
-                  }
-                >
-                  <option value="untested">{lang === "zh" ? "待實測" : "Untested"}</option>
-                  <option value="verified">{lang === "zh" ? "已實測" : "Verified"}</option>
-                  <option value="issue">{lang === "zh" ? "異常待修" : "Degraded"}</option>
-                </select>
-              </div>
-            );
-          })}
-        </div>
+        {/* 4. Custom Server Rules (independent toggle, Tags, Reorder & AI Translate) */}
+        <RulesEditorSection
+          lang={lang}
+          writeLocked={writeLocked}
+          rulesEnabled={rulesEnabled}
+          ruleItems={ruleItems}
+          translatingKey={translatingKey}
+          onToggleEnabled={setRulesEnabled}
+          onAdd={handleAddRule}
+          onUpdate={handleUpdateRule}
+          onMove={(idx, dir) => setRuleItems((prev) => moveItem(prev, idx, dir))}
+          onRemove={handleRemoveRule}
+          onTranslate={(idx, dir) => void handleTranslateRule(idx, dir)}
+        />
       </section>
     </div>
   );

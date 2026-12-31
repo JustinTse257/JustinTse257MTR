@@ -291,8 +291,8 @@ export function PackDisplayControls({
           <ChevronDownIcon size={14} className="vis-accordion-chevron" />
           <span>
             {lang === "zh"
-              ? `管理類別（${categories.length} 個 · 改動後請按右上「儲存排序、類別與合併設定」）`
-              : `Manage Categories (${categories.length} · click Save Display Settings to persist)`}
+              ? `管理類別（${categories.length} 個 · 改動後請按右上「一次儲存全部設定與已修改項目」）`
+              : `Manage Categories (${categories.length} · click Save All Settings & Modified Items to persist)`}
           </span>
         </summary>
         <div className="vis-sub-body stack-sm">

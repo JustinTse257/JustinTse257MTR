@@ -367,6 +367,15 @@ export interface SiteMapLinkConfig {
   labelEn?: string;
 }
 
+export type SiteFaqContext =
+  | "general"
+  | "home:server"
+  | "home:install"
+  | "home:mods"
+  | "home:rps"
+  | "home:changelog"
+  | "suggestions";
+
 export interface SiteFaqItem {
   id: string;
   questionZh: string;
@@ -374,6 +383,17 @@ export interface SiteFaqItem {
   answerZh: string;
   answerEn: string;
   builtin?: boolean;
+  context?: SiteFaqContext;
+  tags?: string[];
+}
+
+export interface SiteRuleItem {
+  id: string;
+  titleZh: string;
+  titleEn: string;
+  bodyZh: string;
+  bodyEn: string;
+  tags?: string[];
 }
 
 export interface SiteContentConfig {
@@ -382,6 +402,8 @@ export interface SiteContentConfig {
   mapLink: SiteMapLinkConfig;
   faqEnabled: boolean;
   faqItems: SiteFaqItem[];
+  rulesEnabled?: boolean;
+  ruleItems?: SiteRuleItem[];
 }
 
 export interface PortalConfig {

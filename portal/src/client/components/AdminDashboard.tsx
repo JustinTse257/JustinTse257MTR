@@ -5,8 +5,10 @@ import { api } from "../api";
 import { getDict } from "../i18n";
 import { getRamCacheEpoch, setCachedAdminDrafts } from "../ramCache";
 import { AdminDraftsPanel } from "./AdminDraftsPanel";
+import { AdminSiteContentPanel } from "./AdminSiteContentPanel";
 import { AdminVisibilityPanel } from "./AdminVisibilityPanel";
 import {
+  BookOpenIcon,
   InboxIcon,
   ListIcon,
   PackageIcon,
@@ -76,6 +78,7 @@ export function AdminDashboard({
   );
 
   const [siteContentDirty, setSiteContentDirty] = useState(false);
+  const [launcherStatusDirty, setLauncherStatusDirty] = useState(false);
   const [visSectionsDirty, setVisSectionsDirty] = useState(false);
   const [visItemsDirty, setVisItemsDirty] = useState(false);
 
@@ -299,12 +302,17 @@ export function AdminDashboard({
 
   useEffect(() => {
     onUnsavedChangesChange?.(
-      serverInfoState.isSrvInfoDirty || siteContentDirty || visSectionsDirty || visItemsDirty
+      serverInfoState.isSrvInfoDirty ||
+        siteContentDirty ||
+        launcherStatusDirty ||
+        visSectionsDirty ||
+        visItemsDirty
     );
   }, [
     serverInfoState.isSrvInfoDirty,
     onUnsavedChangesChange,
     siteContentDirty,
+    launcherStatusDirty,
     visItemsDirty,
     visSectionsDirty
   ]);
@@ -430,6 +438,16 @@ export function AdminDashboard({
             >
               <ServerIcon size={15} />
               <span>{lang === "zh" ? "伺服器連線" : "Server Info"}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "site_content"}
+              className={`tab-btn ${subTab === "site_content" ? "active" : ""}`}
+              onClick={() => setSubTab("site_content")}
+            >
+              <BookOpenIcon size={15} />
+              <span>{lang === "zh" ? "網站內容" : "Site Content"}</span>
             </button>
             <button
               type="button"
@@ -565,7 +583,7 @@ export function AdminDashboard({
           />
         )}
 
-        {/* 5b. Server Connection Settings & Site Content (Announcements / Map / FAQ / Launcher Statuses) */}
+        {/* 5b. Server Connection Settings & 28-Launcher Verification Status */}
         {subTab === "server" && (
           <AdminServerInfoPanel
             lang={lang}
@@ -575,7 +593,20 @@ export function AdminDashboard({
             isPreviewing={isPreviewing}
             state={serverInfoState}
             onRefreshAll={onRefreshAll}
-            onSiteContentDirtyChange={setSiteContentDirty}
+            onSiteContentDirtyChange={setLauncherStatusDirty}
+            onToast={onToast}
+          />
+        )}
+
+        {/* 5b2. Independent Site Content Panel (Announcements / Map / FAQ / Server Rules + AI Translate) */}
+        {subTab === "site_content" && (
+          <AdminSiteContentPanel
+            lang={lang}
+            config={config}
+            isOffline={isOffline}
+            isPreviewing={isPreviewing}
+            onSaved={onRefreshAll}
+            onDirtyChange={setSiteContentDirty}
             onToast={onToast}
           />
         )}

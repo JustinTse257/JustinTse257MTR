@@ -9,6 +9,11 @@ import type {
   VisibilitySectionKey
 } from "../../shared/types";
 import { LAUNCHER_GUIDES } from "../../shared/launchers";
+import {
+  translateSiteContent,
+  type SiteContentTranslateDirection,
+  type SiteContentTranslateKind
+} from "../ai";
 import { notifyAdminUserCreated } from "../discord";
 import {
   checkRateLimit,
@@ -414,26 +419,71 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
     });
   }
 
-  // Admin/Owner: update site content (Scheme A announcements, reserved map link, flat collapsible FAQ)
+  // Admin/Owner: update site content (Scheme A announcements, reserved map link, FAQ & Server Rules)
   if (path === "/api/admin/site-content" && (method === "PUT" || method === "PATCH")) {
     const body = await readJsonBody<Partial<import("../../shared/types").SiteContentConfig>>(request);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
     }
     const saved = await saveSiteContent(env.PORTAL_KV, body);
+    const ruleCount = (saved.ruleItems || []).length;
     await recordAuditAndNotify(env, ctx, user, {
       action: "site_content_update",
-      summaryZh: `更新網站公告／地圖／常見問題設定（公告 ${saved.announcements.length} 則、FAQ ${saved.faqItems.length} 則）`,
-      summaryEn: `Updated site announcements / map / FAQ settings (${saved.announcements.length} notices, ${saved.faqItems.length} FAQs)`,
+      summaryZh: `更新網站內容設定（公告 ${saved.announcements.length} 則、FAQ ${saved.faqItems.length} 則、規則 ${ruleCount} 則）`,
+      summaryEn: `Updated site content (${saved.announcements.length} notices, ${saved.faqItems.length} FAQs, ${ruleCount} rules)`,
       details: {
         announcementsEnabled: saved.announcementsEnabled,
         announcementCount: saved.announcements.length,
         mapEnabled: saved.mapLink.enabled,
         faqEnabled: saved.faqEnabled,
-        faqCount: saved.faqItems.length
+        faqCount: saved.faqItems.length,
+        rulesEnabled: Boolean(saved.rulesEnabled),
+        ruleCount
       }
     });
     return json({ ok: true, siteContent: saved });
+  }
+
+  // Admin/Owner: AI translate a single site content entry (announcement / faq / rule)
+  if (path === "/api/admin/ai/translate-site-content" && method === "POST") {
+    const rl = await checkRateLimit(env.PORTAL_KV, `ai-translate:${user.id}`, 30, 600, 0);
+    if (!rl.allowed) {
+      return json(
+        {
+          error: `AI 翻譯請求過於頻繁，請於 ${rl.retryAfter} 秒後再試 / Too many AI translation requests, retry in ${rl.retryAfter}s.`
+        },
+        429
+      );
+    }
+    const body = await readJsonBody<{
+      kind?: string;
+      direction?: string;
+      text?: string;
+      title?: string;
+      body?: string;
+    }>(request);
+    if (!body || typeof body !== "object") {
+      return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
+    }
+    const kind = body.kind as SiteContentTranslateKind;
+    const direction = body.direction as SiteContentTranslateDirection;
+    if (kind !== "announcement" && kind !== "faq" && kind !== "rule") {
+      return json({ error: "無效的翻譯項目類型 / Invalid translation kind." }, 400);
+    }
+    if (direction !== "zh_to_en" && direction !== "en_to_zh") {
+      return json({ error: "無效的翻譯方向 / Invalid translation direction." }, 400);
+    }
+    const result = await translateSiteContent(env, {
+      kind,
+      direction,
+      text: body.text,
+      title: body.title,
+      body: body.body
+    });
+    if (!result.ok) {
+      return json({ ok: false, error: result.error || "Translation failed" }, 502);
+    }
+    return json(result);
   }
 
   // Owner-only: delete a single public changelog entry

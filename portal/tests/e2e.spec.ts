@@ -132,10 +132,32 @@ async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
       faqItems: [
         {
           id: "builtin-rp-guide",
+          context: "home:rps",
+          tags: ["資源包", "安裝", "材質", "自動套用"],
           questionZh: "遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？",
           questionEn: "What do pink/purple text, red backgrounds, or locked items in Resource Packs mean?",
           answerZh: "1. 粉紫色字且無法移走屬自動套用資源包。\n2. 紅色底版本提示屬正常現象。\n3. 其餘項目可於遊戲內手動開關。",
           answerEn: "1. Pink/purple locked entries are auto-applied packs.\n2. Red version warnings are normal.\n3. Other entries can be toggled manually."
+        },
+        {
+          id: "preset-faq-saves",
+          context: "home:install",
+          tags: ["安裝", "存檔", "更新", "效能", "RAM"],
+          questionZh: "會唔會覆蓋我原本嘅世界存檔、按鍵或模組？",
+          questionEn: "Will this overwrite my existing worlds, keybinds, or mods?",
+          answerZh: "不會！安裝程式預設會建立獨立遊戲資料夾，絕不觸碰原有存檔。",
+          answerEn: "No! The installer creates a separate profile folder and never touches existing worlds."
+        }
+      ],
+      rulesEnabled: true,
+      ruleItems: [
+        {
+          id: "rule-1",
+          titleZh: "切勿破壞他人建築與鐵路設施",
+          titleEn: "No griefing builds or railway assets",
+          bodyZh: "請尊重所有玩家的心血，禁止未經許可拆改他人車站或列車。",
+          bodyEn: "Respect all players' work; do not alter or destroy others' stations or trains.",
+          tags: ["建築", "禮儀"]
         }
       ]
     }
@@ -787,9 +809,24 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await page.locator(".main-nav button").first().click();
     await page.waitForSelector(".hero-card");
 
-    // Built-in FAQ title omits "(3 合 1 指南)"
-    await expect(page.locator(".flat-faq-list")).toContainText("遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？");
-    await expect(page.locator(".flat-faq-list")).not.toContainText("3 合 1 指南");
+    // Inline homepage FAQ removed; Help Center now opens from topbar '?' button
+    await expect(page.locator(".flat-faq-section")).toHaveCount(0);
+    await expect(page.locator(".help-trigger-btn")).toBeVisible();
+    await page.locator(".help-trigger-btn").click();
+    const helpDialog = page.locator("dialog.help-drawer-dialog[open]");
+    await expect(helpDialog).toBeVisible();
+    await expect(helpDialog).toContainText("遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？");
+    await expect(helpDialog).not.toContainText("3 合 1 指南");
+    // Popular tag chips default to 6 + "+N 更多" expand button
+    const moreChip = helpDialog.locator(".help-chip-more");
+    await expect(moreChip).toBeVisible();
+    await moreChip.click();
+    await expect(moreChip).toContainText("收合");
+    // Switch to Server Rules tab
+    await helpDialog.getByRole("tab", { name: /伺服器規則/ }).click();
+    await expect(helpDialog).toContainText("切勿破壞他人建築與鐵路設施");
+    await helpDialog.locator(".help-drawer-close").click();
+    await expect(helpDialog).toHaveCount(0);
 
     // Compact changelog displays only latest 3 rows & opens full modal
     await expect(page.locator(".compact-changelog-row")).toHaveCount(3);
@@ -1813,6 +1850,87 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
       // 1) Home (Mods tab + expanded filter panel + Resource Packs tab + Launcher Guide Modal)
       await scanPageGeometry(page, `${vp.label} Home (Mods)`);
+
+      // Verify topbar primary row stays single-line with '?' help button (no overflow / no wrap)
+      const topbarCheck = await page.evaluate(() => {
+        const row = document.querySelector(".topbar-row-primary") as HTMLElement | null;
+        const helpBtn = document.querySelector(".help-trigger-btn") as HTMLElement | null;
+        const langBtn = document.querySelector(".lang-toggle") as HTMLElement | null;
+        const rightWrap = document.querySelector(".topbar-right") as HTMLElement | null;
+        if (!row || !helpBtn || !langBtn || !rightWrap) return { ok: false, reason: "missing elements" };
+        const rowR = row.getBoundingClientRect();
+        const helpR = helpBtn.getBoundingClientRect();
+        const langR = langBtn.getBoundingClientRect();
+        const rightR = rightWrap.getBoundingClientRect();
+        const sameLine = Math.abs(helpR.top + helpR.height / 2 - (langR.top + langR.height / 2)) <= 6;
+        const noOverlap = helpR.right <= langR.left + 0.5;
+        const inBounds = rightR.right <= window.innerWidth + 1 && rowR.height <= 68;
+        return {
+          ok: sameLine && noOverlap && inBounds,
+          reason: `sameLine=${sameLine} noOverlap=${noOverlap} inBounds=${inBounds} rowH=${rowR.height.toFixed(1)}`
+        };
+      });
+      expect(topbarCheck.ok, `${vp.label} topbar single-line with ? button (${topbarCheck.reason})`).toBe(true);
+
+      // Verify Help Center Drawer geometry across all 4 viewports (gap >= 6px, zero overlap/overflow)
+      await page.locator(".help-trigger-btn").click();
+      await page.waitForSelector("dialog.help-drawer-dialog[open]");
+      await page.waitForTimeout(240);
+      const helpDrawerReport = await page.locator("dialog.help-drawer-dialog[open]").evaluate((dlg, label) => {
+        const MIN_GAP = 6;
+        const issues: string[] = [];
+        const dlgEl = dlg as HTMLElement;
+        const dlgRect = dlgEl.getBoundingClientRect();
+        if (dlgRect.left < -1 || dlgRect.right > window.innerWidth + 1 || dlgRect.bottom > window.innerHeight + 1) {
+          issues.push(
+            `[${label}] help drawer out of viewport: L=${dlgRect.left.toFixed(1)} R=${dlgRect.right.toFixed(1)} B=${dlgRect.bottom.toFixed(1)}`
+          );
+        }
+        if (dlgEl.scrollWidth > dlgEl.clientWidth + 1) {
+          issues.push(`[${label}] help drawer horizontal overflow: scrollW=${dlgEl.scrollWidth} > clientW=${dlgEl.clientWidth}`);
+        }
+        const checkStackGap = (els: Element[], groupName: string) => {
+          const vis = els.filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          for (let i = 0; i < vis.length; i++) {
+            const r = vis[i].getBoundingClientRect();
+            if (r.right > dlgRect.right + 1 || r.left < dlgRect.left - 1) {
+              issues.push(`[${label}] ${groupName}[${i}] overflows drawer bounds`);
+            }
+            if (i + 1 < vis.length) {
+              const nr = vis[i + 1].getBoundingClientRect();
+              const gap = nr.top - r.bottom;
+              if (gap < MIN_GAP - 0.5) {
+                issues.push(`[${label}] ${groupName}[${i}->${i + 1}] vertical gap=${gap.toFixed(2)}px (< ${MIN_GAP}px)`);
+              }
+            }
+          }
+        };
+        const controls = Array.from(
+          dlgEl.querySelectorAll(".help-drawer-tabs, .help-search-wrap, .help-chips-row")
+        );
+        checkStackGap(controls, "controls");
+        const faqItems = Array.from(dlgEl.querySelectorAll(".help-accordion-item"));
+        checkStackGap(faqItems, "faqItems");
+        const bodyEl = dlgEl.querySelector(".help-drawer-body");
+        const footerBtn = dlgEl.querySelector(".help-feedback-cta");
+        if (bodyEl && footerBtn) {
+          const br = bodyEl.getBoundingClientRect();
+          const fr = footerBtn.getBoundingClientRect();
+          if (fr.top < br.bottom - 1) {
+            issues.push(`[${label}] footer CTA overlaps drawer body`);
+          }
+          if (fr.right > dlgRect.right + 1 || fr.left < dlgRect.left - 1) {
+            issues.push(`[${label}] footer CTA overflows drawer bounds`);
+          }
+        }
+        return issues;
+      }, vp.label);
+      expect(helpDrawerReport, `${vp.label} Help Center Drawer geometry issues`).toEqual([]);
+      await page.locator("dialog.help-drawer-dialog[open] .help-drawer-close").click();
+
       const filterToggle = page.locator(".pack-toolbar-actions button").first();
       if (await filterToggle.isVisible()) {
         await filterToggle.click();
@@ -1826,7 +1944,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       await page.waitForSelector("dialog.portal-dialog[open]");
       const guideDialog = page.locator("dialog.portal-dialog[open]");
 
-      // Verify SparklesIcon SVG replaced the sparkles emoji on the recommendation header
+      // Verify colorful ✨ emoji is restored on the recommendation header
       const recCheck = await guideDialog.evaluate((dlg) => {
         const titleEl = dlg.querySelector(".launcher-recommend-title");
         return {
@@ -1834,8 +1952,8 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           text: (titleEl?.textContent || "").trim()
         };
       });
-      expect(recCheck.hasSvg, `${vp.label} recommendation header renders SparklesIcon SVG`).toBe(true);
-      expect(recCheck.text, `${vp.label} recommendation header contains no ✨ emoji`).not.toContain("✨");
+      expect(recCheck.hasSvg, `${vp.label} recommendation header uses emoji instead of SVG`).toBe(false);
+      expect(recCheck.text, `${vp.label} recommendation header renders ✨ emoji`).toContain("✨");
 
       // Expand recommendations box briefly so its layout is also covered
       const recSummary = guideDialog.locator(".launcher-recommend-summary");
@@ -2096,7 +2214,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         await scanPageGeometry(page, `${vp.label} Admin ${tabId}`);
       }
 
-      for (const tabPattern of [/整合包項目管理/, /草稿區/, /建議審核|審核建議/, /伺服器連線/, /頁面可見度/, /操作紀錄/]) {
+      for (const tabPattern of [/整合包項目管理/, /草稿區/, /建議審核|審核建議/, /伺服器連線/, /網站內容/, /頁面可見度/, /操作紀錄/]) {
         const tabBtn = page.getByRole("tab", { name: tabPattern }).first();
         if (await tabBtn.isVisible()) {
           await tabBtn.click();

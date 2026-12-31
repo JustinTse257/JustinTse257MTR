@@ -7,7 +7,7 @@ import {
 } from "../../shared/launchers";
 import type { Lang, LauncherVerifiedStatus, PortalConfig } from "../../shared/types";
 import type { SuggestionPrefillRequest } from "../App";
-import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon, SparklesIcon } from "./Icons";
+import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 
 const JAVAAGENT_ARG = "-javaagent:unsup.jar";
@@ -174,7 +174,7 @@ export function LauncherGuideModal({
         >
           <summary className="launcher-recommend-summary">
             <span className="launcher-recommend-title">
-              <SparklesIcon size={15} className="launcher-recommend-icon" />
+              <span className="launcher-recommend-emoji" aria-hidden="true">✨</span>
               <span>
                 {lang === "zh"
                   ? "尚未安裝啟動器？按帳號推薦下載"

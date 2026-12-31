@@ -263,6 +263,25 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload)
     }),
+  adminTranslateSiteContent: (payload: {
+    kind: "announcement" | "faq" | "rule";
+    direction: "zh_to_en" | "en_to_zh";
+    text?: string;
+    title?: string;
+    body?: string;
+  }) =>
+    req<{
+      ok: boolean;
+      usedAi: boolean;
+      text?: string;
+      title?: string;
+      body?: string;
+      modelUsed?: string;
+      error?: string;
+    }>("/api/admin/ai/translate-site-content", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
   adminDeleteChangelog: (id: string) =>
     req<{ ok: boolean; deletedId: string }>(`/api/admin/changelog/${encodeURIComponent(id)}`, {
       method: "DELETE"

@@ -32,6 +32,12 @@
     grid-column: auto;
     grid-row: auto;
     justify-self: auto;
+    gap: 0.35rem;
+  }
+
+  .help-trigger-btn {
+    width: 30px;
+    height: 30px;
   }
 
   .brand {

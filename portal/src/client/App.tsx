@@ -9,19 +9,23 @@ import type {
   PublicDraftPoll,
   PublicUser,
   ServerConnectionResponse,
+  SiteFaqContext,
   SuggestionItem,
   VisibilityMap
 } from "../shared/types";
+import { DEFAULT_SITE_CONTENT } from "../shared/visibilityDefaults";
 import { api, ApiError, getPreviewAsHeader, setPreviewAsHeader } from "./api";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { AnnouncementBar } from "./components/AnnouncementBar";
 import { Avatar } from "./components/Avatar";
+import { HelpCenterDrawer } from "./components/HelpCenterDrawer";
 import {
   ChevronDownIcon,
   ClockIcon,
   CloseIcon,
   CopyIcon,
   ExternalLinkIcon,
+  HelpCircleIcon,
   LogOutIcon,
   RefreshIcon,
   ShareIcon,
@@ -142,6 +146,8 @@ export function App() {
   const shareCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [relaySwitching, setRelaySwitching] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
+  const [activeHomeSection, setActiveHomeSection] = useState<SiteFaqContext>("home:server");
 
   // Dismissible MC ID prompt banner for approved members without minecraftId
   const [mcIdBannerDismissed, setMcIdBannerDismissed] = useState<boolean>(() => isMcIdBannerDismissed());
@@ -1145,6 +1151,24 @@ export function App() {
     }
   }, [isPreviewing, effectiveIsStaff, page]);
 
+  const siteContent = config.siteContent || DEFAULT_SITE_CONTENT;
+  const visibleHelpFaqs = siteContent.faqEnabled
+    ? (siteContent.faqItems || []).filter((f) => Boolean((f.questionZh || "").trim() || (f.questionEn || "").trim()))
+    : [];
+  const visibleHelpRules = siteContent.rulesEnabled
+    ? (siteContent.ruleItems || []).filter((r) =>
+        Boolean(
+          (r.titleZh || "").trim() ||
+            (r.titleEn || "").trim() ||
+            (r.bodyZh || "").trim() ||
+            (r.bodyEn || "").trim()
+        )
+      )
+    : [];
+  const hasHelpContent = visibleHelpFaqs.length > 0 || visibleHelpRules.length > 0;
+  const activeHelpContext: SiteFaqContext =
+    page === "suggestions" ? "suggestions" : page === "home" ? activeHomeSection : "general";
+
   return (
     <div className="app-shell">
       {/* Clean 2-row Mobile / 1-row Desktop Top Navigation */}
@@ -1167,6 +1191,19 @@ export function App() {
             </button>
 
             <div className="topbar-right">
+              {hasHelpContent && (
+                <button
+                  type="button"
+                  className="help-trigger-btn"
+                  onClick={() => setHelpDrawerOpen(true)}
+                  aria-label={lang === "zh" ? "開啟幫助中心（常見問題與規則）" : "Open Help Center (FAQ & Rules)"}
+                  aria-expanded={helpDrawerOpen}
+                  title={lang === "zh" ? "幫助中心" : "Help Center"}
+                >
+                  <HelpCircleIcon size={17} aria-hidden="true" />
+                </button>
+              )}
+
               <button
                 type="button"
                 className="lang-toggle"
@@ -1555,6 +1592,7 @@ export function App() {
                 onGoSuggestions={handleGoSuggestions}
                 onCopy={handleCopy}
                 onToast={showToast}
+                onActiveSectionChange={setActiveHomeSection}
               />
             )}
 
@@ -2133,6 +2171,20 @@ export function App() {
           ))}
         </div>
       </ModalDialog>
+
+      {/* Topbar Help Center Drawer (FAQ & Server Rules) */}
+      {hasHelpContent && (
+        <HelpCenterDrawer
+          open={helpDrawerOpen}
+          lang={lang}
+          faqItems={visibleHelpFaqs}
+          ruleItems={visibleHelpRules}
+          activeContext={activeHelpContext}
+          hideSuggestionsLink={isSuggestionsHidden}
+          onClose={() => setHelpDrawerOpen(false)}
+          onGoFeedback={() => handleGoSuggestions({ tab: "feedback" })}
+        />
+      )}
 
       {/* Toast */}
       {toast && (

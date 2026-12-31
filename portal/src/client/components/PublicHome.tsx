@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LAUNCHER_GUIDES } from "../../shared/launchers";
 import { detectMtr3Locked, formatLocalizedOptionNote } from "../../shared/mtr3";
 import type {
@@ -12,6 +12,7 @@ import type {
   PublicUser,
   ServerConnectionResponse,
   ServerStatusResponse,
+  SiteFaqContext,
   VisibilityMap
 } from "../../shared/types";
 import { DEFAULT_SITE_CONTENT } from "../../shared/visibilityDefaults";
@@ -34,7 +35,6 @@ import {
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
-  HelpCircleIcon,
   InfoTipIcon,
   LinuxIcon,
   LockIcon,
@@ -64,6 +64,7 @@ interface PublicHomeProps {
   onGoSuggestions: (prefill?: SuggestionPrefillRequest) => void;
   onCopy: (text: string, label?: string) => void;
   onToast?: (msg: string, tone?: "ok" | "err") => void;
+  onActiveSectionChange?: (section: SiteFaqContext) => void;
 }
 
 type DesktopOs = "windows" | "macos" | "linux" | null;
@@ -161,9 +162,12 @@ export function PublicHome({
   onOpenAuth,
   onGoSuggestions,
   onCopy,
-  onToast
+  onToast,
+  onActiveSectionChange
 }: PublicHomeProps) {
   const t = getDict(lang);
+  const homeRootRef = useRef<HTMLDivElement>(null);
+  const [observedSection, setObservedSection] = useState<"home:server" | "home:install" | "home:pack" | "home:changelog">("home:server");
   const [tab, setTab] = useState<"mods" | "rps">("mods");
   const [filter, setFilter] = useState("");
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
@@ -473,10 +477,55 @@ export function PublicHome({
     return LAUNCHER_GUIDES.filter((l) => map[l.id] === "verified").length;
   }, [config.launcherVerifiedStatus]);
 
-  // Site content (Map Link + Collapsible Rules/FAQ) — strict zero-render when off or empty
+  // Site content (Map Link — strict zero-render when off or empty; FAQ/Rules now live in topbar Help Center)
   const siteContent = config.siteContent || DEFAULT_SITE_CONTENT;
   const showMapLink = Boolean(siteContent.mapLink?.enabled && siteContent.mapLink?.url?.trim());
-  const visibleFaqs = siteContent.faqEnabled ? (siteContent.faqItems || []).filter((f) => f.questionZh || f.questionEn) : [];
+
+  // Silent IntersectionObserver to detect the most visible homepage section for context-aware Help Center pinning
+  useEffect(() => {
+    const root = homeRootRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    const sections = Array.from(root.querySelectorAll<HTMLElement>("[data-help-section]"));
+    if (sections.length === 0) return;
+
+    const ratios = new Map<string, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.helpSection;
+          if (!key) continue;
+          ratios.set(key, entry.isIntersecting ? entry.intersectionRatio : 0);
+        }
+        let bestKey: "home:server" | "home:install" | "home:pack" | "home:changelog" | null = null;
+        let bestRatio = 0;
+        for (const [k, r] of ratios.entries()) {
+          if (
+            r > bestRatio &&
+            (k === "home:server" || k === "home:install" || k === "home:pack" || k === "home:changelog")
+          ) {
+            bestRatio = r;
+            bestKey = k;
+          }
+        }
+        if (bestKey) {
+          setObservedSection(bestKey);
+        }
+      },
+      { threshold: [0, 0.15, 0.35, 0.6], rootMargin: "-64px 0px -25% 0px" }
+    );
+
+    for (const el of sections) {
+      observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [isServerHidden, isInstallHidden, isModsHidden, isRpsHidden, changelogHidden]);
+
+  useEffect(() => {
+    if (!onActiveSectionChange) return;
+    const resolved: SiteFaqContext =
+      observedSection === "home:pack" ? (tab === "rps" ? "home:rps" : "home:mods") : observedSection;
+    onActiveSectionChange(resolved);
+  }, [observedSection, tab, onActiveSectionChange]);
 
   const serverNote =
     lang === "zh"
@@ -662,10 +711,10 @@ export function PublicHome({
   );
 
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" ref={homeRootRef}>
       {/* Server Connection Address & Live Status Card */}
       {!isServerHidden && (
-        <section className="card server-addr-card">
+        <section className="card server-addr-card" data-help-section="home:server">
           <div className="server-addr-head">
             <div className="server-addr-title-row">
               <ServerIcon size={18} className="server-addr-icon" />
@@ -849,7 +898,7 @@ export function PublicHome({
 
       {/* Hero & One-Line Install */}
       {!isInstallHidden && (
-        <section className="card hero-card">
+        <section className="card hero-card" data-help-section="home:install">
           <div className="hero-top">
             <div className="hero-copy">
               <h2 className="hero-title">{t.heroTitle}</h2>
@@ -1254,38 +1303,9 @@ export function PublicHome({
         onGoSuggestions={onGoSuggestions}
       />
 
-      {/* Flat Collapsible Rules & FAQ (zero render when disabled or empty) */}
-      {visibleFaqs.length > 0 && (
-        <section className="flat-faq-section" aria-label={t.faqTitle}>
-          <div className="flat-faq-heading">
-            <HelpCircleIcon size={16} className="faq-icon" />
-            <span>{t.faqTitle}</span>
-          </div>
-          <div className="flat-faq-list">
-            {visibleFaqs.map((item) => {
-              const q = lang === "zh" ? item.questionZh || item.questionEn : item.questionEn || item.questionZh;
-              const a = lang === "zh" ? item.answerZh || item.answerEn : item.answerEn || item.answerZh;
-              return (
-                <details key={item.id} className="flat-faq-item">
-                  <summary className="flat-faq-summary">
-                    <span>{q}</span>
-                    <ChevronDownIcon size={15} className="details-chevron" />
-                  </summary>
-                  <div className="flat-faq-answer">
-                    {a.split("\n").map((line, i) => (
-                      <p key={i}>{line}</p>
-                    ))}
-                  </div>
-                </details>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       {/* Live Mods & Resource Packs Inventory */}
       {!(isModsHidden && isRpsHidden) && (
-        <section className="card">
+        <section className="card" data-help-section="home:pack">
           {(() => {
             const activeBanner =
               tab === "mods"
@@ -1648,7 +1668,7 @@ export function PublicHome({
 
       {/* Compact Bottom Changelog (latest 3 summary rows + View Full Changelog Modal) */}
       {!changelogHidden && (
-        <section className="card compact-changelog-card">
+        <section className="card compact-changelog-card" data-help-section="home:changelog">
           <div className="compact-changelog-head">
             <div className="row-gap">
               <ClockIcon size={16} className="faq-icon" />
