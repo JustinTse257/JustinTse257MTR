@@ -99,7 +99,8 @@ describe("v1.6.2 Copy Terminal Settings to Other OS & Compliance", () => {
   });
 
   it("bumps changelog to v1.6.2 and stays zero-CDN / zero-Google-Fonts / zero-Turnstile", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
+    expect(CURRENT_PORTAL_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(PORTAL_CHANGELOG[0].version).toBe(CURRENT_PORTAL_VERSION);
     const v162 = PORTAL_CHANGELOG.find((r) => r.version === "v1.6.2");
     expect(v162).toBeDefined();
     expect(v162!.itemsZh.length).toBeGreaterThanOrEqual(3);

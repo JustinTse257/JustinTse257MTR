@@ -695,9 +695,9 @@ describe("v1.7.0 Public Discord Webhook Isolation & Version Sync", () => {
     expect(portalDeployNotifyYml).toContain("itemsZh");
     expect(portalDeployNotifyYml).toContain("itemsEn");
 
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
-    expect(pkgJson.version).toBe("1.8.2");
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.8.2");
+    expect(CURRENT_PORTAL_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(pkgJson.version).toBe(CURRENT_PORTAL_VERSION.replace(/^v/, ""));
+    expect(PORTAL_CHANGELOG[0].version).toBe(CURRENT_PORTAL_VERSION);
 
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|turnstile|unpkg\.com|jsdelivr\.net/i);
     expect(appSource).not.toMatch(/\.workers\.dev/i);

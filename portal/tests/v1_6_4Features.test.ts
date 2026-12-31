@@ -161,11 +161,11 @@ describe("v1.6.4 UX Polish, Plain-Language Copy, MTRBBS & PWA Assets", () => {
     expect(appSource).toContain("footer-share-btn");
   });
 
-  it("bumps version to v1.8.2 and stays strictly Mainland China accessible (zero CDN/Fonts/Turnstile)", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
-    expect(pkgJson.version).toBe("1.8.2");
+  it("keeps current version synchronized across changelog and package.json and stays strictly Mainland China accessible (zero CDN/Fonts/Turnstile)", () => {
+    expect(CURRENT_PORTAL_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(pkgJson.version).toBe(CURRENT_PORTAL_VERSION.replace(/^v/, ""));
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.6.4")).toBe(true);
-    expect(PORTAL_CHANGELOG[0].version).toBe("v1.8.2");
+    expect(PORTAL_CHANGELOG[0].version).toBe(CURRENT_PORTAL_VERSION);
     expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|turnstile|unpkg\.com|jsdelivr\.net/i);
     expect(appSource).not.toMatch(/\.workers\.dev/i);
     expect(publicHomeSource).not.toMatch(/\.workers\.dev|\.pages\.dev/i);

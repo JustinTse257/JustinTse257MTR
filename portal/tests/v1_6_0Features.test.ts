@@ -571,7 +571,8 @@ describe("v1.6.0 UI Consolidation & Compliance", () => {
     expect(adminDashboardSource).not.toContain("現有資源包與模組管理");
     expect(adminDashboardSource).not.toMatch(/id="batch-upload-files"[\s\S]{0,120}\baccept=/);
 
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.2");
+    expect(CURRENT_PORTAL_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(PORTAL_CHANGELOG[0].version).toBe(CURRENT_PORTAL_VERSION);
     expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.6.0")).toBe(true);
     expect(indexHtml).not.toContain("fonts.googleapis.com");
     expect(indexHtml).not.toContain("challenges.cloudflare.com");
