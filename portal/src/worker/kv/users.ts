@@ -1,7 +1,7 @@
 import type { UserStatus } from "../../shared/types";
 import { generateRandomHex, hashPassword, pickAvatarColor, verifyPassword } from "../crypto";
 import type { AdminProfileRecord, StoredUserRecord } from "../types";
-import { MIN_KV_TTL_SECONDS, putKvWithTtl } from "./shared";
+import { MIN_KV_TTL_SECONDS, kvPutWithRetry, putKvWithTtl } from "./shared";
 import {
   normalizeDisplayName,
   normalizeEmail,
@@ -181,12 +181,12 @@ export async function createMemberUser(
     ids.push(id);
   }
   const ops: Promise<unknown>[] = [
-    kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(record)),
-    kv.put(`${NAME_KEY_PREFIX}${norm}`, id),
-    kv.put(USERS_INDEX_KEY, JSON.stringify(ids))
+    kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(record)),
+    kvPutWithRetry(kv, `${NAME_KEY_PREFIX}${norm}`, id),
+    kvPutWithRetry(kv, USERS_INDEX_KEY, JSON.stringify(ids))
   ];
   if (normEmail) {
-    ops.push(kv.put(`${EMAIL_KEY_PREFIX}${normEmail}`, id));
+    ops.push(kvPutWithRetry(kv, `${EMAIL_KEY_PREFIX}${normEmail}`, id));
   }
   await Promise.all(ops);
   return { ok: true, user: record };
@@ -281,13 +281,13 @@ export async function updateMemberProfile(
     updatedAt: new Date().toISOString()
   };
 
-  const ops: Promise<unknown>[] = [kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
+  const ops: Promise<unknown>[] = [kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
   if (nextNorm !== existing.normalizedName) {
-    ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
+    ops.push(kvPutWithRetry(kv, `${NAME_KEY_PREFIX}${nextNorm}`, id));
     ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
   }
   if (nextNormEmail !== existing.normalizedEmail) {
-    if (nextNormEmail) ops.push(kv.put(`${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
+    if (nextNormEmail) ops.push(kvPutWithRetry(kv, `${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
     if (existing.normalizedEmail) ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));
   }
   await Promise.all(ops);
@@ -348,7 +348,7 @@ export async function updateAdminProfile(
     devMode: nextDevMode,
     updatedAt: new Date().toISOString()
   };
-  await kv.put(ADMIN_PROFILE_KEY, JSON.stringify(updated));
+  await kvPutWithRetry(kv, ADMIN_PROFILE_KEY, JSON.stringify(updated));
   return { ok: true, profile: updated };
 }
 
@@ -394,7 +394,7 @@ export async function updateMemberStatus(
     role: status === "disabled" ? "member" : existing.role === "admin" ? "admin" : "member",
     updatedAt: new Date().toISOString()
   };
-  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  await kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
   return updated;
 }
 
@@ -419,7 +419,7 @@ export async function updateMemberRole(
     role,
     updatedAt: new Date().toISOString()
   };
-  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  await kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
   return { ok: true, user: updated };
 }
 
@@ -447,7 +447,7 @@ export async function resetMemberPassword(
     mustChangePassword: nextMustChange || undefined,
     updatedAt: new Date().toISOString()
   };
-  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  await kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
   return { ok: true, user: updated };
 }
 
@@ -485,7 +485,7 @@ export async function changeMemberPassword(
     mustChangePassword: undefined,
     updatedAt: new Date().toISOString()
   };
-  await kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
+  await kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated));
   return { ok: true, user: updated };
 }
 
@@ -647,13 +647,13 @@ export async function ownerUpdateMemberUser(
     updatedAt: new Date().toISOString()
   };
 
-  const ops: Promise<unknown>[] = [kv.put(`${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
+  const ops: Promise<unknown>[] = [kvPutWithRetry(kv, `${USER_KEY_PREFIX}${id}`, JSON.stringify(updated))];
   if (nextNorm !== existing.normalizedName) {
-    ops.push(kv.put(`${NAME_KEY_PREFIX}${nextNorm}`, id));
+    ops.push(kvPutWithRetry(kv, `${NAME_KEY_PREFIX}${nextNorm}`, id));
     ops.push(kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`));
   }
   if (nextNormEmail !== existing.normalizedEmail) {
-    if (nextNormEmail) ops.push(kv.put(`${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
+    if (nextNormEmail) ops.push(kvPutWithRetry(kv, `${EMAIL_KEY_PREFIX}${nextNormEmail}`, id));
     if (existing.normalizedEmail) ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));
   }
   await Promise.all(ops);
@@ -667,7 +667,7 @@ export async function deleteMemberUser(kv: KVNamespace, id: string): Promise<boo
   const ops: Promise<unknown>[] = [
     kv.delete(`${USER_KEY_PREFIX}${id}`),
     kv.delete(`${NAME_KEY_PREFIX}${existing.normalizedName}`),
-    kv.put(USERS_INDEX_KEY, JSON.stringify(ids))
+    kvPutWithRetry(kv, USERS_INDEX_KEY, JSON.stringify(ids))
   ];
   if (existing.normalizedEmail) {
     ops.push(kv.delete(`${EMAIL_KEY_PREFIX}${existing.normalizedEmail}`));

@@ -514,7 +514,9 @@ export const api = {
       method: "POST"
     }),
 
-  adminImportExternalAsset: (payload: import("../shared/types").ExternalImportPayload) =>
+  adminImportExternalAsset: (
+    payload: import("../shared/types").ExternalImportPayload & { skipAudit?: boolean }
+  ) =>
     req<{ ok: boolean; triggered: boolean; workflowUrl: string }>("/api/admin/import-external", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -900,6 +902,36 @@ export const api = {
     req<{ ok: boolean; item: import("../shared/types").PackDraftItem }>("/api/admin/drafts", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+
+  adminCreateDraftsBatch: (
+    items: Array<{
+      kind: "mod" | "resourcepack";
+      name: string;
+      sourceType?: import("../shared/types").DraftSourceType;
+      url?: string;
+      side?: "both" | "client" | "server";
+      rpMode?: "auto" | "optional";
+      optionDefault?: boolean;
+      optionDescription?: string;
+      descriptionZh?: string;
+      descriptionEn?: string;
+      notes?: string;
+      attachmentAssetId?: number;
+      attachmentAssetName?: string;
+      attachmentReleaseTag?: string;
+      ownerOnly?: boolean;
+      visibility?: import("../shared/types").DraftVisibility;
+      teaserMessageZh?: string;
+      teaserMessageEn?: string;
+      pollExpiresAt?: string | null;
+      pollExpireAction?: import("../shared/types").DraftExpireAction;
+      pollCleanupAction?: import("../shared/types").DraftCleanupAction;
+    }>
+  ) =>
+    req<{ ok: boolean; items: import("../shared/types").PackDraftItem[]; count: number }>("/api/admin/drafts/batch", {
+      method: "POST",
+      body: JSON.stringify({ items })
     }),
 
   adminUpdateDraft: (

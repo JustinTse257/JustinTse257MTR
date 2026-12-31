@@ -35,6 +35,7 @@ import {
   cleanupDraftsAfterBatchPublish,
   clearPendingQueue,
   createPackDraft,
+  createPackDraftsBatch,
   deletePackDraft,
   dismissCustomScan,
   getCustomDescriptions,
@@ -48,6 +49,7 @@ import {
   listTrashedSuggestions,
   MAX_PENDING_QUEUE_ITEMS,
   removeTrashedSuggestion,
+  removeTrashedSuggestionsBatch,
   restoreCustomScan,
   savePendingPublishRecord,
   savePendingQueue,
@@ -59,6 +61,7 @@ import { checkModUpdates, lookupCustomFileOnModrinth } from "../modrinth";
 import type { Env } from "../types";
 import {
   applyInstallTerminalMergePatch,
+  applyPackItemVisibilityPatchInMemory,
   arePackDisplayGlobalSettingsEqual,
   buildAdminInstallTerminalMergeView,
   buildAdminPackItemEntries,
@@ -361,13 +364,16 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
     }
     const res = await setCustomDescription(env.PORTAL_KV, body.path, body.zh, body.en, { source: "manual" });
     if (!res.ok) return json({ error: res.error }, res.status);
-    await recordAuditAndNotify(env, ctx, user, {
-      action: "description_update",
-      summaryZh: `更新「${body.path}」用途描述（繁：${body.zh || "(空)"}）`,
-      summaryEn: `Updated purpose description for "${body.path}" (EN: ${body.en || "(empty)"})`,
-      details: { path: body.path, zh: body.zh, en: body.en }
-    });
-    return json({ ok: true, path: body.path, description: res.map[body.path] || null });
+    const changed = res.changed !== false && !res.skipped;
+    if (changed) {
+      await recordAuditAndNotify(env, ctx, user, {
+        action: "description_update",
+        summaryZh: `更新「${body.path}」用途描述（繁：${body.zh || "(空)"}）`,
+        summaryEn: `Updated purpose description for "${body.path}" (EN: ${body.en || "(empty)"})`,
+        details: { path: body.path, zh: body.zh, en: body.en }
+      });
+    }
+    return json({ ok: true, changed, path: body.path, description: res.map[body.path] || null });
   }
 
   // Admin/Owner: generate or regenerate concise bilingual description via Cloudflare Workers AI
@@ -979,23 +985,25 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
       return Number.isFinite(expMs) && expMs <= now;
     });
 
-    let purgedCount = 0;
     const purgedIssues: number[] = [];
     for (const rec of expired) {
       if (typeof rec.attachmentAssetId === "number" && rec.attachmentAssetId > 0) {
         await deleteReleaseAsset(env, rec.attachmentAssetId);
       }
-      await removeTrashedSuggestion(env.PORTAL_KV, rec.issueNumber);
-      purgedCount += 1;
       purgedIssues.push(rec.issueNumber);
     }
+    const purgedCount = purgedIssues.length > 0
+      ? await removeTrashedSuggestionsBatch(env.PORTAL_KV, purgedIssues)
+      : 0;
 
-    await recordAuditAndNotify(env, ctx, user, {
-      action: "trash_purge_expired",
-      summaryZh: `清理回收桶中 ${purgedCount} 項超過 ${TRASH_RETENTION_DAYS} 日的過期建議與暫存附件`,
-      summaryEn: `Purged ${purgedCount} expired trash item(s) older than ${TRASH_RETENTION_DAYS} days`,
-      details: { purgedCount, purgedIssues }
-    });
+    if (purgedCount > 0) {
+      await recordAuditAndNotify(env, ctx, user, {
+        action: "trash_purge_expired",
+        summaryZh: `清理回收桶中 ${purgedCount} 項超過 ${TRASH_RETENTION_DAYS} 日的過期建議與暫存附件`,
+        summaryEn: `Purged ${purgedCount} expired trash item(s) older than ${TRASH_RETENTION_DAYS} days`,
+        details: { purgedCount, purgedIssues }
+      });
+    }
 
     return json({
       ok: true,
@@ -1289,7 +1297,6 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
       if (!arePackDisplayGlobalSettingsEqual(current, candidate)) {
         globalSettingsChanged = true;
         current = candidate;
-        await savePackDisplaySettings(env.PORTAL_KV, current);
       }
     }
 
@@ -1300,7 +1307,13 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
     let anyOwnerOnly = false;
     for (const itemPatch of itemPatches) {
       if (!itemPatch || typeof itemPatch.path !== "string" || !itemPatch.path.trim()) continue;
-      const res = await updatePackItemVisibilityRule(env.PORTAL_KV, itemPatch.path, itemPatch, user, allUsers);
+      const res = applyPackItemVisibilityPatchInMemory(
+        latestSettings,
+        itemPatch.path,
+        itemPatch,
+        user,
+        allUsers
+      );
       if (!res.ok) {
         return json({ error: res.error }, res.status);
       }
@@ -1313,6 +1326,9 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
     }
 
     const changed = globalSettingsChanged || changedItemCount > 0;
+    if (changed) {
+      await savePackDisplaySettings(env.PORTAL_KV, latestSettings);
+    }
     if (changed) {
       await recordAuditAndNotify(env, ctx, user, {
         action: "visibility_update",
@@ -1545,6 +1561,127 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
     return json({ ok: true, item: created }, 201);
   }
 
+  // Admin/Owner: batch create multiple drafts in a single KV PUT + single summary audit log
+  if (path === "/api/admin/drafts/batch" && method === "POST") {
+    const body = await readJsonBody<{
+      items?: Array<{
+        kind?: "mod" | "resourcepack";
+        name?: string;
+        sourceType?: DraftSourceType;
+        url?: string;
+        side?: "both" | "client" | "server";
+        rpMode?: "auto" | "optional";
+        optionDefault?: boolean;
+        optionDescription?: string;
+        descriptionZh?: string;
+        descriptionEn?: string;
+        notes?: string;
+        attachmentAssetId?: number;
+        attachmentAssetName?: string;
+        attachmentReleaseTag?: string;
+        ownerOnly?: boolean;
+        visibility?: DraftVisibility;
+        teaserMessageZh?: string;
+        teaserMessageEn?: string;
+        pollExpiresAt?: string | null;
+        pollExpireAction?: DraftExpireAction;
+        pollCleanupAction?: DraftCleanupAction;
+      }>;
+    }>(request);
+    if (!body || !Array.isArray(body.items) || body.items.length === 0) {
+      return json({ error: "請提供要建立的草稿陣列 / Please provide draft items." }, 400);
+    }
+    if (body.items.length > 50) {
+      return json({ error: "單次最多支援批量建立 50 筆草稿 / Maximum 50 drafts per batch." }, 400);
+    }
+
+    const prepared: Parameters<typeof createPackDraftsBatch>[1] = [];
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== "object") {
+        return json({ error: "無效的草稿格式 / Invalid draft item." }, 400);
+      }
+      const kind = raw.kind === "resourcepack" ? "resourcepack" : raw.kind === "mod" ? "mod" : null;
+      if (!kind) {
+        return json({ error: "kind 必須為 mod 或 resourcepack / kind must be mod or resourcepack." }, 400);
+      }
+      const name = String(raw.name || "").trim().slice(0, 140);
+      if (!name) {
+        return json({ error: "請填寫草稿名稱 / Draft name is required." }, 400);
+      }
+      const draftUrl = String(raw.url || "").trim();
+      if (draftUrl && !validateSafeUrl(draftUrl)) {
+        return json({ error: "請提供有效的 http(s) 連結 / Please provide a valid http(s) URL." }, 400);
+      }
+      if (raw.ownerOnly === true && !isOwner(user)) {
+        return json(
+          { error: "權限不足：只有主管理員 (Owner) 可建立僅 Owner 可見的私密草稿 / Forbidden: only Owner can set ownerOnly drafts." },
+          403
+        );
+      }
+      const sourceType: DraftSourceType =
+        raw.sourceType === "modrinth" ||
+        raw.sourceType === "curseforge" ||
+        raw.sourceType === "upload" ||
+        raw.sourceType === "url"
+          ? raw.sourceType
+          : "url";
+      const ownerOnly = isOwner(user) ? Boolean(raw.ownerOnly) : false;
+      const visibility: DraftVisibility = ownerOnly
+        ? "private"
+        : raw.visibility === "teaser" || raw.visibility === "feedback"
+          ? raw.visibility
+          : "private";
+      const pollExpiresAt =
+        raw.pollExpiresAt && typeof raw.pollExpiresAt === "string" && !Number.isNaN(Date.parse(raw.pollExpiresAt))
+          ? new Date(raw.pollExpiresAt).toISOString()
+          : undefined;
+      const pollExpireAction: DraftExpireAction = raw.pollExpireAction === "hide" ? "hide" : "lock";
+      const pollCleanupAction: DraftCleanupAction = raw.pollCleanupAction === "archive" ? "archive" : "delete";
+
+      prepared.push({
+        kind,
+        name,
+        sourceType,
+        url: draftUrl,
+        side: kind === "mod" ? (raw.side === "client" ? "client" : raw.side === "server" ? "server" : "both") : undefined,
+        rpMode: kind === "resourcepack" ? (raw.rpMode === "optional" ? "optional" : "auto") : undefined,
+        optionDefault: raw.optionDefault === undefined ? true : Boolean(raw.optionDefault),
+        optionDescription: raw.optionDescription ? String(raw.optionDescription).trim().slice(0, 200) : undefined,
+        descriptionZh: raw.descriptionZh ? String(raw.descriptionZh).trim().slice(0, 200) : undefined,
+        descriptionEn: raw.descriptionEn ? String(raw.descriptionEn).trim().slice(0, 200) : undefined,
+        notes: raw.notes ? String(raw.notes).trim().slice(0, 600) : undefined,
+        attachmentAssetId:
+          typeof raw.attachmentAssetId === "number" && Number.isInteger(raw.attachmentAssetId) && raw.attachmentAssetId > 0
+            ? raw.attachmentAssetId
+            : undefined,
+        attachmentAssetName: raw.attachmentAssetName ? String(raw.attachmentAssetName).trim().slice(0, 220) : undefined,
+        attachmentReleaseTag: raw.attachmentReleaseTag ? String(raw.attachmentReleaseTag).trim().slice(0, 64) : undefined,
+        ownerOnly,
+        visibility,
+        teaserMessageZh: raw.teaserMessageZh ? String(raw.teaserMessageZh).trim().slice(0, 240) : undefined,
+        teaserMessageEn: raw.teaserMessageEn ? String(raw.teaserMessageEn).trim().slice(0, 240) : undefined,
+        pollExpiresAt,
+        pollExpireAction,
+        pollCleanupAction,
+        pollStatus: "open",
+        createdBy: user.displayName
+      });
+    }
+
+    const created = await createPackDraftsBatch(env.PORTAL_KV, prepared);
+    const anyOwnerOnly = created.some((d) => d.ownerOnly);
+    const namesPreview = created.slice(0, 5).map((d) => d.name).join("、");
+    await recordAuditAndNotify(env, ctx, user, {
+      action: "draft_create",
+      summaryZh: `批次暫存 ${created.length} 筆未決定草稿（${namesPreview}${created.length > 5 ? "…" : ""}）`,
+      summaryEn: `Batch saved ${created.length} undecided draft(s): ${created.slice(0, 5).map((d) => d.name).join(", ")}${created.length > 5 ? "..." : ""}`,
+      details: { count: created.length, ids: created.map((d) => d.id), ownerOnly: anyOwnerOnly },
+      ownerOnly: anyOwnerOnly
+    });
+
+    return json({ ok: true, items: created, count: created.length }, 201);
+  }
+
   const draftMatch = path.match(/^\/api\/admin\/drafts\/([^/]+)$/);
   if (draftMatch && (method === "PATCH" || method === "PUT")) {
     const draftId = decodeURIComponent(draftMatch[1]).trim();
@@ -1713,6 +1850,7 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
       optional?: boolean;
       optionDefault?: boolean;
       optionDescription?: string;
+      skipAudit?: boolean;
     }>(request);
 
     const assetUrl = String(body?.assetUrl || "").trim();
@@ -1738,7 +1876,7 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
       body?.side === "client" ? "client" : body?.side === "server" ? "server" : "both";
     const optional =
       assetType === "resourcepack" ? Boolean(body?.optional) : side !== "server" ? Boolean(body?.optional) : false;
-    const optionDefault = body?.optionDefault === undefined ? true : Boolean(body.optionDefault);
+    const optionDefault = body?.optionDefault === undefined ? true : Boolean(body?.optionDefault);
     const optionDescription =
       typeof body?.optionDescription === "string" ? body.optionDescription.trim().slice(0, 200) : undefined;
 
@@ -1755,23 +1893,25 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
       optionDescription
     });
 
-    await recordAuditAndNotify(env, ctx, user, {
-      action: "external_asset_import",
-      summaryZh: `觸發背景拉取外部${assetType === "mod" ? "模組" : "資源包"}${targetFilename ? `「${targetFilename}」` : ""}${suggestionId ? `（源自建議 #${suggestionId}）` : ""}`,
-      summaryEn: `Triggered background external ${assetType} import${targetFilename ? ` "${targetFilename}"` : ""}${suggestionId ? ` (from suggestion #${suggestionId})` : ""}`,
-      details: {
-        assetUrl,
-        assetType,
-        targetFilename,
-        suggestionId,
-        rpMode,
-        side,
-        optional,
-        optionDefault,
-        optionDescription,
-        workflowUrl: dispatched.workflowUrl
-      }
-    });
+    if (!body?.skipAudit) {
+      await recordAuditAndNotify(env, ctx, user, {
+        action: "external_asset_import",
+        summaryZh: `觸發背景拉取外部${assetType === "mod" ? "模組" : "資源包"}${targetFilename ? `「${targetFilename}」` : ""}${suggestionId ? `（源自建議 #${suggestionId}）` : ""}`,
+        summaryEn: `Triggered background external ${assetType} import${targetFilename ? ` "${targetFilename}"` : ""}${suggestionId ? ` (from suggestion #${suggestionId})` : ""}`,
+        details: {
+          assetUrl,
+          assetType,
+          targetFilename,
+          suggestionId,
+          rpMode,
+          side,
+          optional,
+          optionDefault,
+          optionDescription,
+          workflowUrl: dispatched.workflowUrl
+        }
+      });
+    }
 
     return json({ ok: true, triggered: true, workflowUrl: dispatched.workflowUrl }, 202);
   }

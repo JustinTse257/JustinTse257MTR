@@ -306,7 +306,8 @@ export function useAdminReview({
         suggestionId: s.issueNumber,
         rpMode,
         side,
-        optional
+        optional,
+        skipAudit: true
       });
       onSetImportWorkflowUrl(dispatchRes.workflowUrl);
       const res = await api.adminResolveSuggestion(s.id || s.issueNumber, {

@@ -362,6 +362,11 @@ export function useAdminBatchUpload({
     setBatchUploadRunning(true);
     let successCount = 0;
     const succeededIds = new Set<string>();
+    const pendingDraftEntries: Array<{
+      rowId: string;
+      payload: Parameters<typeof api.adminCreateDraftsBatch>[0][number];
+    }> = [];
+    const pendingQueueOps: BatchOperation[] = [];
     try {
       for (const row of targets) {
         if (row.conflictAction === "skip") {
@@ -390,21 +395,23 @@ export function useAdminBatchUpload({
         try {
           if (row.asDraft) {
             const uploaded = await api.adminUploadDraftFile(row.file);
-            await api.adminCreateDraft({
-              kind: row.kind,
-              name: row.inspect.name,
-              sourceType: "upload",
-              url: uploaded.downloadUrl,
-              side: row.kind === "mod" ? row.jarSide : undefined,
-              rpMode: row.kind === "resourcepack" ? row.rpMode : undefined,
-              optionDefault: row.optDefault,
-              optionDescription: row.optDesc.trim() || undefined,
-              attachmentAssetId: uploaded.assetId,
-              attachmentAssetName: uploaded.assetName,
-              attachmentReleaseTag: uploaded.releaseTag,
-              ownerOnly: isOwner ? row.draftOwnerOnly : false
+            pendingDraftEntries.push({
+              rowId: row.id,
+              payload: {
+                kind: row.kind,
+                name: row.inspect.name,
+                sourceType: "upload",
+                url: uploaded.downloadUrl,
+                side: row.kind === "mod" ? row.jarSide : undefined,
+                rpMode: row.kind === "resourcepack" ? row.rpMode : undefined,
+                optionDefault: row.optDefault,
+                optionDescription: row.optDesc.trim() || undefined,
+                attachmentAssetId: uploaded.assetId,
+                attachmentAssetName: uploaded.assetName,
+                attachmentReleaseTag: uploaded.releaseTag,
+                ownerOnly: isOwner ? row.draftOwnerOnly : false
+              }
             });
-            succeededIds.add(row.id);
           } else {
             const uploaded = await api.adminUploadRelease(row.file);
             const displayName = row.inspect.name?.trim() || uploaded.assetName.replace(/\.(jar|zip)$/i, "");
@@ -464,15 +471,37 @@ export function useAdminBatchUpload({
                           }
                         : {})
                     };
-            pushQueue([op]);
+            pendingQueueOps.push(op);
             succeededIds.add(row.id);
+            successCount += 1;
           }
-          successCount += 1;
         } catch (err) {
           patchBatchRow(row.id, {
             status: "error",
             statusMsg: err instanceof Error ? err.message : "Upload failed"
           });
+        }
+      }
+
+      if (pendingQueueOps.length > 0) {
+        pushQueue(pendingQueueOps);
+      }
+
+      if (pendingDraftEntries.length > 0) {
+        try {
+          await api.adminCreateDraftsBatch(pendingDraftEntries.map((e) => e.payload));
+          for (const entry of pendingDraftEntries) {
+            succeededIds.add(entry.rowId);
+            successCount += 1;
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : "Batch draft save failed";
+          for (const entry of pendingDraftEntries) {
+            patchBatchRow(entry.rowId, {
+              status: "error",
+              statusMsg: errMsg
+            });
+          }
         }
       }
 

@@ -216,7 +216,7 @@ export function App() {
     if (immediate) {
       persist();
     } else {
-      queueSaveTimerRef.current = setTimeout(persist, 350);
+      queueSaveTimerRef.current = setTimeout(persist, 1100);
     }
   }, []);
 

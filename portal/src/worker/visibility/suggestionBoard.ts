@@ -8,6 +8,7 @@ import {
   DEFAULT_SUGGESTION_BLOCKED_ZH,
   DEFAULT_SUGGESTION_BOARD_SETTINGS
 } from "../../shared/visibilityDefaults";
+import { kvPutWithRetry } from "../kv/shared";
 import { resolveUserVisibilityRole, sameStringSet } from "./helpers";
 
 export const SUGGESTION_BOARD_SETTINGS_KEY = "portal:suggestions_settings:v1";
@@ -85,7 +86,7 @@ export async function saveSuggestionBoardSettings(
   kv: KVNamespace,
   settings: SuggestionBoardSettings
 ): Promise<void> {
-  await kv.put(SUGGESTION_BOARD_SETTINGS_KEY, JSON.stringify(settings));
+  await kvPutWithRetry(kv, SUGGESTION_BOARD_SETTINGS_KEY, JSON.stringify(settings));
 }
 
 export function canUserSubmitSuggestion(

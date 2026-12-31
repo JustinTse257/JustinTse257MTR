@@ -7,6 +7,7 @@ import type {
 import { LAUNCHER_GUIDES } from "../../shared/launchers";
 import { DEFAULT_BUILTIN_RP_FAQ, DEFAULT_SITE_CONTENT } from "../../shared/visibilityDefaults";
 import { generateRandomHex } from "../crypto";
+import { kvPutWithRetry } from "./shared";
 
 const SERVER_CONNECTION_KEY = "server_connection";
 
@@ -111,6 +112,19 @@ export async function updateServerConnection(
     }
   }
 
+  const current = await getServerConnection(kv);
+  const unchanged =
+    current.address === address &&
+    (current.backupAddress || "") === backupAddress &&
+    current.noteZh === noteZh &&
+    current.noteEn === noteEn &&
+    (current.helperUrl || "") === helperUrl &&
+    Boolean(current.updatedAt);
+
+  if (unchanged) {
+    return { ok: true, record: current };
+  }
+
   const record: import("../../shared/types").ServerConnectionRecord = {
     address,
     backupAddress,
@@ -121,7 +135,7 @@ export async function updateServerConnection(
     updatedBy
   };
 
-  await kv.put(SERVER_CONNECTION_KEY, JSON.stringify(record));
+  await kvPutWithRetry(kv, SERVER_CONNECTION_KEY, JSON.stringify(record));
   return { ok: true, record };
 }
 
@@ -195,7 +209,7 @@ export async function updateLauncherVerifiedStatus(
   }
 
   if (changed.length > 0) {
-    await kv.put(LAUNCHER_VERIFIED_STATUS_KEY, JSON.stringify(current));
+    await kvPutWithRetry(kv, LAUNCHER_VERIFIED_STATUS_KEY, JSON.stringify(current));
   }
   return { ok: true, statusMap: current, changed };
 }
@@ -324,6 +338,10 @@ export async function saveSiteContent(
     faqEnabled: patch.faqEnabled !== undefined ? patch.faqEnabled : current.faqEnabled,
     faqItems: patch.faqItems !== undefined ? patch.faqItems : current.faqItems
   });
-  await kv.put(SITE_CONTENT_KEY, JSON.stringify(merged));
+  const currentJson = JSON.stringify(current);
+  const mergedJson = JSON.stringify(merged);
+  if (currentJson !== mergedJson) {
+    await kvPutWithRetry(kv, SITE_CONTENT_KEY, mergedJson);
+  }
   return merged;
 }

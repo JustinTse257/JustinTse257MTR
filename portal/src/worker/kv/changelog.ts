@@ -1,3 +1,5 @@
+import { kvPutWithRetry } from "./shared";
+
 // ─── Public Plain-Language Changelog (PORTAL_KV) ─────────────────────────────
 
 const PUBLIC_CHANGELOG_KEY = "changelog:public:v1";
@@ -165,7 +167,7 @@ export async function appendPublicChangelog(
   if (existing.length > MAX_PUBLIC_CHANGELOGS) {
     existing = existing.slice(0, MAX_PUBLIC_CHANGELOGS);
   }
-  await kv.put(PUBLIC_CHANGELOG_KEY, JSON.stringify(existing));
+  await kvPutWithRetry(kv, PUBLIC_CHANGELOG_KEY, JSON.stringify(existing));
   return entry;
 }
 
@@ -251,7 +253,7 @@ export async function unlockPublicChangelogsForSections(
   });
 
   if (modified) {
-    await kv.put(PUBLIC_CHANGELOG_KEY, JSON.stringify(next));
+    await kvPutWithRetry(kv, PUBLIC_CHANGELOG_KEY, JSON.stringify(next));
   }
   return unlockedCount;
 }
@@ -279,6 +281,6 @@ export async function deletePublicChangelogEntry(
   const idx = all.findIndex((e) => e.id === cleanId);
   if (idx === -1) return null;
   const [removed] = all.splice(idx, 1);
-  await kv.put(PUBLIC_CHANGELOG_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, PUBLIC_CHANGELOG_KEY, JSON.stringify(all));
   return removed;
 }

@@ -1,4 +1,4 @@
-import { putKvWithTtl } from "./shared";
+import { kvPutWithRetry, putKvWithTtl } from "./shared";
 
 // ─── v1.8.0: Per-Admin Cross-Device Pending Publish Queue (Isolated from Drafts) ─
 
@@ -40,11 +40,15 @@ export async function savePendingQueue(
 ): Promise<PendingQueueRecord> {
   const key = `${PENDING_QUEUE_PREFIX}${sanitizeQueueUserId(userId)}`;
   const sliced = operations.slice(0, MAX_PENDING_QUEUE_ITEMS);
+  const existing = await getPendingQueue(kv, userId);
+  if (JSON.stringify(existing.operations) === JSON.stringify(sliced)) {
+    return existing;
+  }
   const record: PendingQueueRecord = {
     operations: sliced,
     updatedAt: new Date().toISOString()
   };
-  await kv.put(key, JSON.stringify(record));
+  await kvPutWithRetry(kv, key, JSON.stringify(record));
   return record;
 }
 

@@ -31,6 +31,7 @@ import {
 } from "../kv";
 import {
   applyInstallTerminalMergePatch,
+  applyPackItemVisibilityPatchInMemory,
   arePackDisplayGlobalSettingsEqual,
   areSuggestionBoardSettingsEqual,
   batchUpdateVisibilityRules,
@@ -46,7 +47,6 @@ import {
   sanitizeSuggestionBoardSettings,
   savePackDisplaySettings,
   saveSuggestionBoardSettings,
-  updatePackItemVisibilityRule,
   updateVisibilityRule,
   type VisibilityRoleMessagePatch,
   type VisibilityRulePatch
@@ -525,8 +525,9 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
       newlyOpened.push(...secRes.newlyOpenedSections);
     }
 
-    // 2. Pack display global settings & per-item rules
+    // 2. Pack display global settings & per-item rules (merged in memory, at most ONE KV PUT)
     let latestPackSettings = await getPackDisplaySettings(env.PORTAL_KV);
+    let packSettingsDirty = false;
     let changedItemCount = 0;
     if (body.packDisplay && typeof body.packDisplay === "object") {
       if (body.packDisplay.settings && typeof body.packDisplay.settings === "object") {
@@ -589,8 +590,8 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
           itemCategories: nextItemCategories
         };
         if (!arePackDisplayGlobalSettingsEqual(latestPackSettings, candidate)) {
-          await savePackDisplaySettings(env.PORTAL_KV, candidate);
           latestPackSettings = candidate;
+          packSettingsDirty = true;
           totalChanges += 1;
         }
       }
@@ -598,14 +599,25 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
       const itemPatches = Array.isArray(body.packDisplay.items) ? body.packDisplay.items.slice(0, 200) : [];
       for (const itemPatch of itemPatches) {
         if (!itemPatch || typeof itemPatch.path !== "string" || !itemPatch.path.trim()) continue;
-        const res = await updatePackItemVisibilityRule(env.PORTAL_KV, itemPatch.path, itemPatch, user, allUsers);
+        const res = applyPackItemVisibilityPatchInMemory(
+          latestPackSettings,
+          itemPatch.path,
+          itemPatch,
+          user,
+          allUsers
+        );
         if (!res.ok) return json({ error: res.error }, res.status);
         latestPackSettings = res.settings;
         if (res.changed) {
+          packSettingsDirty = true;
           changedItemCount += 1;
           totalChanges += 1;
           if (res.ownerOnlyAudit) anyOwnerOnly = true;
         }
+      }
+
+      if (packSettingsDirty) {
+        await savePackDisplaySettings(env.PORTAL_KV, latestPackSettings);
       }
     }
 

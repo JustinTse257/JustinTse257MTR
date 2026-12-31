@@ -12,6 +12,7 @@ import {
   DEFAULT_VISIBILITY_MESSAGES,
   VISIBILITY_SECTIONS
 } from "../../shared/visibilityDefaults";
+import { kvPutWithRetry } from "../kv/shared";
 import {
   resolveMaskedMessageForRole,
   resolveUserVisibilityRole,
@@ -127,7 +128,7 @@ export async function saveVisibilityRules(
   kv: KVNamespace,
   rules: Record<VisibilitySectionKey, VisibilityRuleRecord>
 ): Promise<void> {
-  await kv.put(VISIBILITY_STORAGE_KEY, JSON.stringify(rules));
+  await kvPutWithRetry(kv, VISIBILITY_STORAGE_KEY, JSON.stringify(rules));
 }
 
 function buildMaskedState(

@@ -11,6 +11,7 @@ import type {
   VisibilityDisplayMode,
   VisibilityRole
 } from "../../shared/types";
+import { kvPutWithRetry } from "../kv/shared";
 import {
   ALL_VISIBILITY_ROLES,
   DEFAULT_MERGED_INSTALL_TERMINAL_EN,
@@ -246,7 +247,7 @@ export async function savePackDisplaySettings(
   kv: KVNamespace,
   settings: PackDisplaySettings
 ): Promise<void> {
-  await kv.put(PACK_DISPLAY_STORAGE_KEY, JSON.stringify(settings));
+  await kvPutWithRetry(kv, PACK_DISPLAY_STORAGE_KEY, JSON.stringify(settings));
 }
 
 export function resolveItemMaskedMessage(

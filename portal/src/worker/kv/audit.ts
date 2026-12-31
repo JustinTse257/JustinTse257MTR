@@ -1,3 +1,5 @@
+import { kvPutWithRetry } from "./shared";
+
 const AUDIT_LOGS_KEY = "audit:logs:v1";
 const MAX_AUDIT_LOGS = 500;
 
@@ -63,7 +65,7 @@ export async function appendAuditLog(
   if (existing.length > MAX_AUDIT_LOGS) {
     existing = existing.slice(0, MAX_AUDIT_LOGS);
   }
-  await kv.put(AUDIT_LOGS_KEY, JSON.stringify(existing));
+  await kvPutWithRetry(kv, AUDIT_LOGS_KEY, JSON.stringify(existing));
   return entry;
 }
 

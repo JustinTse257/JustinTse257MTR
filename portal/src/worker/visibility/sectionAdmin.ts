@@ -122,13 +122,13 @@ export function buildAdminVisibilityView(
   return items;
 }
 
-export async function updateVisibilityRule(
-  kv: KVNamespace,
+export function applyVisibilityRulePatchInMemory(
+  rules: Record<VisibilitySectionKey, VisibilityRuleRecord>,
   section: VisibilitySectionKey,
   patch: VisibilityRulePatch,
   actor: PublicUser,
   allUsers: StoredUserRecord[]
-): Promise<
+):
   | {
       ok: true;
       rule: VisibilityRuleRecord;
@@ -137,9 +137,7 @@ export async function updateVisibilityRule(
       changed: boolean;
       newlyOpened: boolean;
     }
-  | { ok: false; status: number; error: string }
-> {
-  const rules = await getVisibilityRules(kv);
+  | { ok: false; status: number; error: string } {
   const existing = rules[section];
   const isActorOwner = actor.role === "owner";
 
@@ -349,7 +347,6 @@ export async function updateVisibilityRule(
     ...rules,
     [section]: updatedRule
   };
-  await saveVisibilityRules(kv, nextRules);
 
   // Privacy & Anti-Leak Audit Rule:
   // Mark ownerOnly=true whenever admin-role masking / admin roleMessages override is involved OR any per-user allow/deny list is modified.
@@ -377,4 +374,30 @@ export async function updateVisibilityRule(
     changed: true,
     newlyOpened
   };
+}
+
+export async function updateVisibilityRule(
+  kv: KVNamespace,
+  section: VisibilitySectionKey,
+  patch: VisibilityRulePatch,
+  actor: PublicUser,
+  allUsers: StoredUserRecord[]
+): Promise<
+  | {
+      ok: true;
+      rule: VisibilityRuleRecord;
+      rules: Record<VisibilitySectionKey, VisibilityRuleRecord>;
+      ownerOnlyAudit: boolean;
+      changed: boolean;
+      newlyOpened: boolean;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const rules = await getVisibilityRules(kv);
+  const res = applyVisibilityRulePatchInMemory(rules, section, patch, actor, allUsers);
+  if (!res.ok || !res.changed) {
+    return res;
+  }
+  await saveVisibilityRules(kv, res.rules);
+  return res;
 }

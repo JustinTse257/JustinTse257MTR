@@ -1,3 +1,5 @@
+import { kvPutWithRetry } from "./shared";
+
 // ─── Undecided / Draft Mods & Resource Packs (Isolated in PORTAL_KV) ────────
 
 const PACK_DRAFTS_KEY = "admin:pack_drafts:v1";
@@ -35,21 +37,33 @@ export async function createPackDraft(
   kv: KVNamespace,
   input: Omit<import("../../shared/types").PackDraftItem, "id" | "createdAt" | "updatedAt">
 ): Promise<import("../../shared/types").PackDraftItem> {
+  const created = await createPackDraftsBatch(kv, [input]);
+  return created[0];
+}
+
+/**
+ * Creates multiple pack drafts in a single KV PUT against `admin:pack_drafts:v1`.
+ */
+export async function createPackDraftsBatch(
+  kv: KVNamespace,
+  inputs: Array<Omit<import("../../shared/types").PackDraftItem, "id" | "createdAt" | "updatedAt">>
+): Promise<import("../../shared/types").PackDraftItem[]> {
+  if (!Array.isArray(inputs) || inputs.length === 0) return [];
   const now = new Date().toISOString();
-  const item: import("../../shared/types").PackDraftItem = {
+  const created: import("../../shared/types").PackDraftItem[] = inputs.map((input) => ({
     ...input,
     id: crypto.randomUUID(),
     ownerOnly: Boolean(input.ownerOnly),
     createdAt: now,
     updatedAt: now
-  };
+  }));
   let all = await readPackDraftsRaw(kv);
-  all.unshift(item);
+  all = [...created, ...all];
   if (all.length > MAX_PACK_DRAFTS) {
     all = all.slice(0, MAX_PACK_DRAFTS);
   }
-  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
-  return item;
+  await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(all));
+  return created;
 }
 
 export async function updatePackDraft(
@@ -92,7 +106,7 @@ export async function updatePackDraft(
       ? patch.visibility
       : cur.visibility || "private";
 
-  const updated: import("../../shared/types").PackDraftItem = {
+  const candidateWithoutTimestamp: import("../../shared/types").PackDraftItem = {
     ...cur,
     ...(patch.name !== undefined ? { name: patch.name } : {}),
     ...(patch.url !== undefined ? { url: patch.url } : {}),
@@ -113,11 +127,17 @@ export async function updatePackDraft(
     ...(patch.pollCleanupAction !== undefined ? { pollCleanupAction: patch.pollCleanupAction } : {}),
     ...(patch.pollStatus !== undefined ? { pollStatus: patch.pollStatus } : {}),
     ...(patch.pollArchivedAt !== undefined ? { pollArchivedAt: patch.pollArchivedAt } : {}),
-    ...(patch.queuedForPublish !== undefined ? { queuedForPublish: Boolean(patch.queuedForPublish) } : {}),
+    ...(patch.queuedForPublish !== undefined ? { queuedForPublish: Boolean(patch.queuedForPublish) } : {})
+  };
+  if (JSON.stringify(cur) === JSON.stringify(candidateWithoutTimestamp)) {
+    return cur;
+  }
+  const updated: import("../../shared/types").PackDraftItem = {
+    ...candidateWithoutTimestamp,
     updatedAt: new Date().toISOString()
   };
   all[idx] = updated;
-  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(all));
   return updated;
 }
 
@@ -135,26 +155,38 @@ async function readArchivedPollsRaw(kv: KVNamespace): Promise<import("../../shar
   }
 }
 
+export async function archiveDraftPollsBatch(
+  kv: KVNamespace,
+  drafts: import("../../shared/types").PackDraftItem[]
+): Promise<number> {
+  const eligible = drafts.filter((d) => d.visibility === "feedback" && !d.ownerOnly);
+  if (eligible.length === 0) return 0;
+  const archived = await readArchivedPollsRaw(kv);
+  const now = new Date().toISOString();
+  for (const draft of eligible) {
+    const existingIdx = archived.findIndex((p) => p.id === draft.id);
+    const record: import("../../shared/types").PackDraftItem = {
+      ...draft,
+      url: "",
+      attachmentAssetId: undefined,
+      attachmentAssetName: undefined,
+      attachmentReleaseTag: undefined,
+      pollStatus: "archived",
+      pollArchivedAt: now,
+      updatedAt: now
+    };
+    if (existingIdx >= 0) archived[existingIdx] = record;
+    else archived.unshift(record);
+  }
+  await kvPutWithRetry(kv, ARCHIVED_POLLS_KEY, JSON.stringify(archived.slice(0, MAX_ARCHIVED_POLLS)));
+  return eligible.length;
+}
+
 export async function archiveDraftPoll(
   kv: KVNamespace,
   draft: import("../../shared/types").PackDraftItem
 ): Promise<void> {
-  if (draft.visibility !== "feedback" || draft.ownerOnly) return;
-  const archived = await readArchivedPollsRaw(kv);
-  const existingIdx = archived.findIndex((p) => p.id === draft.id);
-  const record: import("../../shared/types").PackDraftItem = {
-    ...draft,
-    url: "",
-    attachmentAssetId: undefined,
-    attachmentAssetName: undefined,
-    attachmentReleaseTag: undefined,
-    pollStatus: "archived",
-    pollArchivedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-  if (existingIdx >= 0) archived[existingIdx] = record;
-  else archived.unshift(record);
-  await kv.put(ARCHIVED_POLLS_KEY, JSON.stringify(archived.slice(0, MAX_ARCHIVED_POLLS)));
+  await archiveDraftPollsBatch(kv, [draft]);
 }
 
 export async function deletePackDraft(
@@ -165,7 +197,7 @@ export async function deletePackDraft(
   const idx = all.findIndex((d) => d.id === id);
   if (idx === -1) return null;
   const [removed] = all.splice(idx, 1);
-  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(all));
   return removed;
 }
 
@@ -298,6 +330,10 @@ export async function voteOnDraftPoll(
 
   const up = new Set<string>(Array.isArray(draft.pollUpvoters) ? draft.pollUpvoters : []);
   const down = new Set<string>(Array.isArray(draft.pollDownvoters) ? draft.pollDownvoters : []);
+  const prevVote: "up" | "down" | "none" = up.has(userId) ? "up" : down.has(userId) ? "down" : "none";
+  if (prevVote === vote) {
+    return { ok: true, poll: toPublicDraftPoll(draft, userId, "open") };
+  }
   up.delete(userId);
   down.delete(userId);
   if (vote === "up") up.add(userId);
@@ -310,7 +346,7 @@ export async function voteOnDraftPoll(
     updatedAt: new Date().toISOString()
   };
   all[idx] = updated;
-  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(all));
   return { ok: true, poll: toPublicDraftPoll(updated, userId, "open") };
 }
 
@@ -357,12 +393,13 @@ export async function commentOnDraftPoll(
     updatedAt: new Date().toISOString()
   };
   all[idx] = updated;
-  await kv.put(PACK_DRAFTS_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(all));
   return { ok: true, poll: toPublicDraftPoll(updated, actor.id, "open") };
 }
 
 /**
  * Automatically archives or deletes feedback drafts matching published batch-sync operations.
+ * Batches all poll archives into a single KV PUT against `admin:archived_polls:v1`.
  */
 export async function cleanupDraftsAfterBatchPublish(
   kv: KVNamespace,
@@ -380,7 +417,7 @@ export async function cleanupDraftsAfterBatchPublish(
 
   const all = await readPackDraftsRaw(kv);
   const keep: import("../../shared/types").PackDraftItem[] = [];
-  let archivedCount = 0;
+  const toArchive: import("../../shared/types").PackDraftItem[] = [];
   let deletedCount = 0;
 
   for (const d of all) {
@@ -392,15 +429,16 @@ export async function cleanupDraftsAfterBatchPublish(
       continue;
     }
     if (d.visibility === "feedback" && !d.ownerOnly && d.pollCleanupAction === "archive") {
-      await archiveDraftPoll(kv, d);
-      archivedCount += 1;
+      toArchive.push(d);
     } else {
       deletedCount += 1;
     }
   }
 
+  const archivedCount = toArchive.length > 0 ? await archiveDraftPollsBatch(kv, toArchive) : 0;
+
   if (keep.length !== all.length) {
-    await kv.put(PACK_DRAFTS_KEY, JSON.stringify(keep));
+    await kvPutWithRetry(kv, PACK_DRAFTS_KEY, JSON.stringify(keep));
   }
   return { archived: archivedCount, deleted: deletedCount };
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   BatchOperation,
   CustomFileScanFinding,
@@ -25,6 +25,16 @@ import {
 } from "../Icons";
 import { detectModrinthSide } from "./adminHelpers";
 
+const BACKFILL_BATCH_LIMIT = 10;
+const BACKFILL_BATCH_DELAY_MS = 1200;
+
+export interface BackfillProgressState {
+  processed: number;
+  remaining: number | null;
+  failed: number;
+  stopping: boolean;
+}
+
 export interface UseAdminPackToolsArgs {
   lang: Lang;
   isOffline: boolean;
@@ -43,8 +53,19 @@ export function useAdminPackTools({
   onToast
 }: UseAdminPackToolsArgs) {
   const [backfillingDesc, setBackfillingDesc] = useState(false);
+  const [backfillProgress, setBackfillProgress] = useState<BackfillProgressState | null>(null);
+  const backfillStopRef = useRef(false);
+  const backfillDelayCancelRef = useRef<(() => void) | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateItems, setUpdateItems] = useState<ModUpdateCheckItem[]>([]);
+
+  useEffect(() => {
+    return () => {
+      backfillStopRef.current = true;
+      backfillDelayCancelRef.current?.();
+      backfillDelayCancelRef.current = null;
+    };
+  }, []);
 
   // Custom files scan & cross-device KV dismiss/restore state
   const [scanningCustom, setScanningCustom] = useState(false);
@@ -69,28 +90,124 @@ export function useAdminPackTools({
     }
   };
 
+  const waitBatchInterval = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        backfillDelayCancelRef.current = null;
+        resolve();
+      }, ms);
+      backfillDelayCancelRef.current = () => {
+        clearTimeout(timer);
+        backfillDelayCancelRef.current = null;
+        resolve();
+      };
+    });
+
+  const handleStopBackfill = () => {
+    if (!backfillingDesc) return;
+    backfillStopRef.current = true;
+    backfillDelayCancelRef.current?.();
+    setBackfillProgress((prev) => (prev ? { ...prev, stopping: true } : null));
+  };
+
   const handleBackfillMissingDescriptions = async () => {
     if (isOffline || isPreviewing || backfillingDesc) return;
+    backfillStopRef.current = false;
     setBackfillingDesc(true);
+    setBackfillProgress({ processed: 0, remaining: null, failed: 0, stopping: false });
+
+    let totalProcessed = 0;
+    let totalFailed = 0;
+    let latestRemaining = 0;
+    let stoppedByUser = false;
+
     try {
-      const res = await api.adminBackfillMissingDescriptions({ limit: 10 });
-      onToast(
-        lang === "zh"
-          ? res.processed > 0
-            ? `已補齊 ${res.processed} 項缺少簡介（尚餘 ${res.remaining} 項）`
-            : "所有項目皆已有雙語簡介！"
-          : res.processed > 0
-            ? `Backfilled ${res.processed} missing description(s) (${res.remaining} remaining)`
-            : "All items already have descriptions!",
-        "ok"
-      );
-      if (res.processed > 0) {
+      while (!backfillStopRef.current) {
+        const res = await api.adminBackfillMissingDescriptions({ limit: BACKFILL_BATCH_LIMIT });
+        totalProcessed += res.processed;
+        totalFailed += res.failed;
+        latestRemaining = res.remaining;
+
+        setBackfillProgress({
+          processed: totalProcessed,
+          remaining: latestRemaining,
+          failed: totalFailed,
+          stopping: backfillStopRef.current
+        });
+
+        if (backfillStopRef.current) {
+          stoppedByUser = true;
+          break;
+        }
+        if (latestRemaining <= 0) {
+          break;
+        }
+        // Prevent infinite retry loop if a batch could not process any item (e.g. AI service down)
+        if (res.processed === 0) {
+          break;
+        }
+
+        await waitBatchInterval(BACKFILL_BATCH_DELAY_MS);
+        if (backfillStopRef.current) {
+          stoppedByUser = true;
+          break;
+        }
+      }
+
+      if (totalProcessed > 0) {
         onRefreshAll();
       }
+
+      if (stoppedByUser) {
+        onToast(
+          lang === "zh"
+            ? `已停止補齊：本輪已補 ${totalProcessed} 項，尚餘 ${latestRemaining} 項`
+            : `Backfill stopped: ${totalProcessed} filled, ${latestRemaining} remaining`,
+          "ok"
+        );
+      } else if (totalProcessed > 0) {
+        onToast(
+          lang === "zh"
+            ? latestRemaining > 0
+              ? `已補齊 ${totalProcessed} 項缺少簡介（尚餘 ${latestRemaining} 項${totalFailed > 0 ? `，失敗 ${totalFailed} 項` : ""}）`
+              : `已全數補齊 ${totalProcessed} 項缺少簡介！`
+            : latestRemaining > 0
+              ? `Backfilled ${totalProcessed} description(s) (${latestRemaining} remaining${totalFailed > 0 ? `, ${totalFailed} failed` : ""})`
+              : `Backfilled all ${totalProcessed} missing description(s)!`,
+          "ok"
+        );
+      } else if (totalFailed > 0) {
+        onToast(
+          lang === "zh"
+            ? `本次 AI 補齊失敗 ${totalFailed} 項，請稍後再試`
+            : `AI backfill failed for ${totalFailed} item(s). Please try again later.`,
+          "err"
+        );
+      } else {
+        onToast(
+          lang === "zh" ? "所有項目皆已有雙語簡介！" : "All items already have descriptions!",
+          "ok"
+        );
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Backfill failed", "err");
+      if (totalProcessed > 0) {
+        onRefreshAll();
+      }
+      onToast(
+        err instanceof Error
+          ? totalProcessed > 0
+            ? lang === "zh"
+              ? `已補齊 ${totalProcessed} 項後中斷：${err.message}`
+              : `Interrupted after ${totalProcessed} filled: ${err.message}`
+            : err.message
+          : "Backfill failed",
+        "err"
+      );
     } finally {
+      backfillDelayCancelRef.current?.();
+      backfillDelayCancelRef.current = null;
       setBackfillingDesc(false);
+      setBackfillProgress(null);
     }
   };
 
@@ -231,6 +348,7 @@ export function useAdminPackTools({
 
   return {
     backfillingDesc,
+    backfillProgress,
     checkingUpdates,
     updateItems,
     scanningCustom,
@@ -241,6 +359,7 @@ export function useAdminPackTools({
     dismissBusyPath,
     loadDismissedScans,
     handleBackfillMissingDescriptions,
+    handleStopBackfill,
     handleCheckUpdates,
     handleScanCustomFiles,
     handleDismissCustomFinding,
@@ -271,6 +390,7 @@ export function AdminPackToolsPanel({
   const t = getDict(lang);
   const {
     backfillingDesc,
+    backfillProgress,
     checkingUpdates,
     updateItems,
     scanningCustom,
@@ -280,12 +400,25 @@ export function AdminPackToolsPanel({
     dismissedScans,
     dismissBusyPath,
     handleBackfillMissingDescriptions,
+    handleStopBackfill,
     handleCheckUpdates,
     handleScanCustomFiles,
     handleDismissCustomFinding,
     handleRestoreDismissedScan,
     handleSwitchCustomFindingToModrinth
   } = state;
+
+  const backfillLabel = (() => {
+    if (!backfillingDesc) {
+      return lang === "zh" ? "一鍵補齊缺少簡介" : "Auto-Fill Missing Descriptions";
+    }
+    if (backfillProgress && backfillProgress.remaining !== null) {
+      return lang === "zh"
+        ? `補齊中：已補 ${backfillProgress.processed}，尚餘 ${backfillProgress.remaining}…`
+        : `Backfilling: ${backfillProgress.processed} filled, ${backfillProgress.remaining} left…`;
+    }
+    return lang === "zh" ? "AI 補齊中…" : "Backfilling…";
+  })();
 
   return (
     <section className="card stack-sm">
@@ -319,16 +452,24 @@ export function AdminPackToolsPanel({
             disabled={backfillingDesc || isOffline || isPreviewing}
           >
             <SparklesIcon size={13} />
-            <span>
-              {backfillingDesc
-                ? lang === "zh"
-                  ? "AI 補齊中…"
-                  : "Backfilling…"
-                : lang === "zh"
-                  ? "一鍵補齊缺少簡介"
-                  : "Auto-Fill Missing Descriptions"}
-            </span>
+            <span>{backfillLabel}</span>
           </button>
+          {backfillingDesc && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm btn-nowrap"
+              onClick={handleStopBackfill}
+              disabled={Boolean(backfillProgress?.stopping)}
+            >
+              {backfillProgress?.stopping
+                ? lang === "zh"
+                  ? "停止中…"
+                  : "Stopping…"
+                : lang === "zh"
+                  ? "停止"
+                  : "Stop"}
+            </button>
+          )}
         </div>
       </div>
       <p className="muted-xs scan-custom-hint">{t.scanCustomFilesHint}</p>

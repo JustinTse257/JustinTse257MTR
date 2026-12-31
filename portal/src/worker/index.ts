@@ -1,4 +1,5 @@
 import { GitHubApiError } from "./github";
+import { KvRateLimitError } from "./kv";
 import { handleMirrorRequest } from "./mirror";
 import type { Env } from "./types";
 import {
@@ -87,6 +88,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: WaitUnt
   } catch (err) {
     if (err instanceof GitHubApiError) {
       return json({ error: err.message }, err.status);
+    }
+    if (err instanceof KvRateLimitError) {
+      return json({ error: err.message, code: "KV_RATE_LIMITED" }, 429);
     }
     const message = err instanceof Error ? err.message : "Internal server error";
     // Never leak secrets in error strings

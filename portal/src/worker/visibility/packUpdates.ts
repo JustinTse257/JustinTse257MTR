@@ -26,9 +26,10 @@ import {
 import {
   evaluateSectionVisibility,
   getVisibilityRules,
-  isVisibilitySectionKey
+  isVisibilitySectionKey,
+  saveVisibilityRules
 } from "./sectionRules";
-import { updateVisibilityRule } from "./sectionAdmin";
+import { applyVisibilityRulePatchInMemory } from "./sectionAdmin";
 import {
   DEFAULT_ITEM_NOTICE_EN,
   DEFAULT_ITEM_NOTICE_ZH,
@@ -40,22 +41,25 @@ import {
   savePackDisplaySettings
 } from "./packDisplay";
 
-export async function updatePackItemVisibilityRule(
-  kv: KVNamespace,
+export type PackItemVisibilityPatch = VisibilityRulePatch & {
+  categoryId?: string | null;
+  highlight?: ItemHighlightBadge | null;
+};
+
+export function applyPackItemVisibilityPatchInMemory(
+  settings: PackDisplaySettings,
   itemPath: string,
-  patch: VisibilityRulePatch & { categoryId?: string | null; highlight?: ItemHighlightBadge | null },
+  patch: PackItemVisibilityPatch,
   actor: PublicUser,
   allUsers: StoredUserRecord[]
-): Promise<
+):
   | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean; changed: boolean }
-  | { ok: false; status: number; error: string }
-> {
+  | { ok: false; status: number; error: string } {
   const cleanPath = itemPath.trim();
   if (!cleanPath || cleanPath.length > 240 || cleanPath.includes("..")) {
     return { ok: false, status: 400, error: "無效的項目路徑 / Invalid item path." };
   }
 
-  const settings = await getPackDisplaySettings(kv);
   const existing = settings.items[cleanPath] || createDefaultPackItemRule();
   const isActorOwner = actor.role === "owner";
 
@@ -266,7 +270,6 @@ export async function updatePackItemVisibilityRule(
       [cleanPath]: updatedRule
     }
   };
-  await savePackDisplaySettings(kv, nextSettings);
 
   const prevAdminAllowed = existing.allowedRoles.includes("admin");
   const nextAdminAllowed = updatedRule.allowedRoles.includes("admin");
@@ -289,6 +292,25 @@ export async function updatePackItemVisibilityRule(
     ownerOnlyAudit: adminRoleAffected || perUserModified || hasStaffInLists,
     changed: true
   };
+}
+
+export async function updatePackItemVisibilityRule(
+  kv: KVNamespace,
+  itemPath: string,
+  patch: PackItemVisibilityPatch,
+  actor: PublicUser,
+  allUsers: StoredUserRecord[]
+): Promise<
+  | { ok: true; settings: PackDisplaySettings; rule: PackItemVisibilityRule; ownerOnlyAudit: boolean; changed: boolean }
+  | { ok: false; status: number; error: string }
+> {
+  const settings = await getPackDisplaySettings(kv);
+  const res = applyPackItemVisibilityPatchInMemory(settings, itemPath, patch, actor, allUsers);
+  if (!res.ok || !res.changed) {
+    return res;
+  }
+  await savePackDisplaySettings(kv, res.settings);
+  return res;
 }
 
 export async function batchUpdateVisibilityRules(
@@ -377,13 +399,17 @@ export async function batchUpdateVisibilityRules(
   const newlyOpenedSections: VisibilitySectionKey[] = [];
 
   for (const p of patches) {
-    const res = await updateVisibilityRule(kv, p.section, p, actor, allUsers);
+    const res = applyVisibilityRulePatchInMemory(latestRules, p.section, p, actor, allUsers);
     if (!res.ok) return res;
     latestRules = res.rules;
     if (res.ownerOnlyAudit) anyOwnerOnly = true;
     updatedSections.push(p.section);
     if (res.changed) changedSections.push(p.section);
     if (res.newlyOpened) newlyOpenedSections.push(p.section);
+  }
+
+  if (changedSections.length > 0) {
+    await saveVisibilityRules(kv, latestRules);
   }
 
   return {

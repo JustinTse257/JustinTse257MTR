@@ -1,4 +1,5 @@
 import { generateRandomHex } from "../crypto";
+import { kvPutWithRetry } from "./shared";
 
 // ─── 7-Day Soft-Delete Trash Bin (Suggestions & Temp Attachments) ───────────
 
@@ -63,7 +64,7 @@ export async function upsertTrashedSuggestion(
   };
   const map = await readTrashMap(kv);
   map[String(record.issueNumber)] = record;
-  await kv.put(SUGGESTION_TRASH_KEY, JSON.stringify(map));
+  await kvPutWithRetry(kv, SUGGESTION_TRASH_KEY, JSON.stringify(map));
   return record;
 }
 
@@ -76,9 +77,32 @@ export async function removeTrashedSuggestion(
   const existing = map[key] || null;
   if (existing) {
     delete map[key];
-    await kv.put(SUGGESTION_TRASH_KEY, JSON.stringify(map));
+    await kvPutWithRetry(kv, SUGGESTION_TRASH_KEY, JSON.stringify(map));
   }
   return existing;
+}
+
+/**
+ * Removes multiple trashed suggestions in a single KV PUT (skips write if none existed).
+ */
+export async function removeTrashedSuggestionsBatch(
+  kv: KVNamespace,
+  issueNumbers: number[]
+): Promise<number> {
+  if (!Array.isArray(issueNumbers) || issueNumbers.length === 0) return 0;
+  const map = await readTrashMap(kv);
+  let removed = 0;
+  for (const num of issueNumbers) {
+    const key = String(num);
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      delete map[key];
+      removed += 1;
+    }
+  }
+  if (removed > 0) {
+    await kvPutWithRetry(kv, SUGGESTION_TRASH_KEY, JSON.stringify(map));
+  }
+  return removed;
 }
 
 // ─── Per-Member Daily Suggestion Upload Rate Limit (5 / day) ────────────────
@@ -105,7 +129,7 @@ export async function checkDailySuggestionUploadLimit(
   }
 
   const nextUsed = used + 1;
-  await kv.put(kvKey, String(nextUsed), { expirationTtl: 48 * 60 * 60 });
+  await kvPutWithRetry(kv, kvKey, String(nextUsed), { expirationTtl: 48 * 60 * 60 });
   return {
     allowed: true,
     used: nextUsed,
@@ -244,8 +268,8 @@ export async function saveFeedbackAttachment(
   };
 
   await Promise.all([
-    kv.put(`${FEEDBACK_ATT_PREFIX}${id}`, input.data),
-    kv.put(`${FEEDBACK_ATTMETA_PREFIX}${id}`, JSON.stringify(meta))
+    kvPutWithRetry(kv, `${FEEDBACK_ATT_PREFIX}${id}`, input.data),
+    kvPutWithRetry(kv, `${FEEDBACK_ATTMETA_PREFIX}${id}`, JSON.stringify(meta))
   ]);
   return { ok: true, meta };
 }
@@ -367,9 +391,10 @@ export async function createFeedbackItem(
   }
 
   await Promise.all([
-    kv.put(FEEDBACK_ITEMS_KEY, JSON.stringify(all)),
+    kvPutWithRetry(kv, FEEDBACK_ITEMS_KEY, JSON.stringify(all)),
     ...verifiedMetas.map((m) =>
-      kv.put(
+      kvPutWithRetry(
+        kv,
         `${FEEDBACK_ATTMETA_PREFIX}${m.id}`,
         JSON.stringify({
           ...m,
@@ -392,14 +417,19 @@ export async function resolveFeedbackItem(
   const all = await readFeedbackItemsRaw(kv);
   const idx = all.findIndex((i) => i.id === feedbackId);
   if (idx === -1) return null;
+  const cur = all[idx];
+  const nextDeclineReason = decision === "declined" ? reason || undefined : undefined;
+  if (cur.status === decision && (cur.declineReason || undefined) === nextDeclineReason) {
+    return cur;
+  }
   const updated: StoredFeedbackItem = {
-    ...all[idx],
+    ...cur,
     status: decision,
-    declineReason: decision === "declined" ? reason || undefined : undefined,
+    declineReason: nextDeclineReason,
     updatedAt: new Date().toISOString()
   };
   all[idx] = updated;
-  await kv.put(FEEDBACK_ITEMS_KEY, JSON.stringify(all));
+  await kvPutWithRetry(kv, FEEDBACK_ITEMS_KEY, JSON.stringify(all));
   return updated;
 }
 
