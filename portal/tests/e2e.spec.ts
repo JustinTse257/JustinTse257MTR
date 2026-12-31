@@ -1824,7 +1824,257 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
       await page.locator(".launcher-entry-card").getByRole("button").click();
       await page.waitForSelector("dialog.portal-dialog[open]");
-      await scanPageGeometry(page, `${vp.label} Launcher Guide Modal`);
+      const guideDialog = page.locator("dialog.portal-dialog[open]");
+
+      // Verify SparklesIcon SVG replaced the sparkles emoji on the recommendation header
+      const recCheck = await guideDialog.evaluate((dlg) => {
+        const titleEl = dlg.querySelector(".launcher-recommend-title");
+        return {
+          hasSvg: Boolean(titleEl?.querySelector("svg")),
+          text: (titleEl?.textContent || "").trim()
+        };
+      });
+      expect(recCheck.hasSvg, `${vp.label} recommendation header renders SparklesIcon SVG`).toBe(true);
+      expect(recCheck.text, `${vp.label} recommendation header contains no ✨ emoji`).not.toContain("✨");
+
+      // Expand recommendations box briefly so its layout is also covered
+      const recSummary = guideDialog.locator(".launcher-recommend-summary");
+      await recSummary.click();
+      await expect(guideDialog.locator(".launcher-recommend-details")).toHaveAttribute("open", "");
+
+      // Expand all 28 launchers (Group B +12)
+      const expandMoreBtn = guideDialog.locator(".launcher-more-wrap button");
+      await expect(expandMoreBtn).toBeVisible();
+      await expandMoreBtn.click();
+      await expect(guideDialog.locator(".launcher-acc-item")).toHaveCount(28);
+
+      await scanPageGeometry(page, `${vp.label} Launcher Guide Modal (28 Expanded)`);
+
+      const launcherModalReport = await guideDialog.evaluate(
+        (dlg, { label, isNarrow }) => {
+          const MIN_MODAL_GAP_PX = 6;
+          const issues: string[] = [];
+          const dialogEl = dlg as HTMLElement;
+          const dialogBody = dialogEl.querySelector(".dialog-body") as HTMLElement;
+          const dialogBodyRect = dialogBody.getBoundingClientRect();
+
+          const rectsOverlap = (a: DOMRect, b: DOMRect) => {
+            const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            return ox > 0.5 && oy > 0.5;
+          };
+
+          const horizOverlap = (a: DOMRect, b: DOMRect) =>
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4;
+
+          const describeEl = (el: Element): string => {
+            const tag = el.tagName.toLowerCase();
+            const cls =
+              typeof el.className === "string"
+                ? el.className.trim().split(/\s+/).slice(0, 3).join(".")
+                : "";
+            const txt = (el.textContent || "").trim().slice(0, 24);
+            return cls ? `${tag}.${cls}("${txt}")` : `${tag}("${txt}")`;
+          };
+
+          const isVisible = (el: Element): boolean => {
+            const cs = window.getComputedStyle(el);
+            if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          };
+
+          // (a) + (b) Every single launcher card (28 total): child bounds inside card & zero overlap
+          const cards = Array.from(dialogEl.querySelectorAll(".launcher-acc-item"));
+          for (const card of cards) {
+            const cardRect = card.getBoundingClientRect();
+            const nameEl = card.querySelector(".launcher-acc-name") as HTMLElement | null;
+            const badgeEls = Array.from(card.querySelectorAll(".launcher-acc-badges .badge")) as HTMLElement[];
+            const linkEl = card.querySelector(".launcher-acc-official") as HTMLElement | null;
+            const cardName = (nameEl?.textContent || "unknown").trim();
+
+            const checkElements: HTMLElement[] = [];
+            if (nameEl) checkElements.push(nameEl);
+            checkElements.push(...badgeEls);
+            if (linkEl) {
+              checkElements.push(linkEl);
+              const innerEls = Array.from(linkEl.querySelectorAll("span, svg")) as HTMLElement[];
+              checkElements.push(...innerEls);
+            }
+
+            // (a) No child overflows card right/left boundary
+            for (const el of checkElements) {
+              if (!isVisible(el)) continue;
+              const r = el.getBoundingClientRect();
+              if (r.right > cardRect.right + 1) {
+                issues.push(
+                  `[${label}] card "${cardName}" child overflows right: ${describeEl(el)} right=${r.right.toFixed(1)} > card.right=${cardRect.right.toFixed(1)}`
+                );
+              }
+              if (r.left < cardRect.left - 1) {
+                issues.push(
+                  `[${label}] card "${cardName}" child overflows left: ${describeEl(el)} left=${r.left.toFixed(1)} < card.left=${cardRect.left.toFixed(1)}`
+                );
+              }
+            }
+
+            if (linkEl && isVisible(linkEl) && linkEl.scrollWidth > linkEl.clientWidth + 1) {
+              issues.push(
+                `[${label}] card "${cardName}" link horizontal scroll overflow: scrollWidth=${linkEl.scrollWidth} > clientWidth=${linkEl.clientWidth}`
+              );
+            }
+
+            // (b) BoundingBox zero overlap between link, badges, and title
+            if (nameEl && linkEl && isVisible(nameEl) && isVisible(linkEl)) {
+              const nr = nameEl.getBoundingClientRect();
+              const lr = linkEl.getBoundingClientRect();
+              if (rectsOverlap(nr, lr)) {
+                issues.push(`[${label}] card "${cardName}" title overlaps official link`);
+              }
+            }
+            for (const badge of badgeEls) {
+              if (!isVisible(badge)) continue;
+              const br = badge.getBoundingClientRect();
+              if (nameEl && isVisible(nameEl) && rectsOverlap(nameEl.getBoundingClientRect(), br)) {
+                issues.push(`[${label}] card "${cardName}" title overlaps badge "${badge.textContent?.trim()}"`);
+              }
+              if (linkEl && isVisible(linkEl) && rectsOverlap(linkEl.getBoundingClientRect(), br)) {
+                issues.push(`[${label}] card "${cardName}" link overlaps badge "${badge.textContent?.trim()}"`);
+              }
+            }
+
+            // On narrow mobile (< 640px), assert clean 3-row vertical stack: title -> badges -> link
+            if (isNarrow && nameEl && badgeEls.length > 0 && linkEl) {
+              const nr = nameEl.getBoundingClientRect();
+              const minBadgeTop = Math.min(...badgeEls.map((b) => b.getBoundingClientRect().top));
+              const maxBadgeBottom = Math.max(...badgeEls.map((b) => b.getBoundingClientRect().bottom));
+              const lr = linkEl.getBoundingClientRect();
+              if (nr.bottom > minBadgeTop + 1) {
+                issues.push(
+                  `[${label}] narrow card "${cardName}" title is not cleanly above badges (title.bottom=${nr.bottom.toFixed(1)}, badge.top=${minBadgeTop.toFixed(1)})`
+                );
+              }
+              if (maxBadgeBottom > lr.top + 1) {
+                issues.push(
+                  `[${label}] narrow card "${cardName}" badges are not cleanly above official link (badge.bottom=${maxBadgeBottom.toFixed(1)}, link.top=${lr.top.toFixed(1)})`
+                );
+              }
+            }
+          }
+
+          // Check no buttons/inputs inside modal body overflow dialog right boundary
+          const allControls = Array.from(
+            dialogBody.querySelectorAll("button, input, a.chip-link, .launcher-universal-card, .launcher-unsupported-box")
+          ).filter(isVisible);
+          for (const el of allControls) {
+            const r = el.getBoundingClientRect();
+            if (r.right > dialogBodyRect.right + 1) {
+              issues.push(
+                `[${label}] modal element overflows dialog right: ${describeEl(el)} right=${r.right.toFixed(1)} > body.right=${dialogBodyRect.right.toFixed(1)}`
+              );
+            }
+          }
+
+          // (c) Explicit checks on known hotspots (a)-(d)
+          const searchInput = dialogEl.querySelector(".launcher-search-input");
+          const pillsWrap = dialogEl.querySelector(".launcher-account-pills");
+          if (searchInput && pillsWrap && isVisible(searchInput) && isVisible(pillsWrap)) {
+            const gap = pillsWrap.getBoundingClientRect().top - searchInput.getBoundingClientRect().bottom;
+            if (gap < MIN_MODAL_GAP_PX) {
+              issues.push(`[${label}] search input -> account pills gap=${gap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px)`);
+            }
+          }
+
+          const groupSections = Array.from(dialogEl.querySelectorAll(".launcher-group-section"));
+          const groupBSection = groupSections[1];
+          if (groupBSection) {
+            const copyBtn = groupBSection.querySelector(".launcher-group-header-action button");
+            const firstBCard = groupBSection.querySelector(".launcher-acc-item");
+            if (copyBtn && firstBCard && isVisible(copyBtn) && isVisible(firstBCard)) {
+              const gap = firstBCard.getBoundingClientRect().top - copyBtn.getBoundingClientRect().bottom;
+              if (gap < MIN_MODAL_GAP_PX) {
+                issues.push(`[${label}] Group B copy btn -> first card gap=${gap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px)`);
+              }
+            }
+            const bCards = Array.from(groupBSection.querySelectorAll(".launcher-acc-item"));
+            const lastBCard = bCards[bCards.length - 1];
+            const moreBtn = groupBSection.querySelector(".launcher-more-wrap button");
+            if (lastBCard && moreBtn && isVisible(lastBCard) && isVisible(moreBtn)) {
+              const gap = moreBtn.getBoundingClientRect().top - lastBCard.getBoundingClientRect().bottom;
+              if (gap < MIN_MODAL_GAP_PX) {
+                issues.push(`[${label}] Group B last card -> expand/collapse btn gap=${gap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px)`);
+              }
+            }
+          }
+
+          const universalBtns = Array.from(
+            dialogEl.querySelectorAll(".launcher-universal-actions button")
+          ).filter(isVisible);
+          if (universalBtns.length >= 2) {
+            const a = universalBtns[0].getBoundingClientRect();
+            const b = universalBtns[1].getBoundingClientRect();
+            if (horizOverlap(a, b)) {
+              const vGap = b.top - a.bottom;
+              if (vGap < MIN_MODAL_GAP_PX) {
+                issues.push(`[${label}] Group C buttons vertical gap=${vGap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px)`);
+              }
+            } else {
+              const hGap = Math.max(b.left - a.right, a.left - b.right);
+              if (hGap < MIN_MODAL_GAP_PX) {
+                issues.push(`[${label}] Group C buttons horizontal gap=${hGap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px)`);
+              }
+            }
+          }
+
+          // General scan across ALL adjacent buttons, inputs, filter bar & cards inside the modal
+          const modalItems = Array.from(
+            dialogEl.querySelectorAll(
+              ".launcher-recommend-details, .launcher-search-input, .launcher-account-pills button, .launcher-group-header-action button, .launcher-acc-item, .launcher-more-wrap button, .launcher-universal-card, .launcher-universal-actions button, .launcher-unsupported-box"
+            )
+          ).filter(isVisible);
+
+          const seenPairs = new Set<string>();
+          for (let i = 0; i < modalItems.length; i++) {
+            const prevEl = modalItems[i];
+            const prevRect = prevEl.getBoundingClientRect();
+            let minGap = Infinity;
+            const directBelow: Array<{ el: Element; rect: DOMRect }> = [];
+
+            for (let j = 0; j < modalItems.length; j++) {
+              if (i === j) continue;
+              const nextEl = modalItems[j];
+              if (prevEl.contains(nextEl) || nextEl.contains(prevEl)) continue;
+              const nextRect = nextEl.getBoundingClientRect();
+              if (!horizOverlap(prevRect, nextRect)) continue;
+              const gap = nextRect.top - prevRect.bottom;
+              if (gap < -1) continue;
+              if (gap < minGap - 0.5) {
+                minGap = gap;
+                directBelow.length = 0;
+                directBelow.push({ el: nextEl, rect: nextRect });
+              } else if (Math.abs(gap - minGap) <= 0.5) {
+                directBelow.push({ el: nextEl, rect: nextRect });
+              }
+            }
+
+            if (minGap < MIN_MODAL_GAP_PX) {
+              for (const next of directBelow) {
+                const key = `${i}-${Math.round(prevRect.bottom)}-${Math.round(next.rect.top)}`;
+                if (seenPairs.has(key)) continue;
+                seenPairs.add(key);
+                issues.push(
+                  `[${label}] modal gap=${minGap.toFixed(2)}px (< ${MIN_MODAL_GAP_PX}px) between ${describeEl(prevEl)} and ${describeEl(next.el)}`
+                );
+              }
+            }
+          }
+
+          return issues;
+        },
+        { label: vp.label, isNarrow: vp.width < 640 }
+      );
+      expect(launcherModalReport, `${vp.label} Launcher Guide Modal geometry issues`).toEqual([]);
+
       await page.locator("dialog.portal-dialog[open] .dialog-header .btn-icon").click();
 
       // 2) Suggestions Board (all 4 tabs)

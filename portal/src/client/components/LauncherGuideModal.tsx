@@ -7,7 +7,7 @@ import {
 } from "../../shared/launchers";
 import type { Lang, LauncherVerifiedStatus, PortalConfig } from "../../shared/types";
 import type { SuggestionPrefillRequest } from "../App";
-import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon } from "./Icons";
+import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon, SparklesIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 
 const JAVAAGENT_ARG = "-javaagent:unsup.jar";
@@ -51,21 +51,23 @@ function LauncherAccordionRow({
       <summary className="launcher-acc-summary">
         <span className="launcher-acc-title-wrap">
           <strong className="launcher-acc-name">{displayName}</strong>
-          <span
-            className={`badge ${
-              item.accountType === "microsoft" ? "badge-ms-account" : "badge-offline-account"
-            }`}
-          >
-            {item.accountType === "microsoft"
-              ? lang === "zh"
-                ? "正版 Microsoft"
-                : "Microsoft"
-              : lang === "zh"
-                ? "支援離線"
-                : "Offline OK"}
-          </span>
-          <span className={`badge ${statusMeta.cls}`}>
-            {lang === "zh" ? statusMeta.zh : statusMeta.en}
+          <span className="launcher-acc-badges">
+            <span
+              className={`badge ${
+                item.accountType === "microsoft" ? "badge-ms-account" : "badge-offline-account"
+              }`}
+            >
+              {item.accountType === "microsoft"
+                ? lang === "zh"
+                  ? "正版 Microsoft"
+                  : "Microsoft"
+                : lang === "zh"
+                  ? "支援離線"
+                  : "Offline OK"}
+            </span>
+            <span className={`badge ${statusMeta.cls}`}>
+              {lang === "zh" ? statusMeta.zh : statusMeta.en}
+            </span>
           </span>
         </span>
         {item.officialUrl && (
@@ -73,7 +75,7 @@ function LauncherAccordionRow({
             href={item.officialUrl}
             target="_blank"
             rel="noreferrer"
-            className="text-link link-nowrap launcher-acc-official"
+            className="text-link launcher-acc-official"
             onClick={(e) => e.stopPropagation()}
           >
             <span>{item.officialUrlLabel || (lang === "zh" ? "官網" : "Site")}</span>
@@ -172,9 +174,12 @@ export function LauncherGuideModal({
         >
           <summary className="launcher-recommend-summary">
             <span className="launcher-recommend-title">
-              {lang === "zh"
-                ? "✨ 尚未安裝啟動器？按帳號推薦下載"
-                : "✨ Need a Launcher? Recommended by Account Type"}
+              <SparklesIcon size={15} className="launcher-recommend-icon" />
+              <span>
+                {lang === "zh"
+                  ? "尚未安裝啟動器？按帳號推薦下載"
+                  : "Need a Launcher? Recommended by Account Type"}
+              </span>
             </span>
             <span className="launcher-expand-pill">
               {recommendOpen
@@ -336,7 +341,7 @@ export function LauncherGuideModal({
 
             {/* Group B: Multi-Instance / Manual JVM Arg (Top 7 + Expandable +12) */}
             {groupBAll.length > 0 && (
-              <section className="stack-xs">
+              <section className="launcher-group-section">
                 <div className="launcher-group-header launcher-group-header-action">
                   <div className="min-w-0">
                     <h4>
@@ -437,7 +442,7 @@ export function LauncherGuideModal({
             {!hideSuggestionsLink && (
               <button
                 type="button"
-                className="btn btn-sm btn-ghost btn-nowrap"
+                className="btn btn-sm btn-ghost"
                 onClick={() => handleReportLauncher()}
               >
                 {lang === "zh"
