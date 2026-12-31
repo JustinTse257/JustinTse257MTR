@@ -1617,24 +1617,30 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       page: Page,
       vp: { label: string; width: number; height: number }
     ) => {
-      const isCompact = vp.width <= 640 || vp.height <= 500;
+      const isCompact = vp.width < 640 || vp.height <= 500;
       const shareBtn = page.locator(".footer-share-btn");
       await shareBtn.scrollIntoViewIfNeeded();
       await shareBtn.click();
 
       const popover = page.locator(".footer-share-popover");
       await expect(popover, `${vp.label} share popover visible`).toBeVisible();
+      // Wait for 160ms entry animation to settle before reading bounding rects
+      await page.waitForTimeout(200);
 
       const metrics = await page.evaluate(() => {
-        const pop = document.querySelector(".footer-share-popover")!;
+        const pop = document.querySelector(".footer-share-popover") as HTMLElement;
+        const btn = document.querySelector(".footer-share-btn") as HTMLElement;
         const popRect = pop.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
         const popStyle = window.getComputedStyle(pop);
+        const arrowXRaw = pop.style.getPropertyValue("--share-arrow-x") || popStyle.getPropertyValue("--share-arrow-x");
+        const arrowX = parseFloat(arrowXRaw);
         const rows = Array.from(pop.querySelectorAll(".footer-share-row")).map((row) => {
           const rStyle = window.getComputedStyle(row);
           const metaRect = row.querySelector(".footer-share-meta")!.getBoundingClientRect();
           const actRect = row.querySelector(".footer-share-actions")!.getBoundingClientRect();
-          const domainEl = row.querySelector(".footer-share-domain")!;
-          const descEl = row.querySelector(".footer-share-desc")!;
+          const domainEl = row.querySelector(".footer-share-domain") as HTMLElement;
+          const descEl = row.querySelector(".footer-share-desc") as HTMLElement;
           return {
             display: rStyle.display,
             bg: rStyle.backgroundColor,
@@ -1642,6 +1648,8 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
             actionsLeft: actRect.left,
             domainVisible: window.getComputedStyle(domainEl).display !== "none",
             domainText: (domainEl.textContent || "").trim(),
+            domainScrollWidth: domainEl.scrollWidth,
+            domainClientWidth: domainEl.clientWidth,
             descVisible: window.getComputedStyle(descEl).display !== "none",
             descText: (descEl.textContent || "").trim()
           };
@@ -1654,15 +1662,25 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           right: popRect.right,
           top: popRect.top,
           bottom: popRect.bottom,
+          btnTop: btnRect.top,
+          btnCenterX: btnRect.left + btnRect.width / 2,
+          arrowX,
           position: popStyle.position,
           innerWidth: window.innerWidth,
-          contentWidth: document.body.getBoundingClientRect().width,
+          contentWidth: document.documentElement.clientWidth || document.body.getBoundingClientRect().width,
           innerHeight: window.innerHeight,
           rows,
           sepMetaDisplay: sepMeta ? window.getComputedStyle(sepMeta).display : "none",
           lastMainChildClass
         };
       });
+
+      // Unified speech-bubble positioning above the share button (never fixed to viewport bottom)
+      expect(metrics.position, `${vp.label} share bubble uses absolute positioning`).toBe("absolute");
+      expect(
+        metrics.bottom,
+        `${vp.label} share bubble sits above share button without overlapping it (bottom=${metrics.bottom}, btnTop=${metrics.btnTop})`
+      ).toBeLessThanOrEqual(metrics.btnTop - 6);
 
       // Completely inside viewport
       expect(metrics.left, `${vp.label} share popover left >= 0`).toBeGreaterThanOrEqual(0);
@@ -1674,6 +1692,13 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         metrics.innerHeight + 1
       );
 
+      // Caret horizontally aligns with share button center
+      expect(Number.isFinite(metrics.arrowX), `${vp.label} share bubble sets --share-arrow-x`).toBe(true);
+      expect(
+        Math.abs(metrics.left + metrics.arrowX - metrics.btnCenterX),
+        `${vp.label} share bubble caret aligns with share button center`
+      ).toBeLessThanOrEqual(2);
+
       // Two card rows with horizontal meta + actions alignment
       expect(metrics.rows).toHaveLength(2);
       for (const r of metrics.rows) {
@@ -1683,11 +1708,10 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       }
 
       if (isCompact) {
-        expect(metrics.position, `${vp.label} mobile/landscape popover fixed`).toBe("fixed");
         const rightMargin = metrics.contentWidth - metrics.right;
         expect(
           Math.abs(metrics.left - rightMargin),
-          `${vp.label} mobile/landscape popover centered horizontally (left=${metrics.left}, right=${metrics.right}, contentWidth=${metrics.contentWidth}, innerWidth=${metrics.innerWidth})`
+          `${vp.label} mobile/landscape bubble centered horizontally (left=${metrics.left}, right=${metrics.right}, contentWidth=${metrics.contentWidth}, innerWidth=${metrics.innerWidth})`
         ).toBeLessThanOrEqual(2);
         expect(metrics.rows[0].domainVisible).toBe(false);
         expect(metrics.rows[0].descVisible).toBe(true);
@@ -1698,9 +1722,17 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       } else {
         expect(metrics.rows[0].domainVisible).toBe(true);
         expect(metrics.rows[0].domainText).toBe("justintse257mtr-server-web.jt257.is-a.dev");
+        expect(
+          metrics.rows[0].domainScrollWidth,
+          `${vp.label} primary domain displays completely without ellipsis truncation (scrollWidth=${metrics.rows[0].domainScrollWidth}, clientWidth=${metrics.rows[0].domainClientWidth})`
+        ).toBeLessThanOrEqual(metrics.rows[0].domainClientWidth + 1);
         expect(metrics.rows[0].descVisible).toBe(false);
         expect(metrics.rows[1].domainVisible).toBe(true);
         expect(metrics.rows[1].domainText).toBe("justintse257mtr-server-web.pages.dev");
+        expect(
+          metrics.rows[1].domainScrollWidth,
+          `${vp.label} backup domain displays completely without ellipsis truncation`
+        ).toBeLessThanOrEqual(metrics.rows[1].domainClientWidth + 1);
         expect(metrics.rows[1].descVisible).toBe(false);
       }
 
@@ -1821,8 +1853,8 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           await page.waitForTimeout(100);
           await scanPageGeometry(page, `${vp.label} Admin ${tabPattern.source}`);
 
-          // On mobile/tablet where .mobile-queue-bar is active, trigger 1 queued item and verify sticky clearance
-          if (tabPattern.source === "整合包項目管理" && vp.width <= 768) {
+          // On mobile (< 768px, matching @media (max-width: 767px)) where .mobile-queue-bar is active, trigger 1 queued item and verify sticky clearance
+          if (tabPattern.source === "整合包項目管理" && vp.width < 768) {
             const firstSummary = page.locator(".vis-accordion-card summary").first();
             if (await firstSummary.isVisible()) {
               await firstSummary.click();
@@ -1945,6 +1977,15 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     );
     expect(reducedNavTransition).not.toContain("transform");
     expect(reducedNavTransition).toContain("background-color");
+
+    await rPage.locator(".footer-share-btn").scrollIntoViewIfNeeded();
+    await rPage.locator(".footer-share-btn").click();
+    await expect(rPage.locator(".footer-share-popover")).toBeVisible();
+    const reducedShareTransition = await rPage.evaluate(() =>
+      window.getComputedStyle(document.querySelector(".footer-share-popover")!).transitionProperty
+    );
+    expect(reducedShareTransition).not.toContain("transform");
+    expect(reducedShareTransition).toContain("opacity");
     await reducedCtx.close();
 
     expect(errors, "v1.8.2 4-viewport geometry & touch audit console/page errors").toEqual([]);

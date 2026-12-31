@@ -522,6 +522,24 @@ summary:active:not(:disabled) {
   summary:active:not(:disabled) {
     transform: none;
   }
+
+  .footer-share-popover {
+    transform: none;
+    transition: opacity 80ms ease;
+  }
+
+  .footer-share-popover[data-state="closing"] {
+    opacity: 0;
+    transform: none;
+    transition: opacity 60ms ease;
+  }
+
+  @starting-style {
+    .footer-share-popover {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }
 
 @media (hover: none) {

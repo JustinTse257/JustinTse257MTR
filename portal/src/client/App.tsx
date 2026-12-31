@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../shared/portalChangelog";
 import type {
   BatchOperation,
@@ -135,7 +135,11 @@ export function App() {
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [shareMenuMounted, setShareMenuMounted] = useState(false);
   const shareMenuRef = useRef<HTMLDivElement>(null);
+  const shareBtnRef = useRef<HTMLButtonElement>(null);
+  const sharePopoverRef = useRef<HTMLDivElement>(null);
+  const shareCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [relaySwitching, setRelaySwitching] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
 
@@ -227,6 +231,98 @@ export function App() {
     [syncPendingQueueToServer]
   );
 
+  const closeShareMenu = useCallback(() => {
+    setShareMenuOpen(false);
+    if (shareCloseTimerRef.current) {
+      clearTimeout(shareCloseTimerRef.current);
+      shareCloseTimerRef.current = null;
+    }
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setShareMenuMounted(false);
+      return;
+    }
+    shareCloseTimerRef.current = setTimeout(() => {
+      shareCloseTimerRef.current = null;
+      setShareMenuMounted(false);
+    }, 110);
+  }, []);
+
+  const toggleShareMenu = useCallback(() => {
+    if (shareMenuOpen) {
+      closeShareMenu();
+    } else {
+      if (shareCloseTimerRef.current) {
+        clearTimeout(shareCloseTimerRef.current);
+        shareCloseTimerRef.current = null;
+      }
+      setShareMenuMounted(true);
+      setShareMenuOpen(true);
+    }
+  }, [closeShareMenu, shareMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (shareCloseTimerRef.current) {
+        clearTimeout(shareCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!shareMenuMounted) return;
+    const updatePosition = () => {
+      const wrapEl = shareMenuRef.current;
+      const btnEl = shareBtnRef.current;
+      const popEl = sharePopoverRef.current;
+      if (!wrapEl || !btnEl || !popEl) return;
+
+      const EDGE_MARGIN = 12;
+      const GAP_ABOVE_BTN = 12;
+      const TOP_MARGIN = 12;
+
+      const wrapRect = wrapEl.getBoundingClientRect();
+      const btnRect = btnEl.getBoundingClientRect();
+      const popWidth = popEl.offsetWidth;
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+      const isCompact = viewportWidth < 640 || viewportHeight <= 500;
+      const btnCenterX = btnRect.left + btnRect.width / 2;
+
+      let targetLeft: number;
+      if (isCompact) {
+        targetLeft = Math.max(EDGE_MARGIN, (viewportWidth - popWidth) / 2);
+      } else {
+        const idealLeft = btnCenterX - popWidth / 2;
+        const maxLeft = Math.max(EDGE_MARGIN, viewportWidth - EDGE_MARGIN - popWidth);
+        targetLeft = Math.min(Math.max(idealLeft, EDGE_MARGIN), maxLeft);
+      }
+
+      popEl.style.left = `${Math.round((targetLeft - wrapRect.left) * 100) / 100}px`;
+
+      const rawArrowX = btnCenterX - targetLeft;
+      const clampedArrowX = Math.min(Math.max(rawArrowX, 18), Math.max(18, popWidth - 18));
+      popEl.style.setProperty("--share-arrow-x", `${Math.round(clampedArrowX * 100) / 100}px`);
+
+      const availableAbove = Math.max(120, Math.floor(btnRect.top - GAP_ABOVE_BTN - TOP_MARGIN));
+      popEl.style.setProperty("--share-pop-max-h", `${availableAbove}px`);
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, { passive: true });
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition);
+      vv?.removeEventListener("resize", updatePosition);
+    };
+  }, [shareMenuMounted, shareMenuOpen, lang]);
+
   useEffect(() => {
     if (!accountMenuOpen && !shareMenuOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
@@ -234,7 +330,7 @@ export function App() {
         setAccountMenuOpen(false);
       }
       if (shareMenuOpen && shareMenuRef.current && !shareMenuRef.current.contains(e.target as Node)) {
-        setShareMenuOpen(false);
+        closeShareMenu();
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -244,7 +340,8 @@ export function App() {
           accountTriggerRef.current?.focus();
         }
         if (shareMenuOpen) {
-          setShareMenuOpen(false);
+          closeShareMenu();
+          shareBtnRef.current?.focus();
         }
       }
     };
@@ -254,7 +351,7 @@ export function App() {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [accountMenuOpen, shareMenuOpen]);
+  }, [accountMenuOpen, shareMenuOpen, closeShareMenu]);
 
   useEffect(() => {
     if (!toast) return;
@@ -286,7 +383,7 @@ export function App() {
       if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
         try {
           await navigator.share({ title: t.siteName, url });
-          setShareMenuOpen(false);
+          closeShareMenu();
           return;
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") {
@@ -295,9 +392,9 @@ export function App() {
         }
       }
       await handleCopy(url, label);
-      setShareMenuOpen(false);
+      closeShareMenu();
     },
-    [handleCopy, t.siteName]
+    [closeShareMenu, handleCopy, t.siteName]
   );
 
   const handleCopyBothUrls = useCallback(async () => {
@@ -306,8 +403,8 @@ export function App() {
         ? `${SITE_NAMES.zh}\n主網址：${PRIMARY_PORTAL_URL}\n備用網址：${BACKUP_PORTAL_URL}`
         : `${SITE_NAMES.en}\nPrimary URL: ${PRIMARY_PORTAL_URL}\nBackup URL: ${BACKUP_PORTAL_URL}`;
     await handleCopy(text, lang === "zh" ? "雙網址" : "Both URLs");
-    setShareMenuOpen(false);
-  }, [handleCopy, lang]);
+    closeShareMenu();
+  }, [closeShareMenu, handleCopy, lang]);
 
   const handleCrossDomainSwitch = useCallback(async () => {
     if (!user || isOffline || relaySwitching) return;
@@ -1535,87 +1632,92 @@ export function App() {
             <span className="footer-sep" aria-hidden="true">·</span>
             <div className="footer-share-wrap" ref={shareMenuRef}>
               <button
+                ref={shareBtnRef}
                 type="button"
                 className="footer-share-btn"
-                onClick={() => setShareMenuOpen((prev) => !prev)}
+                onClick={toggleShareMenu}
                 aria-expanded={shareMenuOpen}
                 aria-label={t.sharePageBtn}
               >
                 <ShareIcon size={12} />
                 <span>{t.sharePageBtn}</span>
               </button>
-              {shareMenuOpen && (
+              {shareMenuMounted && (
                 <div
+                  ref={sharePopoverRef}
                   className="footer-share-popover"
+                  data-state={shareMenuOpen ? "open" : "closing"}
                   role="dialog"
                   aria-label={lang === "zh" ? "分享網站網址" : "Share Site URLs"}
                 >
-                  <div className="footer-share-row">
-                    <div className="footer-share-meta">
-                      <strong>{lang === "zh" ? "主網址" : "Primary URL"}</strong>
-                      <span className="footer-share-domain mono">justintse257mtr-server-web.jt257.is-a.dev</span>
-                      <span className="footer-share-desc">
-                        {lang === "zh" ? "日常首選 · 支援內地直連" : "Primary · Mainland-friendly"}
-                      </span>
+                  <div className="footer-share-body">
+                    <div className="footer-share-row">
+                      <div className="footer-share-meta">
+                        <strong>{lang === "zh" ? "主網址" : "Primary URL"}</strong>
+                        <span className="footer-share-domain mono">justintse257mtr-server-web.jt257.is-a.dev</span>
+                        <span className="footer-share-desc">
+                          {lang === "zh" ? "日常首選 · 支援內地直連" : "Primary · Mainland-friendly"}
+                        </span>
+                      </div>
+                      <div className="footer-share-actions">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-secondary btn-nowrap"
+                          onClick={() => void handleShareUrl(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL")}
+                        >
+                          {lang === "zh" ? "分享" : "Share"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost btn-nowrap"
+                          onClick={() => {
+                            void handleCopy(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL");
+                            closeShareMenu();
+                          }}
+                        >
+                          {lang === "zh" ? "複製" : "Copy"}
+                        </button>
+                      </div>
                     </div>
-                    <div className="footer-share-actions">
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-secondary btn-nowrap"
-                        onClick={() => void handleShareUrl(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL")}
-                      >
-                        {lang === "zh" ? "分享" : "Share"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-ghost btn-nowrap"
-                        onClick={() => {
-                          void handleCopy(PRIMARY_PORTAL_URL, lang === "zh" ? "主網址" : "Primary URL");
-                          setShareMenuOpen(false);
-                        }}
-                      >
-                        {lang === "zh" ? "複製" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="footer-share-row">
-                    <div className="footer-share-meta">
-                      <strong>{lang === "zh" ? "備用網址" : "Backup URL"}</strong>
-                      <span className="footer-share-domain mono">justintse257mtr-server-web.pages.dev</span>
-                      <span className="footer-share-desc">
-                        {lang === "zh" ? "主網址無法連線時使用" : "Fallback if primary is unreachable"}
-                      </span>
+                    <div className="footer-share-row">
+                      <div className="footer-share-meta">
+                        <strong>{lang === "zh" ? "備用網址" : "Backup URL"}</strong>
+                        <span className="footer-share-domain mono">justintse257mtr-server-web.pages.dev</span>
+                        <span className="footer-share-desc">
+                          {lang === "zh" ? "主網址無法連線時使用" : "Fallback if primary is unreachable"}
+                        </span>
+                      </div>
+                      <div className="footer-share-actions">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-secondary btn-nowrap"
+                          onClick={() => void handleShareUrl(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL")}
+                        >
+                          {lang === "zh" ? "分享" : "Share"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost btn-nowrap"
+                          onClick={() => {
+                            void handleCopy(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL");
+                            closeShareMenu();
+                          }}
+                        >
+                          {lang === "zh" ? "複製" : "Copy"}
+                        </button>
+                      </div>
                     </div>
-                    <div className="footer-share-actions">
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-secondary btn-nowrap"
-                        onClick={() => void handleShareUrl(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL")}
-                      >
-                        {lang === "zh" ? "分享" : "Share"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-ghost btn-nowrap"
-                        onClick={() => {
-                          void handleCopy(BACKUP_PORTAL_URL, lang === "zh" ? "備用網址" : "Backup URL");
-                          setShareMenuOpen(false);
-                        }}
-                      >
-                        {lang === "zh" ? "複製" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary btn-full"
-                    onClick={() => void handleCopyBothUrls()}
-                  >
-                    <CopyIcon size={12} />
-                    <span>{lang === "zh" ? "一鍵複製雙網址" : "Copy Both URLs"}</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary btn-full"
+                      onClick={() => void handleCopyBothUrls()}
+                    >
+                      <CopyIcon size={12} />
+                      <span>{lang === "zh" ? "一鍵複製雙網址" : "Copy Both URLs"}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
