@@ -575,11 +575,10 @@ clean_dragged_path() {
   else
     p="$(printf '%s' "$p" | sed -E 's/\\(.)/\1/g')"
   fi
-  if [ "$p" = "~" ]; then
-    p="$HOME"
-  elif [[ "$p" == "~/"* ]]; then
-    p="${HOME}${p#\~}"
-  fi
+  case "$p" in
+    \~) p="$HOME" ;;
+    \~/*) p="${HOME}${p#\~}" ;;
+  esac
   while [ "$p" != "/" ] && [[ "$p" == */ ]]; do
     p="${p%/}"
   done
