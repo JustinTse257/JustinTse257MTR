@@ -10,10 +10,15 @@ import type {
   PublicUser,
   VisibilityRole
 } from "../../../shared/types";
-import { LockIcon, SlidersIcon, TrashIcon } from "../Icons";
+import { LockIcon, SlidersIcon, SparklesIcon, TrashIcon } from "../Icons";
 import { PackDisplayControls } from "./PackDisplayControls";
 import { PackItemVisibilityCard } from "./PackItemVisibilityCard";
-import type { DirectRemoveItemTarget, DragDropTarget, EditDescTarget } from "./visibilityTypes";
+import type {
+  BackfillProgressState,
+  DirectRemoveItemTarget,
+  DragDropTarget,
+  EditDescTarget
+} from "./visibilityTypes";
 
 export interface PackItemsManagementPanelProps {
   lang: Lang;
@@ -51,6 +56,10 @@ export interface PackItemsManagementPanelProps {
   moveCategoryOrder: (id: string, dir: -1 | 1) => void;
   removeCategory: (id: string) => void;
   handleAutoInferCategories: () => void;
+  backfillingDesc?: boolean;
+  backfillProgress?: BackfillProgressState | null;
+  onBackfillMissingDescriptions?: () => void;
+  onStopBackfill?: () => void;
   selectedRemoveCount: number;
   selectedRemovePaths?: Record<string, boolean>;
   onToggleRemovePath?: (path: string, checked: boolean) => void;
@@ -122,6 +131,10 @@ export function PackItemsManagementPanel({
   moveCategoryOrder,
   removeCategory,
   handleAutoInferCategories,
+  backfillingDesc = false,
+  backfillProgress = null,
+  onBackfillMissingDescriptions,
+  onStopBackfill,
   selectedRemoveCount,
   selectedRemovePaths,
   onToggleRemovePath,
@@ -153,6 +166,18 @@ export function PackItemsManagementPanel({
   handleDragHandlePointerCancel,
   handleDragHandleKeyDown
 }: PackItemsManagementPanelProps) {
+  const backfillLabel = (() => {
+    if (!backfillingDesc) {
+      return lang === "zh" ? "一鍵補齊缺少簡介" : "Auto-Fill Missing Descriptions";
+    }
+    if (backfillProgress && backfillProgress.remaining !== null) {
+      return lang === "zh"
+        ? `補齊中：已補 ${backfillProgress.processed}，尚餘 ${backfillProgress.remaining}…`
+        : `Backfilling: ${backfillProgress.processed} filled, ${backfillProgress.remaining} left…`;
+    }
+    return lang === "zh" ? "AI 補齊中…" : "Backfilling…";
+  })();
+
   return (
     <section
       className={`card stack-md ${isDisplaySettingsDirty ? "vis-admin-card-dirty" : ""}`}
@@ -189,6 +214,33 @@ export function PackItemsManagementPanel({
             <SlidersIcon size={13} />
             <span>{lang === "zh" ? "自動推測現有項目類別" : "Auto-Infer Categories"}</span>
           </button>
+          {onBackfillMissingDescriptions && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary btn-nowrap"
+              disabled={backfillingDesc || writeDisabled}
+              onClick={onBackfillMissingDescriptions}
+            >
+              <SparklesIcon size={13} />
+              <span>{backfillLabel}</span>
+            </button>
+          )}
+          {onBackfillMissingDescriptions && backfillingDesc && onStopBackfill && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger btn-nowrap"
+              onClick={onStopBackfill}
+              disabled={Boolean(backfillProgress?.stopping)}
+            >
+              {backfillProgress?.stopping
+                ? lang === "zh"
+                  ? "停止中…"
+                  : "Stopping…"
+                : lang === "zh"
+                  ? "停止"
+                  : "Stop"}
+            </button>
+          )}
           {onBatchRemove && selectedRemoveCount > 0 && (
             <button
               type="button"

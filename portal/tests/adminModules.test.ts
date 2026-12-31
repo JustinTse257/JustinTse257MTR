@@ -123,4 +123,19 @@ describe("portal AdminDashboard modular structure", () => {
     expect(combined).toContain("add-tablist");
     expect(combined).toContain("isServerInfoDirty");
   });
+
+  it("places Auto-Fill Missing Descriptions in PackItemsManagementPanel alongside Auto-Infer Categories and keeps AdminPackToolsPanel to two scan buttons", () => {
+    const toolsSrc = readAdminModuleSource("AdminPackToolsPanel.tsx");
+    const panelBody = toolsSrc.slice(toolsSrc.indexOf("export function AdminPackToolsPanel("));
+    expect(panelBody).toContain("t.checkUpdatesBtn");
+    expect(panelBody).toContain("t.scanCustomFilesBtn");
+    expect(panelBody).not.toContain("一鍵補齊缺少簡介");
+    expect(panelBody).not.toContain("handleBackfillMissingDescriptions");
+    expect(panelBody).not.toContain("SparklesIcon");
+    expect(panelBody).not.toContain("backfillLabel");
+
+    const dashboardEntry = readAdminDashboardEntrySource();
+    expect(dashboardEntry).toContain("onBackfillMissingDescriptions=");
+    expect(dashboardEntry).toContain("onStopBackfill={packToolsState.handleStopBackfill}");
+  });
 });

@@ -20,8 +20,7 @@ import {
   ChevronDownIcon,
   ExternalLinkIcon,
   LinkSyncIcon,
-  RefreshIcon,
-  SparklesIcon
+  RefreshIcon
 } from "../Icons";
 import { detectModrinthSide } from "./adminHelpers";
 
@@ -373,8 +372,6 @@ export type AdminPackToolsState = ReturnType<typeof useAdminPackTools>;
 interface AdminPackToolsPanelProps {
   lang: Lang;
   isDevMode: boolean;
-  isOffline: boolean;
-  isPreviewing: boolean;
   state: AdminPackToolsState;
   pushQueue: (ops: BatchOperation[]) => void;
 }
@@ -382,15 +379,11 @@ interface AdminPackToolsPanelProps {
 export function AdminPackToolsPanel({
   lang,
   isDevMode,
-  isOffline,
-  isPreviewing,
   state,
   pushQueue
 }: AdminPackToolsPanelProps) {
   const t = getDict(lang);
   const {
-    backfillingDesc,
-    backfillProgress,
     checkingUpdates,
     updateItems,
     scanningCustom,
@@ -399,26 +392,12 @@ export function AdminPackToolsPanel({
     customFindings,
     dismissedScans,
     dismissBusyPath,
-    handleBackfillMissingDescriptions,
-    handleStopBackfill,
     handleCheckUpdates,
     handleScanCustomFiles,
     handleDismissCustomFinding,
     handleRestoreDismissedScan,
     handleSwitchCustomFindingToModrinth
   } = state;
-
-  const backfillLabel = (() => {
-    if (!backfillingDesc) {
-      return lang === "zh" ? "一鍵補齊缺少簡介" : "Auto-Fill Missing Descriptions";
-    }
-    if (backfillProgress && backfillProgress.remaining !== null) {
-      return lang === "zh"
-        ? `補齊中：已補 ${backfillProgress.processed}，尚餘 ${backfillProgress.remaining}…`
-        : `Backfilling: ${backfillProgress.processed} filled, ${backfillProgress.remaining} left…`;
-    }
-    return lang === "zh" ? "AI 補齊中…" : "Backfilling…";
-  })();
 
   return (
     <section className="card stack-sm">
@@ -445,31 +424,6 @@ export function AdminPackToolsPanel({
             <LinkSyncIcon size={13} />
             <span>{scanningCustom ? t.scanningCustomFiles : t.scanCustomFilesBtn}</span>
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm btn-nowrap"
-            onClick={() => void handleBackfillMissingDescriptions()}
-            disabled={backfillingDesc || isOffline || isPreviewing}
-          >
-            <SparklesIcon size={13} />
-            <span>{backfillLabel}</span>
-          </button>
-          {backfillingDesc && (
-            <button
-              type="button"
-              className="btn btn-danger btn-sm btn-nowrap"
-              onClick={handleStopBackfill}
-              disabled={Boolean(backfillProgress?.stopping)}
-            >
-              {backfillProgress?.stopping
-                ? lang === "zh"
-                  ? "停止中…"
-                  : "Stopping…"
-                : lang === "zh"
-                  ? "停止"
-                  : "Stop"}
-            </button>
-          )}
         </div>
       </div>
       <p className="muted-xs scan-custom-hint">{t.scanCustomFilesHint}</p>

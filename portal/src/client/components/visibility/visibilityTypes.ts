@@ -49,6 +49,13 @@ export interface DirectRemoveItemTarget {
   side?: "both" | "client" | "server";
 }
 
+export interface BackfillProgressState {
+  processed: number;
+  remaining: number | null;
+  failed: number;
+  stopping: boolean;
+}
+
 export interface AdminVisibilityPanelProps {
   lang: Lang;
   isOwner: boolean;
@@ -68,6 +75,10 @@ export interface AdminVisibilityPanelProps {
   onEditDesc?: (target: EditDescTarget) => void;
   onEditOptional?: (target: EditOptionalTarget) => void;
   onMoveRpMode?: (rp: PackResourcePackItem) => void;
+  backfillingDesc?: boolean;
+  backfillProgress?: BackfillProgressState | null;
+  onBackfillMissingDescriptions?: () => void;
+  onStopBackfill?: () => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
   onVisibilityChanged: () => void;
   onDirtyChange?: (dirty: boolean) => void;

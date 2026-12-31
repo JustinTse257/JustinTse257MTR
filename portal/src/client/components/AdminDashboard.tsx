@@ -496,8 +496,6 @@ export function AdminDashboard({
             <AdminPackToolsPanel
               lang={lang}
               isDevMode={isDevMode}
-              isOffline={isOffline}
-              isPreviewing={isPreviewing}
               state={packToolsState}
               pushQueue={pushQueue}
             />
@@ -530,6 +528,10 @@ export function AdminDashboard({
                   }
                 ])
               }
+              backfillingDesc={packToolsState.backfillingDesc}
+              backfillProgress={packToolsState.backfillProgress}
+              onBackfillMissingDescriptions={() => void packToolsState.handleBackfillMissingDescriptions()}
+              onStopBackfill={packToolsState.handleStopBackfill}
               onToast={onToast}
               onVisibilityChanged={onRefreshAll}
               onDirtyChange={setVisItemsDirty}

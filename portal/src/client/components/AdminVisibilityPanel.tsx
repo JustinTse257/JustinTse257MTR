@@ -66,6 +66,10 @@ export function AdminVisibilityPanel({
   onEditDesc,
   onEditOptional: _onEditOptional,
   onMoveRpMode,
+  backfillingDesc = false,
+  backfillProgress = null,
+  onBackfillMissingDescriptions,
+  onStopBackfill,
   onToast,
   onVisibilityChanged,
   onDirtyChange
@@ -1467,6 +1471,10 @@ export function AdminVisibilityPanel({
           moveCategoryOrder={moveCategoryOrder}
           removeCategory={removeCategory}
           handleAutoInferCategories={handleAutoInferCategories}
+          backfillingDesc={backfillingDesc}
+          backfillProgress={backfillProgress}
+          onBackfillMissingDescriptions={onBackfillMissingDescriptions}
+          onStopBackfill={onStopBackfill}
           selectedRemoveCount={selectedRemoveCount}
           selectedRemovePaths={selectedRemovePaths}
           onToggleRemovePath={onToggleRemovePath}

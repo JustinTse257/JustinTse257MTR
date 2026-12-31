@@ -1990,5 +1990,161 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
     expect(errors, "v1.8.2 4-viewport geometry & touch audit console/page errors").toEqual([]);
   });
-});
 
+  test("Admin Pack Tools read-only scan confirmation & relocated Auto-Fill Missing Descriptions toolbar", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await setupMockPortalApi(page, { persona: "owner", announcementsEnabled: true });
+
+    const hits: { checkUpdates: number; scanCustom: number; batchSync: number; backfill: number } = {
+      checkUpdates: 0,
+      scanCustom: 0,
+      batchSync: 0,
+      backfill: 0
+    };
+
+    await page.route("**/api/admin/check-updates", async (route) => {
+      expect(route.request().method()).toBe("GET");
+      hits.checkUpdates++;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify({
+          checkedAt: "2026-12-31T00:00:00.000Z",
+          updates: [
+            {
+              path: "mods/sodium.pw.toml",
+              name: "Sodium",
+              side: "client",
+              currentVersionLabel: "0.4.10",
+              latestVersionNumber: "0.4.11",
+              hasSafeUpdate: true,
+              safeUpdateVersionNumber: "0.4.11",
+              safeUpdateVersionUrl: "https://modrinth.com/mod/sodium/version/0.4.11",
+              hasAnyNewer: true,
+              latestIsMtr4Risk: false
+            }
+          ]
+        })
+      });
+    });
+
+    await page.route("**/api/admin/scan-custom-files", async (route) => {
+      expect(route.request().method()).toBe("GET");
+      hits.scanCustom++;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify({
+          scannedAt: "2026-12-31T00:00:00.000Z",
+          totalCustomFiles: 1,
+          findings: [
+            {
+              path: "mods/custom-demo.pw.toml",
+              name: "Custom Demo",
+              filename: "custom-demo-1.0.0.jar",
+              kind: "mod",
+              side: "both",
+              lookup: {
+                status: "same_version_by_name",
+                matchedBy: "name",
+                canSwitchToModrinth: true,
+                messageZh: "找到相同版本，可改用 Modrinth 來源。",
+                messageEn: "Same version found on Modrinth.",
+                project: {
+                  projectId: "proj-1",
+                  slug: "custom-demo",
+                  title: "Custom Demo",
+                  projectType: "mod",
+                  pageUrl: "https://modrinth.com/mod/custom-demo",
+                  serverSide: "required",
+                  clientSide: "required"
+                },
+                recommendedVersion: {
+                  id: "ver-1",
+                  version_number: "1.0.0",
+                  date_published: "2026-01-01T00:00:00.000Z",
+                  url: "https://modrinth.com/mod/custom-demo/version/ver-1",
+                  isMtr4Risk: false
+                }
+              }
+            }
+          ],
+          dismissed: []
+        })
+      });
+    });
+
+    await page.route("**/api/admin/batch-sync", async (route) => {
+      hits.batchSync++;
+      return route.fulfill({ status: 500, body: JSON.stringify({ error: "should not auto-sync" }) });
+    });
+
+    await page.route("**/api/admin/descriptions/backfill-missing", async (route) => {
+      hits.backfill++;
+      await new Promise((r) => setTimeout(r, 150));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify({
+          ok: true,
+          processed: hits.backfill === 1 ? 10 : 5,
+          skipped: 0,
+          failed: 0,
+          remaining: hits.backfill === 1 ? 5 : 0
+        })
+      });
+    });
+
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+    await page.locator(".main-nav button").nth(2).click();
+    await page.waitForSelector(".admin-layout");
+    await page.getByRole("tab", { name: /整合包項目管理/ }).click();
+
+    const toolsCard = page.locator("section.card", { has: page.getByRole("heading", { name: "檢查模組更新" }) });
+    const itemsCard = page.locator("section.card", { has: page.getByRole("heading", { name: /整合包項目管理（排序／類別／遮蓋）/ }) });
+
+    await expect(toolsCard.locator(".section-toolbar button")).toHaveCount(2);
+    await expect(toolsCard.getByRole("button", { name: "檢查模組更新" })).toBeVisible();
+    await expect(toolsCard.getByRole("button", { name: "手動檔配對 Modrinth" })).toBeVisible();
+    await expect(toolsCard.getByRole("button", { name: /一鍵補齊缺少簡介/ })).toHaveCount(0);
+
+    await expect(itemsCard.getByRole("button", { name: "自動推測現有項目類別" })).toBeVisible();
+    const backfillBtn = itemsCard.getByRole("button", { name: "一鍵補齊缺少簡介" });
+    await expect(backfillBtn).toBeVisible();
+
+    // Check read-only scan buttons do not write or queue anything automatically
+    await toolsCard.getByRole("button", { name: "檢查模組更新" }).click();
+    await expect(toolsCard).toContainText("0.4.10 → 0.4.11");
+    await toolsCard.getByRole("button", { name: "手動檔配對 Modrinth" }).click();
+    await expect(toolsCard).toContainText("Custom Demo");
+    expect(hits.checkUpdates).toBe(1);
+    expect(hits.scanCustom).toBe(1);
+    expect(hits.batchSync).toBe(0);
+    await expect(page.locator(".queue-sidebar .queue-item")).toHaveCount(0);
+
+    // Check desktop and mobile layout have zero horizontal overflow
+    await assertNoHorizontalOverflow(page, "Desktop Admin Pack Tools & Items");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(page, "Mobile Admin Pack Tools & Items");
+
+    // Check Auto-Fill Missing Descriptions shows progress and Stop button, and can stop cleanly
+    await backfillBtn.click();
+    await expect(itemsCard.getByRole("button", { name: "停止" })).toBeVisible();
+    await expect(itemsCard).toContainText(/補齊中：已補 10，尚餘 5…|AI 補齊中…/);
+    await itemsCard.getByRole("button", { name: "停止" }).click();
+    await expect(itemsCard.getByRole("button", { name: "一鍵補齊缺少簡介" })).toBeVisible({ timeout: 5000 });
+    expect(hits.backfill).toBeGreaterThanOrEqual(1);
+    expect(hits.batchSync).toBe(0);
+
+    expect(errors, "Admin pack tools relocation console/page errors").toEqual([]);
+    await context.close();
+  });
+});
