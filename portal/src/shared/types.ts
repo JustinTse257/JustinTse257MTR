@@ -385,6 +385,7 @@ export interface SiteFaqItem {
   builtin?: boolean;
   context?: SiteFaqContext;
   tags?: string[];
+  tagsEn?: string[];
 }
 
 export interface SiteRuleItem {

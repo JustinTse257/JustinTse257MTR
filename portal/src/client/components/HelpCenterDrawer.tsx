@@ -1,6 +1,6 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Lang, SiteFaqContext, SiteFaqItem, SiteRuleItem } from "../../shared/types";
-import { SITE_FAQ_CONTEXT_GROUPS } from "../../shared/visibilityDefaults";
+import { DEFAULT_FAQ_TAG_EN_MAP, SITE_FAQ_CONTEXT_GROUPS } from "../../shared/visibilityDefaults";
 import { ChevronDownIcon, CloseIcon, HelpCircleIcon } from "./Icons";
 
 export const DEFAULT_VISIBLE_CHIP_LIMIT = 6;
@@ -8,6 +8,62 @@ export const DEFAULT_VISIBLE_CHIP_LIMIT = 6;
 export interface TagChipCount {
   tag: string;
   count: number;
+}
+
+/**
+ * Resolves display tags for an item in the active language.
+ * In English mode, prefers `tagsEn`; falls back to `DEFAULT_FAQ_TAG_EN_MAP` for preset Chinese tags.
+ */
+export function getLocalizedItemTags(
+  item: { tags?: string[]; tagsEn?: string[] },
+  lang: Lang
+): string[] {
+  const zhTags = Array.isArray(item.tags) ? item.tags.map((t) => String(t || "").trim()).filter(Boolean) : [];
+  const enTags = Array.isArray(item.tagsEn) ? item.tagsEn.map((t) => String(t || "").trim()).filter(Boolean) : [];
+  if (lang === "en") {
+    if (enTags.length > 0) return enTags;
+    return zhTags.map((tag) => DEFAULT_FAQ_TAG_EN_MAP[tag] ?? tag);
+  }
+  return zhTags.length > 0 ? zhTags : enTags;
+}
+
+/**
+ * Pure helper to calculate how many chips fit cleanly in a single row while
+ * reserving space for the trailing "+N more" chip when overflowing.
+ */
+export function computeSingleRowFitCount(
+  containerWidth: number,
+  chipWidths: readonly number[],
+  moreButtonWidth: number,
+  gap: number
+): number {
+  const total = chipWidths.length;
+  if (total === 0) return 0;
+  if (containerWidth <= 0) return total;
+
+  // Check if every chip fits without needing the "+N more" button
+  let sumAll = 0;
+  for (let i = 0; i < total; i += 1) {
+    sumAll += chipWidths[i] + (i > 0 ? gap : 0);
+  }
+  if (sumAll <= containerWidth + 0.5) {
+    return total;
+  }
+
+  // Reserve room for the "+N more" button and keep as many chips as fit completely
+  const budget = Math.max(0, containerWidth - moreButtonWidth - gap);
+  let used = 0;
+  let fit = 0;
+  for (let i = 0; i < total; i += 1) {
+    const needed = chipWidths[i] + (fit > 0 ? gap : 0);
+    if (used + needed <= budget + 0.5) {
+      used += needed;
+      fit += 1;
+    } else {
+      break;
+    }
+  }
+  return Math.max(1, fit);
 }
 
 /**
@@ -62,16 +118,21 @@ export function sortAndFilterFaqs(
 
   const filtered = faqs.filter((item) => {
     if (tagKey) {
-      const hasTag = (item.tags || []).some((t) => t.trim().toLowerCase() === tagKey);
+      const localTags = getLocalizedItemTags(item, opts.lang);
+      const allCandidateTags = [...localTags, ...(item.tags || []), ...(item.tagsEn || [])];
+      const hasTag = allCandidateTags.some((t) => t.trim().toLowerCase() === tagKey);
       if (!hasTag) return false;
     }
     if (q) {
+      const localTags = getLocalizedItemTags(item, opts.lang);
       const haystack = [
         item.questionZh,
         item.questionEn,
         item.answerZh,
         item.answerEn,
-        ...(item.tags || [])
+        ...(item.tags || []),
+        ...(item.tagsEn || []),
+        ...localTags
       ]
         .join(" ")
         .toLowerCase();
@@ -100,17 +161,26 @@ export function sortAndFilterFaqs(
 
 export function filterRules(
   rules: readonly SiteRuleItem[],
-  opts: { query: string; selectedTag: string | null }
+  opts: { query: string; selectedTag: string | null; lang?: Lang }
 ): SiteRuleItem[] {
   const q = opts.query.trim().toLowerCase();
   const tagKey = opts.selectedTag ? opts.selectedTag.toLowerCase() : null;
   return rules.filter((item) => {
+    const localTags = opts.lang ? getLocalizedItemTags(item, opts.lang) : item.tags || [];
     if (tagKey) {
-      const hasTag = (item.tags || []).some((t) => t.trim().toLowerCase() === tagKey);
+      const candidates = [...localTags, ...(item.tags || [])];
+      const hasTag = candidates.some((t) => t.trim().toLowerCase() === tagKey);
       if (!hasTag) return false;
     }
     if (q) {
-      const haystack = [item.titleZh, item.titleEn, item.bodyZh, item.bodyEn, ...(item.tags || [])]
+      const haystack = [
+        item.titleZh,
+        item.titleEn,
+        item.bodyZh,
+        item.bodyEn,
+        ...(item.tags || []),
+        ...localTags
+      ]
         .join(" ")
         .toLowerCase();
       if (!haystack.includes(q)) return false;
@@ -137,6 +207,8 @@ export interface HelpCenterDrawerProps {
   ruleItems: SiteRuleItem[];
   activeContext: SiteFaqContext;
   hideSuggestionsLink?: boolean;
+  initialFaqId?: string | null;
+  onConsumeInitialFaqId?: () => void;
   onClose: () => void;
   onGoFeedback: () => void;
 }
@@ -148,10 +220,15 @@ export function HelpCenterDrawer({
   ruleItems,
   activeContext,
   hideSuggestionsLink = false,
+  initialFaqId = null,
+  onConsumeInitialFaqId,
   onClose,
   onGoFeedback
 }: HelpCenterDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const chipsContainerRef = useRef<HTMLDivElement>(null);
+  const chipsMeasureRef = useRef<HTMLDivElement>(null);
+  const faqDetailsRefs = useRef<Map<string, HTMLDetailsElement>>(new Map());
   const titleId = useId();
   const searchId = useId();
 
@@ -163,6 +240,8 @@ export function HelpCenterDrawer({
   const [query, setQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [chipsExpanded, setChipsExpanded] = useState(false);
+  const [measuredFitCount, setMeasuredFitCount] = useState<number | null>(null);
+  const [pendingScrollFaqId, setPendingScrollFaqId] = useState<string | null>(null);
 
   // Sync active tab when available tabs change or drawer opens
   useEffect(() => {
@@ -178,10 +257,18 @@ export function HelpCenterDrawer({
       setQuery("");
       setSelectedTag(null);
       setChipsExpanded(false);
-      if (hasFaqs) setActiveTab("faq");
-      else if (hasRules) setActiveTab("rules");
+      if (initialFaqId && hasFaqs) {
+        setActiveTab("faq");
+        setPendingScrollFaqId(initialFaqId);
+      } else {
+        setPendingScrollFaqId(null);
+        if (hasFaqs) setActiveTab("faq");
+        else if (hasRules) setActiveTab("rules");
+      }
+    } else {
+      setPendingScrollFaqId(null);
     }
-  }, [open, hasFaqs, hasRules]);
+  }, [open, hasFaqs, hasRules, initialFaqId]);
 
   // Native <dialog> modal lifecycle
   useEffect(() => {
@@ -233,12 +320,74 @@ export function HelpCenterDrawer({
 
   const effectiveTab: "faq" | "rules" = showTabs ? activeTab : hasFaqs ? "faq" : "rules";
 
+  const localizedTagItems = useMemo(() => {
+    const src = effectiveTab === "faq" ? faqItems : ruleItems;
+    return src.map((item) => ({ tags: getLocalizedItemTags(item, lang) }));
+  }, [effectiveTab, faqItems, ruleItems, lang]);
+
   const tagSummary = useMemo(
-    () => aggregatePopularTags(effectiveTab === "faq" ? faqItems : ruleItems, DEFAULT_VISIBLE_CHIP_LIMIT),
-    [effectiveTab, faqItems, ruleItems]
+    () => aggregatePopularTags(localizedTagItems, DEFAULT_VISIBLE_CHIP_LIMIT),
+    [localizedTagItems]
   );
 
-  const displayedTags = chipsExpanded ? tagSummary.allTags : tagSummary.visibleTags;
+  // If a tag is selected while collapsed and would sit past the 1-row cutoff,
+  // prioritize it at the front of the ordered list so it stays visible in-row.
+  const orderedTags = useMemo(() => {
+    const all = tagSummary.allTags;
+    if (!selectedTag || chipsExpanded) return all;
+    const selectedIdx = all.findIndex((t) => t.tag.toLowerCase() === selectedTag.toLowerCase());
+    if (selectedIdx <= 0) return all;
+    if (measuredFitCount !== null && selectedIdx < measuredFitCount) return all;
+    const picked = all[selectedIdx];
+    return [picked, ...all.slice(0, selectedIdx), ...all.slice(selectedIdx + 1)];
+  }, [tagSummary.allTags, selectedTag, chipsExpanded, measuredFitCount]);
+
+  const measureChips = useCallback(() => {
+    const container = chipsContainerRef.current;
+    const measure = chipsMeasureRef.current;
+    if (!container || !measure || orderedTags.length === 0) {
+      setMeasuredFitCount(null);
+      return;
+    }
+    const containerWidth = container.getBoundingClientRect().width;
+    if (containerWidth <= 0) return;
+
+    const style = window.getComputedStyle(container);
+    const gap = parseFloat(style.columnGap || style.gap || "0") || 7.2;
+    const chipEls = measure.querySelectorAll<HTMLElement>("[data-measure-chip]");
+    const widths: number[] = [];
+    chipEls.forEach((el) => widths.push(el.getBoundingClientRect().width));
+    const moreEl = measure.querySelector<HTMLElement>("[data-measure-more]");
+    const moreWidth = moreEl ? moreEl.getBoundingClientRect().width : 64;
+
+    const fit = computeSingleRowFitCount(containerWidth, widths, moreWidth, gap);
+    setMeasuredFitCount(fit);
+  }, [orderedTags]);
+
+  useLayoutEffect(() => {
+    if (!open || tagSummary.allTags.length === 0) return;
+    measureChips();
+    const rafId = window.requestAnimationFrame(measureChips);
+    const container = chipsContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    const observer = new ResizeObserver(() => {
+      measureChips();
+    });
+    observer.observe(container);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [open, lang, effectiveTab, tagSummary.allTags.length, measureChips]);
+
+  const visibleCount =
+    measuredFitCount === null
+      ? Math.min(orderedTags.length, DEFAULT_VISIBLE_CHIP_LIMIT)
+      : Math.min(orderedTags.length, measuredFitCount);
+  const hiddenCount = Math.max(0, orderedTags.length - visibleCount);
+  const displayedTags = chipsExpanded ? orderedTags : orderedTags.slice(0, visibleCount);
 
   const faqResult = useMemo(
     () =>
@@ -252,9 +401,32 @@ export function HelpCenterDrawer({
   );
 
   const filteredRules = useMemo(
-    () => filterRules(ruleItems, { query, selectedTag }),
-    [ruleItems, query, selectedTag]
+    () => filterRules(ruleItems, { query, selectedTag, lang }),
+    [ruleItems, query, selectedTag, lang]
   );
+
+  // Expand and smoothly scroll to the requested FAQ item when launched from LauncherGuideModal
+  useEffect(() => {
+    if (!open || !pendingScrollFaqId || effectiveTab !== "faq") return;
+    const exists = faqResult.items.some((f) => f.id === pendingScrollFaqId);
+    if (!exists) {
+      setPendingScrollFaqId(null);
+      onConsumeInitialFaqId?.();
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      const targetEl = faqDetailsRefs.current.get(pendingScrollFaqId);
+      if (targetEl) {
+        targetEl.open = true;
+        if (typeof targetEl.scrollIntoView === "function") {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+      setPendingScrollFaqId(null);
+      onConsumeInitialFaqId?.();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open, pendingScrollFaqId, effectiveTab, faqResult.items, onConsumeInitialFaqId]);
 
   const contextLabel = activeContext !== "general" ? getContextLabel(activeContext, lang) : "";
 
@@ -266,6 +438,9 @@ export function HelpCenterDrawer({
       : lang === "zh"
         ? "幫助中心"
         : "Help Center";
+
+  const maxMoreSample =
+    lang === "zh" ? `+${Math.max(1, orderedTags.length)} 更多` : `+${Math.max(1, orderedTags.length)} more`;
 
   return (
     <dialog
@@ -346,42 +521,57 @@ export function HelpCenterDrawer({
             />
           </div>
 
-          {tagSummary.allTags.length > 0 && (
-            <div
-              className="help-chips-row"
-              role="group"
-              aria-label={lang === "zh" ? "熱門捷徑標籤" : "Popular topic tags"}
-            >
-              {displayedTags.map(({ tag }) => {
-                const isActive = selectedTag?.toLowerCase() === tag.toLowerCase();
-                return (
+          {orderedTags.length > 0 && (
+            <div className="help-chips-wrap">
+              <div
+                ref={chipsContainerRef}
+                className={`help-chips-row ${chipsExpanded ? "is-expanded" : "is-collapsed"}`}
+                role="group"
+                aria-label={lang === "zh" ? "熱門捷徑標籤" : "Popular topic tags"}
+              >
+                {displayedTags.map(({ tag }) => {
+                  const isActive = selectedTag?.toLowerCase() === tag.toLowerCase();
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={`filter-pill help-chip ${isActive ? "active" : ""}`}
+                      aria-pressed={isActive}
+                      onClick={() => setSelectedTag((prev) => (prev?.toLowerCase() === tag.toLowerCase() ? null : tag))}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+                {hiddenCount > 0 && (
                   <button
-                    key={tag}
                     type="button"
-                    className={`filter-pill help-chip ${isActive ? "active" : ""}`}
-                    aria-pressed={isActive}
-                    onClick={() => setSelectedTag((prev) => (prev?.toLowerCase() === tag.toLowerCase() ? null : tag))}
+                    className="filter-pill help-chip help-chip-more"
+                    aria-expanded={chipsExpanded}
+                    onClick={() => setChipsExpanded((prev) => !prev)}
                   >
-                    #{tag}
+                    {chipsExpanded
+                      ? lang === "zh"
+                        ? "收合"
+                        : "Less"
+                      : lang === "zh"
+                        ? `+${hiddenCount} 更多`
+                        : `+${hiddenCount} more`}
                   </button>
-                );
-              })}
-              {tagSummary.hiddenCount > 0 && (
-                <button
-                  type="button"
-                  className="filter-pill help-chip help-chip-more"
-                  aria-expanded={chipsExpanded}
-                  onClick={() => setChipsExpanded((prev) => !prev)}
-                >
-                  {chipsExpanded
-                    ? lang === "zh"
-                      ? "收合"
-                      : "Less"
-                    : lang === "zh"
-                      ? `+${tagSummary.hiddenCount} 更多`
-                      : `+${tagSummary.hiddenCount} more`}
-                </button>
-              )}
+                )}
+              </div>
+
+              {/* Hidden single-row measurement mirror for accurate ResizeObserver width calculation */}
+              <div ref={chipsMeasureRef} className="help-chips-measure-row" aria-hidden="true">
+                {orderedTags.map(({ tag }) => (
+                  <span key={tag} data-measure-chip="" className="filter-pill help-chip-measure">
+                    #{tag}
+                  </span>
+                ))}
+                <span data-measure-more="" className="filter-pill help-chip-measure help-chip-more-measure">
+                  {maxMoreSample}
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -412,9 +602,15 @@ export function HelpCenterDrawer({
                   const isPinned = faqResult.pinnedIds.has(item.id);
                   const qText = lang === "zh" ? item.questionZh || item.questionEn : item.questionEn || item.questionZh;
                   const aText = lang === "zh" ? item.answerZh || item.answerEn : item.answerEn || item.answerZh;
+                  const displayTags = getLocalizedItemTags(item, lang);
                   return (
                     <details
                       key={item.id}
+                      ref={(el) => {
+                        if (el) faqDetailsRefs.current.set(item.id, el);
+                        else faqDetailsRefs.current.delete(item.id);
+                      }}
+                      data-faq-id={item.id}
                       className={`help-accordion-item ${isPinned ? "help-accordion-pinned" : ""}`}
                     >
                       <summary className="help-accordion-summary">
@@ -433,9 +629,9 @@ export function HelpCenterDrawer({
                         {aText.split("\n").map((line, i) => (
                           <p key={i}>{line}</p>
                         ))}
-                        {item.tags && item.tags.length > 0 && (
+                        {displayTags.length > 0 && (
                           <div className="help-item-tags">
-                            {item.tags.map((tag) => (
+                            {displayTags.map((tag) => (
                               <span key={tag} className="help-item-tag">
                                 #{tag}
                               </span>
@@ -471,6 +667,7 @@ export function HelpCenterDrawer({
               {filteredRules.map((rule, idx) => {
                 const titleText = lang === "zh" ? rule.titleZh || rule.titleEn : rule.titleEn || rule.titleZh;
                 const bodyText = lang === "zh" ? rule.bodyZh || rule.bodyEn : rule.bodyEn || rule.bodyZh;
+                const ruleDisplayTags = getLocalizedItemTags(rule, lang);
                 return (
                   <details key={rule.id} className="help-accordion-item" open={idx < 3 && !query.trim()}>
                     <summary className="help-accordion-summary">
@@ -485,9 +682,9 @@ export function HelpCenterDrawer({
                       {bodyText.split("\n").map((line, i) => (
                         <p key={i}>{line}</p>
                       ))}
-                      {rule.tags && rule.tags.length > 0 && (
+                      {ruleDisplayTags.length > 0 && (
                         <div className="help-item-tags">
-                          {rule.tags.map((tag) => (
+                          {ruleDisplayTags.map((tag) => (
                             <span key={tag} className="help-item-tag">
                               #{tag}
                             </span>

@@ -17,6 +17,8 @@ interface LauncherGuideModalProps {
   lang: Lang;
   config: PortalConfig;
   hideSuggestionsLink?: boolean;
+  showDevicesFaqLink?: boolean;
+  onOpenDevicesFaq?: () => void;
   onClose: () => void;
   onCopy: (text: string, label?: string) => void;
   onGoSuggestions: (prefill?: SuggestionPrefillRequest) => void;
@@ -112,6 +114,8 @@ export function LauncherGuideModal({
   lang,
   config,
   hideSuggestionsLink = false,
+  showDevicesFaqLink = false,
+  onOpenDevicesFaq,
   onClose,
   onCopy,
   onGoSuggestions
@@ -459,6 +463,31 @@ export function LauncherGuideModal({
           {lang === "zh"
             ? "基岩版（手機／平板／Switch／主機）及封閉式 PvP 客戶端（如 Lunar Client、Badlion Client 等不支援自訂 Fabric 模組與 JVM 參數之客戶端）無法進入本服。"
             : "Bedrock Edition (Mobile / Console / Windows Bedrock) and closed PvP clients (such as Lunar Client or Badlion Client that block custom Fabric mods or JVM agents) are not supported."}
+          <hr className="launcher-unsupported-divider" />
+          <p className="launcher-unsupported-hint">
+            {lang === "zh"
+              ? "如使用 Android／iOS／鴻蒙第三方 Java 版啟動器或舊版 Windows／BSD，無須執行電腦指令，可改以 .mrpack 手動匯入"
+              : "Using a third-party Java launcher on Android/iOS/HarmonyOS or legacy Windows/BSD? Skip the desktop command and import the .mrpack file manually"}
+            {showDevicesFaqLink && onOpenDevicesFaq ? (
+              <>
+                {" → "}
+                <button
+                  type="button"
+                  className="launcher-unsupported-link"
+                  onClick={() => {
+                    onClose();
+                    onOpenDevicesFaq();
+                  }}
+                >
+                  {lang === "zh" ? "查看支援裝置 FAQ" : "View Supported Devices FAQ"}
+                </button>
+              </>
+            ) : lang === "zh" ? (
+              "。"
+            ) : (
+              "."
+            )}
+          </p>
         </div>
       </div>
     </ModalDialog>

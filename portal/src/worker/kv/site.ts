@@ -316,6 +316,7 @@ function sanitizeSiteFaqItems(raw: unknown): SiteFaqItem[] {
     seen.add(id);
     const context = normalizeFaqContext(obj.context);
     const tags = sanitizeTags(obj.tags);
+    const tagsEn = sanitizeTags(obj.tagsEn);
     out.push({
       id,
       questionZh: questionZh || questionEn,
@@ -324,7 +325,8 @@ function sanitizeSiteFaqItems(raw: unknown): SiteFaqItem[] {
       answerEn: answerEn || answerZh,
       ...(obj.builtin ? { builtin: true } : {}),
       ...(context !== "general" ? { context } : {}),
-      ...(tags ? { tags } : {})
+      ...(tags ? { tags } : {}),
+      ...(tagsEn ? { tagsEn } : {})
     });
   }
   return out;

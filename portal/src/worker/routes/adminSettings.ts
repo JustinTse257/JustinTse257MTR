@@ -461,6 +461,7 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
       text?: string;
       title?: string;
       body?: string;
+      tags?: string[];
     }>(request);
     if (!body || typeof body !== "object") {
       return json({ error: "無效的請求格式 / Invalid JSON body." }, 400);
@@ -478,7 +479,8 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
       direction,
       text: body.text,
       title: body.title,
-      body: body.body
+      body: body.body,
+      tags: Array.isArray(body.tags) ? body.tags : undefined
     });
     if (!result.ok) {
       return json({ ok: false, error: result.error || "Translation failed" }, 502);

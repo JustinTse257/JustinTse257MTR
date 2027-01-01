@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnnouncementTone,
   Lang,
@@ -16,7 +16,105 @@ import {
 import { api } from "../api";
 import { CheckIcon, TrashIcon } from "./Icons";
 import { AiTranslateButton } from "./admin/siteContent/AiTranslateButton";
-import { FaqEditorSection, RulesEditorSection } from "./admin/siteContent/FaqRulesSection";
+import {
+  FaqEditorSection,
+  RulesEditorSection
+} from "./admin/siteContent/FaqRulesSection";
+
+export const SITE_CONTENT_DRAFT_STORAGE_KEY = "mtr_portal_admin_site_content_draft_v1";
+
+export interface StoredSiteContentDraft {
+  baseSnap: string;
+  draft: SiteContentConfig;
+  updatedAt: number;
+}
+
+export function serializeSiteContent(c: SiteContentConfig): string {
+  return JSON.stringify({
+    announcementsEnabled: Boolean(c.announcementsEnabled),
+    announcements: (c.announcements || []).map((a) => ({
+      id: a.id,
+      tone: a.tone,
+      textZh: (a.textZh || "").trim(),
+      textEn: (a.textEn || "").trim(),
+      url: (a.url || "").trim()
+    })),
+    mapLink: {
+      enabled: Boolean(c.mapLink?.enabled),
+      url: (c.mapLink?.url || "").trim(),
+      labelZh: (c.mapLink?.labelZh || "").trim(),
+      labelEn: (c.mapLink?.labelEn || "").trim()
+    },
+    faqEnabled: c.faqEnabled === undefined ? true : Boolean(c.faqEnabled),
+    faqItems: (c.faqItems || []).map((f) => ({
+      id: f.id,
+      builtin: Boolean(f.builtin),
+      context: f.context || "general",
+      tags: f.tags || [],
+      tagsEn: f.tagsEn || [],
+      questionZh: (f.questionZh || "").trim(),
+      questionEn: (f.questionEn || "").trim(),
+      answerZh: (f.answerZh || "").trim(),
+      answerEn: (f.answerEn || "").trim()
+    })),
+    rulesEnabled: Boolean(c.rulesEnabled),
+    ruleItems: (c.ruleItems || []).map((r) => ({
+      id: r.id,
+      tags: r.tags || [],
+      titleZh: (r.titleZh || "").trim(),
+      titleEn: (r.titleEn || "").trim(),
+      bodyZh: (r.bodyZh || "").trim(),
+      bodyEn: (r.bodyEn || "").trim()
+    }))
+  });
+}
+
+export function shouldSyncRemoteSiteContent(
+  isDirty: boolean,
+  currentRemoteSnap: string,
+  lastSyncedRemoteSnap: string
+): "sync" | "ignore" | "remote_updated" {
+  if (currentRemoteSnap === lastSyncedRemoteSnap) return "ignore";
+  if (isDirty) return "remote_updated";
+  return "sync";
+}
+
+export function readSiteContentDraft(): StoredSiteContentDraft | null {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(SITE_CONTENT_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSiteContentDraft>;
+    if (!parsed || typeof parsed.baseSnap !== "string" || !parsed.draft || typeof parsed.draft !== "object") {
+      return null;
+    }
+    return {
+      baseSnap: parsed.baseSnap,
+      draft: parsed.draft as SiteContentConfig,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now()
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSiteContentDraft(payload: StoredSiteContentDraft): void {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) return;
+    window.sessionStorage.setItem(SITE_CONTENT_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota or privacy-mode errors
+  }
+}
+
+export function clearSiteContentDraft(): void {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(SITE_CONTENT_DRAFT_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 /**
  * Safely appends any missing preset FAQs (by id) without overwriting or removing
@@ -29,7 +127,8 @@ export function mergePresetFaqs(existing: readonly SiteFaqItem[]): {
   const existingIds = new Set(existing.map((f) => f.id));
   const toAdd = DEFAULT_PRESET_FAQS.filter((p) => !existingIds.has(p.id)).map((p) => ({
     ...p,
-    ...(p.tags ? { tags: [...p.tags] } : {})
+    ...(p.tags ? { tags: [...p.tags] } : {}),
+    ...(p.tagsEn ? { tagsEn: [...p.tagsEn] } : {})
   }));
   return {
     next: [...existing, ...toAdd],
@@ -83,7 +182,8 @@ export function AdminSiteContentPanel({
         answerZh: (f.answerZh || "").trim(),
         answerEn: (f.answerEn || "").trim(),
         context: f.context && f.context !== "general" ? f.context : undefined,
-        tags: f.tags && f.tags.length > 0 ? f.tags : undefined
+        tags: f.tags && f.tags.length > 0 ? f.tags : undefined,
+        tagsEn: f.tagsEn && f.tagsEn.length > 0 ? f.tagsEn : undefined
       }))
       .filter((f) => f.questionZh || f.questionEn),
     rulesEnabled: Boolean(src?.rulesEnabled),
@@ -99,68 +199,85 @@ export function AdminSiteContentPanel({
       .filter((r) => r.titleZh || r.titleEn || r.bodyZh || r.bodyEn)
   });
 
-  const serializeSiteContent = (c: SiteContentConfig) =>
-    JSON.stringify({
-      announcementsEnabled: Boolean(c.announcementsEnabled),
-      announcements: (c.announcements || []).map((a) => ({
-        id: a.id,
-        tone: a.tone,
-        textZh: (a.textZh || "").trim(),
-        textEn: (a.textEn || "").trim(),
-        url: (a.url || "").trim()
-      })),
-      mapLink: {
-        enabled: Boolean(c.mapLink?.enabled),
-        url: (c.mapLink?.url || "").trim(),
-        labelZh: (c.mapLink?.labelZh || "").trim(),
-        labelEn: (c.mapLink?.labelEn || "").trim()
-      },
-      faqEnabled: c.faqEnabled === undefined ? true : Boolean(c.faqEnabled),
-      faqItems: (c.faqItems || []).map((f) => ({
-        id: f.id,
-        builtin: Boolean(f.builtin),
-        context: f.context || "general",
-        tags: f.tags || [],
-        questionZh: (f.questionZh || "").trim(),
-        questionEn: (f.questionEn || "").trim(),
-        answerZh: (f.answerZh || "").trim(),
-        answerEn: (f.answerEn || "").trim()
-      })),
-      rulesEnabled: Boolean(c.rulesEnabled),
-      ruleItems: (c.ruleItems || []).map((r) => ({
-        id: r.id,
-        tags: r.tags || [],
-        titleZh: (r.titleZh || "").trim(),
-        titleEn: (r.titleEn || "").trim(),
-        bodyZh: (r.bodyZh || "").trim(),
-        bodyEn: (r.bodyEn || "").trim()
-      }))
-    });
+  const initialRemoteContent = config.siteContent || DEFAULT_SITE_CONTENT;
+  const initialRemoteSnap = serializeSiteContent(initialRemoteContent);
 
-  const initialContent = config.siteContent || DEFAULT_SITE_CONTENT;
-  const [announcementsEnabled, setAnnouncementsEnabled] = useState(Boolean(initialContent.announcementsEnabled));
-  const [announcements, setAnnouncements] = useState<SiteAnnouncementItem[]>(initialContent.announcements || []);
-  const [mapEnabled, setMapEnabled] = useState(Boolean(initialContent.mapLink?.enabled));
-  const [mapUrl, setMapUrl] = useState(initialContent.mapLink?.url || "");
-  const [mapLabelZh, setMapLabelZh] = useState(initialContent.mapLink?.labelZh || "");
-  const [mapLabelEn, setMapLabelEn] = useState(initialContent.mapLink?.labelEn || "");
+  const [initialState] = useState<{
+    content: SiteContentConfig;
+    savedSnap: string;
+    restoredDraft: boolean;
+    remoteChanged: boolean;
+  }>(() => {
+    const stored = readSiteContentDraft();
+    if (stored) {
+      const draftSnap = serializeSiteContent(stored.draft);
+      if (draftSnap !== initialRemoteSnap) {
+        return {
+          content: stored.draft,
+          savedSnap: stored.baseSnap,
+          restoredDraft: true,
+          remoteChanged: stored.baseSnap !== initialRemoteSnap
+        };
+      }
+      clearSiteContentDraft();
+    }
+    return {
+      content: initialRemoteContent,
+      savedSnap: initialRemoteSnap,
+      restoredDraft: false,
+      remoteChanged: false
+    };
+  });
+
+  const [announcementsEnabled, setAnnouncementsEnabled] = useState(
+    Boolean(initialState.content.announcementsEnabled)
+  );
+  const [announcements, setAnnouncements] = useState<SiteAnnouncementItem[]>(
+    initialState.content.announcements || []
+  );
+  const [mapEnabled, setMapEnabled] = useState(Boolean(initialState.content.mapLink?.enabled));
+  const [mapUrl, setMapUrl] = useState(initialState.content.mapLink?.url || "");
+  const [mapLabelZh, setMapLabelZh] = useState(initialState.content.mapLink?.labelZh || "");
+  const [mapLabelEn, setMapLabelEn] = useState(initialState.content.mapLink?.labelEn || "");
   const [faqEnabled, setFaqEnabled] = useState(
-    initialContent.faqEnabled === undefined ? true : Boolean(initialContent.faqEnabled)
+    initialState.content.faqEnabled === undefined ? true : Boolean(initialState.content.faqEnabled)
   );
   const [faqItems, setFaqItems] = useState<SiteFaqItem[]>(
-    initialContent.faqItems || [{ ...DEFAULT_BUILTIN_RP_FAQ }]
+    initialState.content.faqItems || [{ ...DEFAULT_BUILTIN_RP_FAQ }]
   );
-  const [rulesEnabled, setRulesEnabled] = useState(Boolean(initialContent.rulesEnabled));
-  const [ruleItems, setRuleItems] = useState<SiteRuleItem[]>(initialContent.ruleItems || []);
-  const [savedContentSnap, setSavedContentSnap] = useState<string>(() =>
-    serializeSiteContent(initialContent)
-  );
+  const [rulesEnabled, setRulesEnabled] = useState(Boolean(initialState.content.rulesEnabled));
+  const [ruleItems, setRuleItems] = useState<SiteRuleItem[]>(initialState.content.ruleItems || []);
+  const [savedContentSnap, setSavedContentSnap] = useState<string>(initialState.savedSnap);
+  const [hasRemoteUpdate, setHasRemoteUpdate] = useState(initialState.remoteChanged);
   const [savingContent, setSavingContent] = useState(false);
   const [translatingKey, setTranslatingKey] = useState<string | null>(null);
+  const [focusFaqId, setFocusFaqId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const src = config.siteContent;
-    if (!src) return;
+  const lastSyncedRemoteSnapRef = useRef<string>(
+    initialState.restoredDraft ? initialState.savedSnap : initialRemoteSnap
+  );
+  const isDirtyRef = useRef(false);
+
+  const currentDraft = useMemo<SiteContentConfig>(
+    () => ({
+      announcementsEnabled,
+      announcements,
+      mapLink: { enabled: mapEnabled, url: mapUrl, labelZh: mapLabelZh, labelEn: mapLabelEn },
+      faqEnabled,
+      faqItems,
+      rulesEnabled,
+      ruleItems
+    }),
+    [announcements, announcementsEnabled, faqEnabled, faqItems, mapEnabled, mapLabelEn, mapLabelZh, mapUrl, ruleItems, rulesEnabled]
+  );
+
+  const currentDraftSnap = useMemo(() => serializeSiteContent(currentDraft), [currentDraft]);
+
+  const isSiteContentDirty = currentDraftSnap !== savedContentSnap;
+  isDirtyRef.current = isSiteContentDirty;
+
+  const applyContentSnapshot = useCallback((src: SiteContentConfig, snap?: string) => {
+    const resolvedSnap = snap ?? serializeSiteContent(src);
     setAnnouncementsEnabled(Boolean(src.announcementsEnabled));
     setAnnouncements(src.announcements || []);
     setMapEnabled(Boolean(src.mapLink?.enabled));
@@ -171,34 +288,41 @@ export function AdminSiteContentPanel({
     setFaqItems(src.faqItems || []);
     setRulesEnabled(Boolean(src.rulesEnabled));
     setRuleItems(src.ruleItems || []);
-    setSavedContentSnap(serializeSiteContent(src));
-  }, [config.siteContent]);
+    setSavedContentSnap(resolvedSnap);
+    setHasRemoteUpdate(false);
+    lastSyncedRemoteSnapRef.current = resolvedSnap;
+  }, []);
 
-  const isSiteContentDirty = useMemo(() => {
-    return (
-      serializeSiteContent({
-        announcementsEnabled,
-        announcements,
-        mapLink: { enabled: mapEnabled, url: mapUrl, labelZh: mapLabelZh, labelEn: mapLabelEn },
-        faqEnabled,
-        faqItems,
-        rulesEnabled,
-        ruleItems
-      }) !== savedContentSnap
+  useEffect(() => {
+    const src = config.siteContent;
+    if (!src) return;
+    const remoteSnap = serializeSiteContent(src);
+    const action = shouldSyncRemoteSiteContent(
+      isDirtyRef.current,
+      remoteSnap,
+      lastSyncedRemoteSnapRef.current
     );
-  }, [
-    announcements,
-    announcementsEnabled,
-    faqEnabled,
-    faqItems,
-    mapEnabled,
-    mapLabelEn,
-    mapLabelZh,
-    mapUrl,
-    ruleItems,
-    rulesEnabled,
-    savedContentSnap
-  ]);
+    if (action === "ignore") return;
+    if (action === "remote_updated") {
+      setHasRemoteUpdate(true);
+      return;
+    }
+    applyContentSnapshot(src, remoteSnap);
+    clearSiteContentDraft();
+  }, [config.siteContent, applyContentSnapshot]);
+
+  // Persist dirty drafts to sessionStorage so switching to Home/Suggestions preserves edits
+  useEffect(() => {
+    if (isSiteContentDirty) {
+      writeSiteContentDraft({
+        baseSnap: savedContentSnap,
+        draft: currentDraft,
+        updatedAt: Date.now()
+      });
+    } else {
+      clearSiteContentDraft();
+    }
+  }, [isSiteContentDirty, savedContentSnap, currentDraft]);
 
   useEffect(() => {
     onDirtyChange?.(isSiteContentDirty);
@@ -209,6 +333,20 @@ export function AdminSiteContentPanel({
       onDirtyChange?.(false);
     };
   }, [onDirtyChange]);
+
+  const handleDiscardAndReloadRemote = () => {
+    const src = config.siteContent || DEFAULT_SITE_CONTENT;
+    clearSiteContentDraft();
+    applyContentSnapshot(src);
+    onToast(
+      lang === "zh" ? "已放棄未儲存草稿並載入最新內容" : "Discarded draft and loaded latest content",
+      "ok"
+    );
+  };
+
+  const handleFocusFaqHandled = useCallback(() => {
+    setFocusFaqId(null);
+  }, []);
 
   const moveItem = <T,>(list: T[], idx: number, dir: -1 | 1): T[] => {
     const target = idx + dir;
@@ -265,10 +403,11 @@ export function AdminSiteContentPanel({
 
   // FAQ handlers
   const handleAddFaq = () => {
+    const newId = `faq_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
     setFaqItems((prev) => [
       ...prev,
       {
-        id: `faq_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+        id: newId,
         context: "general",
         questionZh: "",
         questionEn: "",
@@ -276,6 +415,7 @@ export function AdminSiteContentPanel({
         answerEn: ""
       }
     ]);
+    setFocusFaqId(newId);
   };
 
   const handleUpdateFaq = (idx: number, patch: Partial<SiteFaqItem>) => {
@@ -288,9 +428,12 @@ export function AdminSiteContentPanel({
 
   const handleLoadPresetFaqs = () => {
     const { next, addedCount } = mergePresetFaqs(faqItems);
+    const totalCount = DEFAULT_PRESET_FAQS.length;
     if (addedCount === 0) {
       onToast(
-        lang === "zh" ? "全部 5 條預設 FAQ 已存在於清單中" : "All 5 preset FAQs are already in the list",
+        lang === "zh"
+          ? `全部 ${totalCount} 條預設 FAQ 已存在於清單中`
+          : `All ${totalCount} preset FAQs are already in the list`,
         "ok"
       );
       return;
@@ -310,23 +453,27 @@ export function AdminSiteContentPanel({
     const key = `faq:${item.id}`;
     setTranslatingKey(key);
     try {
+      const sourceTags = direction === "zh_to_en" ? item.tags : item.tagsEn;
       const res = await api.adminTranslateSiteContent({
         kind: "faq",
         direction,
         title: direction === "zh_to_en" ? item.questionZh : item.questionEn,
-        body: direction === "zh_to_en" ? item.answerZh : item.answerEn
+        body: direction === "zh_to_en" ? item.answerZh : item.answerEn,
+        ...(sourceTags && sourceTags.length > 0 ? { tags: sourceTags } : {})
       });
-      if (res.title || res.body) {
+      if (res.title || res.body || (res.tags && res.tags.length > 0)) {
         handleUpdateFaq(
           idx,
           direction === "zh_to_en"
             ? {
                 ...(res.title ? { questionEn: res.title } : {}),
-                ...(res.body ? { answerEn: res.body } : {})
+                ...(res.body ? { answerEn: res.body } : {}),
+                ...(res.tags && res.tags.length > 0 ? { tagsEn: res.tags } : {})
               }
             : {
                 ...(res.title ? { questionZh: res.title } : {}),
-                ...(res.body ? { answerZh: res.body } : {})
+                ...(res.body ? { answerZh: res.body } : {}),
+                ...(res.tags && res.tags.length > 0 ? { tags: res.tags } : {})
               }
         );
         onToast(lang === "zh" ? "AI 翻譯已填入草稿（請按儲存生效）" : "AI translation filled into draft (click Save to apply)", "ok");
@@ -413,17 +560,10 @@ export function AdminSiteContentPanel({
         ruleItems
       });
       await api.adminSaveSiteContent(payload);
-      setAnnouncementsEnabled(payload.announcementsEnabled);
-      setAnnouncements(payload.announcements);
-      setMapEnabled(payload.mapLink.enabled);
-      setMapUrl(payload.mapLink.url);
-      setMapLabelZh(payload.mapLink.labelZh || "");
-      setMapLabelEn(payload.mapLink.labelEn || "");
-      setFaqEnabled(payload.faqEnabled);
-      setFaqItems(payload.faqItems);
-      setRulesEnabled(Boolean(payload.rulesEnabled));
-      setRuleItems(payload.ruleItems || []);
+      const savedSnap = serializeSiteContent(payload);
+      applyContentSnapshot(payload, savedSnap);
       setSavedContentSnap(serializeSiteContent(payload));
+      clearSiteContentDraft();
       onToast(
         lang === "zh" ? "已一次儲存網站公告、地圖、FAQ 與伺服器規則！" : "Saved announcements, map link, FAQs & server rules!",
         "ok"
@@ -475,6 +615,26 @@ export function AdminSiteContentPanel({
             </span>
           </button>
         </div>
+
+        {hasRemoteUpdate && (
+          <div className="alert alert-warn site-content-remote-banner" role="status">
+            <div className="row-between wrap-row" style={{ gap: "0.5rem" }}>
+              <span>
+                {lang === "zh"
+                  ? "偵測到遠端網站內容已更新；為免覆蓋你未儲存的草稿，已暫停自動同步。"
+                  : "Remote site content was updated. Auto-sync is paused to protect your unsaved draft."}
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-secondary btn-nowrap"
+                disabled={writeLocked || savingContent}
+                onClick={handleDiscardAndReloadRemote}
+              >
+                {lang === "zh" ? "載入最新內容（放棄草稿）" : "Load Latest (Discard Draft)"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 1. Scheme A Top Announcements */}
         <div className="site-content-block stack-sm">
@@ -655,6 +815,8 @@ export function AdminSiteContentPanel({
           faqEnabled={faqEnabled}
           faqItems={faqItems}
           translatingKey={translatingKey}
+          focusFaqId={focusFaqId}
+          onFocusFaqHandled={handleFocusFaqHandled}
           onToggleEnabled={setFaqEnabled}
           onLoadPresets={handleLoadPresetFaqs}
           onAdd={handleAddFaq}

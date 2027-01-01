@@ -2,13 +2,27 @@ import { describe, expect, it } from "vitest";
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
 import packDisplayControlsSource from "../src/client/components/visibility/PackDisplayControls.tsx?raw";
 import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
-import { mergePresetFaqs } from "../src/client/components/AdminSiteContentPanel";
+import {
+  clearSiteContentDraft,
+  mergePresetFaqs,
+  readSiteContentDraft,
+  serializeSiteContent,
+  shouldSyncRemoteSiteContent,
+  writeSiteContentDraft
+} from "../src/client/components/AdminSiteContentPanel";
+import { getMissingPresetFaqsCount } from "../src/client/components/admin/siteContent/FaqRulesSection";
 import {
   aggregatePopularTags,
+  computeSingleRowFitCount,
   filterRules,
+  getLocalizedItemTags,
   sortAndFilterFaqs
 } from "../src/client/components/HelpCenterDrawer";
-import { DEFAULT_BUILTIN_RP_FAQ, DEFAULT_PRESET_FAQS } from "../src/shared/visibilityDefaults";
+import {
+  DEFAULT_BUILTIN_RP_FAQ,
+  DEFAULT_PRESET_FAQS,
+  PRESET_DEVICES_FAQ_ID
+} from "../src/shared/visibilityDefaults";
 import { CURRENT_PORTAL_VERSION } from "../src/shared/portalChangelog";
 import pkgJson from "../package.json";
 import { handleApiRequest } from "../src/worker/index";
@@ -267,9 +281,151 @@ describe("v1.8.4 Help Center Drawer, Site Content KV/AI & UI Polish", () => {
       answerEn: "Custom A"
     };
     const merged = mergePresetFaqs([customFaq, DEFAULT_BUILTIN_RP_FAQ]);
-    expect(merged.addedCount).toBe(4);
-    expect(merged.next).toHaveLength(6);
+    expect(DEFAULT_PRESET_FAQS).toHaveLength(6);
+    expect(merged.addedCount).toBe(5);
+    expect(merged.next).toHaveLength(7);
     expect(merged.next[0].id).toBe("custom-1");
+    expect(getMissingPresetFaqsCount([customFaq, DEFAULT_BUILTIN_RP_FAQ])).toBe(5);
+    expect(getMissingPresetFaqsCount(merged.next)).toBe(0);
+  });
+
+  it("includes preset-faq-devices with bilingual tags and supports tagsEn persistence & AI translation", async () => {
+    const devicesFaq = DEFAULT_PRESET_FAQS.find((f) => f.id === PRESET_DEVICES_FAQ_ID);
+    expect(devicesFaq).toBeDefined();
+    expect(devicesFaq?.context).toBe("home:install");
+    expect(devicesFaq?.tags).toEqual(["安裝", "裝置"]);
+    expect(devicesFaq?.tagsEn).toEqual(["Install", "Devices"]);
+    expect(devicesFaq?.questionZh).toContain("支援哪些系統與裝置");
+    expect(devicesFaq?.answerZh).toContain(".mrpack");
+    expect(devicesFaq?.answerEn).toContain(".mrpack");
+
+    for (const preset of DEFAULT_PRESET_FAQS) {
+      expect(preset.tags && preset.tags.length > 0).toBe(true);
+      expect(preset.tagsEn && preset.tagsEn.length > 0).toBe(true);
+    }
+
+    // Localized tag fallback prefers tagsEn in EN mode and falls back to preset map
+    expect(getLocalizedItemTags({ tags: ["安裝", "裝置"], tagsEn: ["Setup", "Hardware"] }, "en")).toEqual([
+      "Setup",
+      "Hardware"
+    ]);
+    expect(getLocalizedItemTags({ tags: ["安裝", "裝置"] }, "en")).toEqual(["Install", "Devices"]);
+    expect(getLocalizedItemTags({ tags: ["安裝", "裝置"], tagsEn: ["Setup", "Hardware"] }, "zh")).toEqual([
+      "安裝",
+      "裝置"
+    ]);
+
+    // Worker persists tagsEn cleanly
+    const kv = new MemoryKV();
+    const env = makeEnv(kv, async (_model, payload) => {
+      const msgs = (payload.messages || []) as Array<{ content: string }>;
+      const userMsg = msgs[msgs.length - 1]?.content || "";
+      if (userMsg.includes("Tags:")) {
+        return {
+          response: JSON.stringify({
+            title: "Supported Devices?",
+            body: "Use Java Edition.",
+            tags: ["Install", "Devices"]
+          })
+        };
+      }
+      return { response: JSON.stringify({ title: "OK", body: "OK" }) };
+    });
+    const cookie = await loginAsOwner(env);
+
+    const saveRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/site-content", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          announcementsEnabled: false,
+          announcements: [],
+          mapLink: { enabled: false, url: "", labelZh: "", labelEn: "" },
+          faqEnabled: true,
+          faqItems: [devicesFaq],
+          rulesEnabled: false,
+          ruleItems: []
+        })
+      }),
+      env
+    );
+    expect(saveRes.status).toBe(200);
+    const savedData = (await saveRes.json()) as {
+      siteContent: { faqItems: Array<{ id: string; tags?: string[]; tagsEn?: string[] }> };
+    };
+    expect(savedData.siteContent.faqItems[0].tags).toEqual(["安裝", "裝置"]);
+    expect(savedData.siteContent.faqItems[0].tagsEn).toEqual(["Install", "Devices"]);
+
+    // AI translation supports FAQ tags -> tagsEn
+    const trRes = await handleApiRequest(
+      new Request("https://portal.example/api/admin/ai/translate-site-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          kind: "faq",
+          direction: "zh_to_en",
+          title: "支援裝置？",
+          body: "請使用 Java 版。",
+          tags: ["安裝", "裝置"]
+        })
+      }),
+      env
+    );
+    expect(trRes.status).toBe(200);
+    const trData = (await trRes.json()) as { ok: boolean; title?: string; body?: string; tags?: string[] };
+    expect(trData.ok).toBe(true);
+    expect(trData.tags).toEqual(["Install", "Devices"]);
+  });
+
+  it("computes single-row chip fit count accurately and guards dirty drafts against remote overwrites", () => {
+    // All chips fit in 400px -> no overflow
+    expect(computeSingleRowFitCount(400, [60, 60, 60, 60], 72, 8)).toBe(4);
+    // Chips overflow 260px -> reserves space for +N more (72px + 8px gap = 80px -> 180px left)
+    expect(computeSingleRowFitCount(260, [60, 60, 60, 60], 72, 8)).toBe(2);
+    // Extreme narrow width always keeps at least 1 chip
+    expect(computeSingleRowFitCount(50, [80, 80], 72, 8)).toBe(1);
+
+    // Remote sync guard
+    expect(shouldSyncRemoteSiteContent(false, "snapA", "snapA")).toBe("ignore");
+    expect(shouldSyncRemoteSiteContent(false, "snapB", "snapA")).toBe("sync");
+    expect(shouldSyncRemoteSiteContent(true, "snapA", "snapA")).toBe("ignore");
+    expect(shouldSyncRemoteSiteContent(true, "snapB", "snapA")).toBe("remote_updated");
+
+    // sessionStorage draft roundtrip
+    const mem = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        sessionStorage: {
+          getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+          setItem: (k: string, v: string) => void mem.set(k, v),
+          removeItem: (k: string) => void mem.delete(k)
+        }
+      }
+    });
+    try {
+      const sample = {
+        announcementsEnabled: false,
+        announcements: [],
+        mapLink: { enabled: false, url: "", labelZh: "", labelEn: "" },
+        faqEnabled: true,
+        faqItems: [DEFAULT_BUILTIN_RP_FAQ],
+        rulesEnabled: false,
+        ruleItems: []
+      };
+      const baseSnap = serializeSiteContent(sample);
+      writeSiteContentDraft({ baseSnap, draft: sample, updatedAt: 1234 });
+      expect(readSiteContentDraft()?.baseSnap).toBe(baseSnap);
+      clearSiteContentDraft();
+      expect(readSiteContentDraft()).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+      }
+    }
   });
 
   it("verifies UI polish tweaks, independent Site Content tab & v1.8.4 version sync", () => {

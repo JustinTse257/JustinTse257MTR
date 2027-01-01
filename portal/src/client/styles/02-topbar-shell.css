@@ -1564,19 +1564,54 @@ dialog.help-drawer-dialog::backdrop {
   width: 100%;
 }
 
+.help-chips-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
 .help-chips-row {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
   align-items: center;
+  min-width: 0;
 }
 
-.help-chip {
+.help-chips-row.is-collapsed {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.help-chips-row.is-expanded {
+  flex-wrap: wrap;
+}
+
+.help-chips-measure-row {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  align-items: center;
+  visibility: hidden;
+  pointer-events: none;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.help-chip,
+.help-chip-measure {
   font-size: 0.76rem;
   padding: 0.24rem 0.6rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.help-chip-more {
+.help-chip-more,
+.help-chip-more-measure {
   border-style: dashed;
 }
 

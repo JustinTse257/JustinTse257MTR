@@ -154,11 +154,30 @@ export const SITE_FAQ_CONTEXT_GROUPS: readonly SiteFaqContextGroup[] = [
   }
 ] as const;
 
+export const PRESET_DEVICES_FAQ_ID = "preset-faq-devices";
+
+export const DEFAULT_FAQ_TAG_EN_MAP: Readonly<Record<string, string>> = {
+  安裝: "Install",
+  裝置: "Devices",
+  存檔: "Saves",
+  更新: "Updates",
+  建議板: "Feedback",
+  帳號: "Account",
+  效能: "Performance",
+  RAM: "RAM",
+  資源包: "Resource Packs",
+  材質: "Textures",
+  自動套用: "Auto-Apply",
+  建築: "Building",
+  禮儀: "Etiquette"
+};
+
 export const DEFAULT_BUILTIN_RP_FAQ: SiteFaqItem = {
   id: "builtin-rp-guide",
   builtin: true,
   context: "home:rps",
   tags: ["資源包", "安裝"],
+  tagsEn: ["Resource Packs", "Install"],
   questionZh: "遊戲「資源包」內見到粉紫色字、紅色底或無法移走代表什麼？",
   questionEn: "What do pink/purple text, red backgrounds, or locked items in Resource Packs mean?",
   answerZh:
@@ -172,6 +191,7 @@ export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
     id: "preset-faq-saves",
     context: "home:install",
     tags: ["安裝", "存檔"],
+    tagsEn: ["Install", "Saves"],
     questionZh: "會唔會覆蓋我原本嘅世界存檔、按鍵或模組？",
     questionEn: "Will this overwrite my existing worlds, keybinds, or mods?",
     answerZh:
@@ -183,6 +203,7 @@ export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
     id: "preset-faq-updates",
     context: "home:install",
     tags: ["更新", "安裝"],
+    tagsEn: ["Updates", "Install"],
     questionZh: "之後伺服器更新模組或資源包我要點做？",
     questionEn: "What should I do when the server updates mods or resource packs?",
     answerZh:
@@ -194,6 +215,7 @@ export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
     id: "preset-faq-suggestions",
     context: "suggestions",
     tags: ["建議板", "帳號"],
+    tagsEn: ["Feedback", "Account"],
     questionZh: "點樣建議新模組、資源包或催促更新？",
     questionEn: "How do I suggest a new mod, resource pack, or request a mod update?",
     answerZh:
@@ -205,6 +227,7 @@ export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
     id: "preset-faq-ram",
     context: "home:install",
     tags: ["效能", "RAM"],
+    tagsEn: ["Performance", "RAM"],
     questionZh: "應該分配幾多記憶體 (RAM) 俾 Minecraft？",
     questionEn: "How much RAM should I allocate to Minecraft?",
     answerZh:
@@ -212,7 +235,19 @@ export const DEFAULT_PRESET_FAQS: readonly SiteFaqItem[] = [
     answerEn:
       "The installer automatically checks your CPU, graphics type, and total memory to recommend 3G–8G (custom values are also supported). You can change the memory limit anytime in your launcher settings."
   },
-  DEFAULT_BUILTIN_RP_FAQ
+  DEFAULT_BUILTIN_RP_FAQ,
+  {
+    id: PRESET_DEVICES_FAQ_ID,
+    context: "home:install",
+    tags: ["安裝", "裝置"],
+    tagsEn: ["Install", "Devices"],
+    questionZh: "支援哪些系統與裝置？手機、平板或 Switch 入唔入到？",
+    questionEn: "Which operating systems and devices are supported? Can I join on mobile, tablet, or Switch?",
+    answerZh:
+      "本服為 Minecraft Java 版 1.19.4（Fabric + MTR 模組服），按安裝方式分為三類：\n\n1. 首頁一鍵安裝支援（推薦）：Windows 10／11（含 ARM Windows）、macOS 10.15+（Apple Silicon／Intel）及 Linux（含 SteamOS／Steam Deck）。\n\n2. 進階手動匯入（視裝置與渲染器相容度而定，不設官方技術支援）：舊版 Windows（7／8.1，改用 HMCL 或 MultiMC）、ChromeOS（Linux 環境）、FreeBSD／OpenBSD，以及 Android（含鴻蒙 4 及以下：FCL／Zalith／Amethyst）、iOS／iPadOS（Amethyst-iOS 側載＋JIT）、HarmonyOS NEXT（AMCL）等第三方 Java 版啟動器。無須執行電腦指令，請改以匯入 .mrpack 並按機型調整渲染器（MTR 與 Sodium／Iris 於手機轉換層有機會破圖或閃退，建議 6GB–8GB RAM 以上）。\n\n3. 確定不支援：各平台基岩版（手機／平板／Switch／PS／Xbox）及封閉式 PvP 客戶端（如 Lunar／Badlion）。",
+    answerEn:
+      "This server runs Minecraft Java Edition 1.19.4 (Fabric + MTR modpack). Supported platforms fall into three categories:\n\n1. One-line installer on Home (Recommended): Windows 10/11 (including Windows on ARM), macOS 10.15+ (Apple Silicon/Intel), and Linux (including SteamOS/Steam Deck).\n\n2. Advanced manual import (depends on device and renderer compatibility; no official support): Legacy Windows (7/8.1, via HMCL or MultiMC), ChromeOS (Linux environment), FreeBSD/OpenBSD, and third-party Java launchers on Android (including HarmonyOS 4 and earlier: FCL/Zalith/Amethyst), iOS/iPadOS (Amethyst-iOS sideload + JIT), and HarmonyOS NEXT (AMCL). Do not run the desktop command — import the .mrpack file instead and tune your renderer per device (MTR and Sodium/Iris may glitch or crash on mobile translation layers; 6GB–8GB+ RAM recommended).\n\n3. Not supported: Bedrock Edition on any platform (mobile/tablet/Switch/PlayStation/Xbox) and closed PvP clients (such as Lunar or Badlion)."
+  }
 ];
 
 export const DEFAULT_SITE_CONTENT: SiteContentConfig = {

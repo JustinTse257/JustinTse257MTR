@@ -477,6 +477,36 @@ dialog.portal-dialog.portal-dialog-wide {
   line-height: 1.5;
 }
 
+.launcher-unsupported-divider {
+  margin: 0.55rem 0 0.45rem;
+  border: 0;
+  border-top: 1px solid color-mix(in oklab, currentColor 22%, transparent);
+}
+
+.launcher-unsupported-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.launcher-unsupported-link {
+  font-size: inherit;
+  font-weight: 700;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .launcher-unsupported-link:hover {
+    opacity: 0.82;
+  }
+}
+
 /* v1.4.0: Optional mod/resourcepack note on inventory cards */
 .item-option-note {
   margin: 0;

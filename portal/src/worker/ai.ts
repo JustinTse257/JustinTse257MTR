@@ -556,6 +556,7 @@ export interface SiteContentTranslateInput {
   text?: string;
   title?: string;
   body?: string;
+  tags?: string[];
 }
 
 export interface SiteContentTranslateResult {
@@ -564,6 +565,7 @@ export interface SiteContentTranslateResult {
   text?: string;
   title?: string;
   body?: string;
+  tags?: string[];
   modelUsed?: string;
   error?: string;
 }
@@ -576,10 +578,27 @@ function cleanMultiLine(text: string, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function cleanTagList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const clean = cleanSingleLine(item, 24);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 function extractTranslatedJson(
   rawOutput: string,
   kind: SiteContentTranslateKind
-): { text?: string; title?: string; body?: string } | null {
+): { text?: string; title?: string; body?: string; tags?: string[] } | null {
   const trimmed = rawOutput.trim();
   const candidates: string[] = [trimmed];
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -597,7 +616,10 @@ function extractTranslatedJson(
       } else {
         const title = typeof parsed.title === "string" ? cleanSingleLine(parsed.title, 200) : "";
         const body = typeof parsed.body === "string" ? cleanMultiLine(parsed.body, 2000) : "";
-        if (title || body) return { title, body };
+        const tags = cleanTagList(parsed.tags);
+        if (title || body || tags.length > 0) {
+          return { title, body, ...(tags.length > 0 ? { tags } : {}) };
+        }
       }
     } catch {
       // try next candidate
@@ -621,6 +643,7 @@ export async function translateSiteContent(
   const srcText = cleanSingleLine(String(input.text || ""), 300);
   const srcTitle = cleanSingleLine(String(input.title || ""), 200);
   const srcBody = cleanMultiLine(String(input.body || ""), 2000);
+  const srcTags = kind === "faq" ? cleanTagList(input.tags) : [];
 
   if (kind === "announcement" && !srcText) {
     return {
@@ -629,11 +652,11 @@ export async function translateSiteContent(
       error: "請先輸入要翻譯的公告內容 / Please enter announcement text to translate."
     };
   }
-  if ((kind === "faq" || kind === "rule") && !srcTitle && !srcBody) {
+  if ((kind === "faq" || kind === "rule") && !srcTitle && !srcBody && srcTags.length === 0) {
     return {
       ok: false,
       usedAi: false,
-      error: "請先輸入標題或內文再進行翻譯 / Please enter a title or body to translate."
+      error: "請先輸入標題、內文或標籤再進行翻譯 / Please enter a title, body, or tags to translate."
     };
   }
 
@@ -649,15 +672,18 @@ export async function translateSiteContent(
     ? "clear, natural English for Minecraft players"
     : "自然流暢的香港繁體中文（嚴禁簡體字）";
 
+  const includeTags = kind === "faq" && srcTags.length > 0;
   const schemaDesc =
     kind === "announcement"
       ? 'Return ONLY valid JSON with a single key: {"text": "..."}.'
-      : 'Return ONLY valid JSON with exactly two keys: {"title": "...", "body": "..."}. Preserve line breaks (\\n) and numbered lists in "body". If an input field is empty, return an empty string for that key.';
+      : includeTags
+        ? 'Return ONLY valid JSON with exactly three keys: {"title": "...", "body": "...", "tags": ["..."]}. Preserve line breaks (\\n) and numbered lists in "body". Translate each tag concisely using standard Minecraft/MTR terminology (keep same order and count, up to 8 tags). If a text field is empty, return an empty string for that key.'
+        : 'Return ONLY valid JSON with exactly two keys: {"title": "...", "body": "..."}. Preserve line breaks (\\n) and numbered lists in "body". If an input field is empty, return an empty string for that key.';
 
   const systemPrompt = [
     "You are a bilingual translator for JustinTse257MTR (Minecraft 1.19.4 Fabric + MTR 3.2.2 railway server portal).",
     `Translate the provided ${kind} faithfully into ${targetLangDesc}.`,
-    "- Keep Minecraft / MTR terms accurate (e.g., Resource Packs / 資源包, Launcher / 啟動器, Fabric, MTR).",
+    "- Keep Minecraft / MTR terms accurate (e.g., Resource Packs / 資源包, Launcher / 啟動器, Fabric, MTR, Saves / 存檔, Updates / 更新, Performance / 效能, RAM, Install / 安裝, Devices / 裝置, Feedback Board / 建議板, Account / 帳號).",
     "- Do not add commentary, markdown fences, or extra keys.",
     schemaDesc
   ].join("\n");
@@ -669,7 +695,8 @@ export async function translateSiteContent(
           `Type: ${kind === "faq" ? "FAQ (Question & Answer)" : "Server Rule (Title & Details)"}`,
           `Direction: ${toEnglish ? "Traditional Chinese -> English" : "English -> Traditional Chinese"}`,
           `Title/Question: ${srcTitle}`,
-          `Body/Answer:\n${srcBody}`
+          `Body/Answer:\n${srcBody}`,
+          ...(includeTags ? [`Tags: ${JSON.stringify(srcTags)}`] : [])
         ].join("\n");
 
   const messages = [

@@ -65,6 +65,8 @@ interface PublicHomeProps {
   onCopy: (text: string, label?: string) => void;
   onToast?: (msg: string, tone?: "ok" | "err") => void;
   onActiveSectionChange?: (section: SiteFaqContext) => void;
+  showDevicesFaqLink?: boolean;
+  onOpenDevicesFaq?: () => void;
 }
 
 type DesktopOs = "windows" | "macos" | "linux" | null;
@@ -163,7 +165,9 @@ export function PublicHome({
   onGoSuggestions,
   onCopy,
   onToast,
-  onActiveSectionChange
+  onActiveSectionChange,
+  showDevicesFaqLink = false,
+  onOpenDevicesFaq
 }: PublicHomeProps) {
   const t = getDict(lang);
   const homeRootRef = useRef<HTMLDivElement>(null);
@@ -1298,6 +1302,8 @@ export function PublicHome({
         lang={lang}
         config={config}
         hideSuggestionsLink={isSuggestionsHidden}
+        showDevicesFaqLink={showDevicesFaqLink}
+        onOpenDevicesFaq={onOpenDevicesFaq}
         onClose={() => setLauncherGuideOpen(false)}
         onCopy={onCopy}
         onGoSuggestions={onGoSuggestions}

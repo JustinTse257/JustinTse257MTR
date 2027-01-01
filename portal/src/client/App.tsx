@@ -13,7 +13,7 @@ import type {
   SuggestionItem,
   VisibilityMap
 } from "../shared/types";
-import { DEFAULT_SITE_CONTENT } from "../shared/visibilityDefaults";
+import { DEFAULT_SITE_CONTENT, PRESET_DEVICES_FAQ_ID } from "../shared/visibilityDefaults";
 import { api, ApiError, getPreviewAsHeader, setPreviewAsHeader } from "./api";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { AnnouncementBar } from "./components/AnnouncementBar";
@@ -147,6 +147,7 @@ export function App() {
   const [relaySwitching, setRelaySwitching] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
+  const [helpFocusFaqId, setHelpFocusFaqId] = useState<string | null>(null);
   const [activeHomeSection, setActiveHomeSection] = useState<SiteFaqContext>("home:server");
 
   // Dismissible MC ID prompt banner for approved members without minecraftId
@@ -1166,6 +1167,14 @@ export function App() {
       )
     : [];
   const hasHelpContent = visibleHelpFaqs.length > 0 || visibleHelpRules.length > 0;
+  const hasDevicesFaq = visibleHelpFaqs.some((f) => f.id === PRESET_DEVICES_FAQ_ID);
+  const handleOpenDevicesFaq = useCallback(() => {
+    setHelpFocusFaqId(PRESET_DEVICES_FAQ_ID);
+    setHelpDrawerOpen(true);
+  }, []);
+  const handleConsumeHelpFocusFaq = useCallback(() => {
+    setHelpFocusFaqId(null);
+  }, []);
   const activeHelpContext: SiteFaqContext =
     page === "suggestions" ? "suggestions" : page === "home" ? activeHomeSection : "general";
 
@@ -1593,6 +1602,8 @@ export function App() {
                 onCopy={handleCopy}
                 onToast={showToast}
                 onActiveSectionChange={setActiveHomeSection}
+                showDevicesFaqLink={hasDevicesFaq}
+                onOpenDevicesFaq={handleOpenDevicesFaq}
               />
             )}
 
@@ -2181,7 +2192,12 @@ export function App() {
           ruleItems={visibleHelpRules}
           activeContext={activeHelpContext}
           hideSuggestionsLink={isSuggestionsHidden}
-          onClose={() => setHelpDrawerOpen(false)}
+          initialFaqId={helpFocusFaqId}
+          onConsumeInitialFaqId={handleConsumeHelpFocusFaq}
+          onClose={() => {
+            setHelpDrawerOpen(false);
+            setHelpFocusFaqId(null);
+          }}
           onGoFeedback={() => handleGoSuggestions({ tab: "feedback" })}
         />
       )}

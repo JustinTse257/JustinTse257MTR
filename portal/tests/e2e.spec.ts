@@ -9,6 +9,7 @@ interface MockOptions {
   modsLocked?: boolean;
   extraMemberCount?: number;
   onVisibilityBundle?: (body: unknown) => void;
+  getSiteContent?: () => unknown;
 }
 
 const CJK_REGEX = /[\u4E00-\u9FFF]/;
@@ -508,7 +509,7 @@ async function setupMockPortalApi(page: Page, opts: MockOptions = {}) {
         authenticated: Boolean(activeUser),
         user: activeUser,
         effectiveUser,
-        config: mockConfig,
+        config: opts.getSiteContent ? { ...mockConfig, siteContent: opts.getSiteContent() } : mockConfig,
         visibility: mockVisibility,
         previewActive: previewAs ? { mode: previewAs, label: previewLabel || previewAs } : undefined
       });
@@ -2576,6 +2577,315 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     expect(hits.batchSync).toBe(0);
 
     expect(errors, "Admin pack tools relocation console/page errors").toEqual([]);
+    await context.close();
+  });
+
+  test("Help Center 1-row elastic tags, bilingual tagsEn & LauncherGuideModal Devices FAQ jump (360px / 390px / 1280px)", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+    });
+
+    const richSiteContent = {
+      announcementsEnabled: false,
+      announcements: [],
+      mapLink: { enabled: false, url: "", labelZh: "", labelEn: "" },
+      faqEnabled: true,
+      faqItems: [
+        {
+          id: "builtin-rp-guide",
+          builtin: true,
+          context: "home:rps",
+          tags: ["資源包", "安裝", "材質", "自動套用"],
+          tagsEn: ["Resource Packs", "Install", "Textures", "Auto-Apply"],
+          questionZh: "資源包粉紫色字代表什麼？",
+          questionEn: "What do pink/purple resource pack entries mean?",
+          answerZh: "自動套用核心資源包屬正常現象。",
+          answerEn: "Auto-applied core packs are expected."
+        },
+        {
+          id: "preset-faq-saves",
+          context: "home:install",
+          tags: ["安裝", "存檔", "更新", "效能", "RAM", "建議板", "帳號"],
+          tagsEn: ["Install", "Saves", "Updates", "Performance", "RAM", "Feedback", "Account"],
+          questionZh: "會唔會覆蓋原本存檔？",
+          questionEn: "Will this overwrite existing saves?",
+          answerZh: "不會。",
+          answerEn: "No."
+        },
+        {
+          id: "preset-faq-devices",
+          context: "home:install",
+          tags: ["安裝", "裝置"],
+          tagsEn: ["Install", "Devices"],
+          questionZh: "支援哪些系統與裝置？手機、平板或 Switch 入唔入到？",
+          questionEn: "Which operating systems and devices are supported?",
+          answerZh: "請按安裝方式選擇一鍵安裝或 .mrpack 手動匯入。",
+          answerEn: "Use the one-line installer or manual .mrpack import."
+        }
+      ],
+      rulesEnabled: true,
+      ruleItems: [
+        {
+          id: "rule-1",
+          titleZh: "切勿破壞建築",
+          titleEn: "No griefing",
+          bodyZh: "尊重其他玩家作品。",
+          bodyEn: "Respect others' builds.",
+          tags: ["建築", "禮儀"]
+        }
+      ]
+    };
+
+    await setupMockPortalApi(page, {
+      persona: "guest",
+      getSiteContent: () => richSiteContent
+    });
+
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+
+    // 1. Open Help Center Drawer at 360px and verify strict single-row chip wrapping
+    const helpBtn = page.getByRole("button", { name: /幫助中心|Help Center/ }).first();
+    await helpBtn.click();
+    await page.waitForSelector(".help-drawer-dialog[open]");
+    await page.waitForTimeout(150);
+
+    const assertChipsSingleRow = async (label: string) => {
+      const stats = await page.evaluate(() => {
+        const row = document.querySelector(".help-chips-row.is-collapsed") as HTMLElement | null;
+        if (!row) return { found: false, tops: [] as number[], overflowX: false, moreVisible: false };
+        const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>("button"));
+        const tops = buttons.map((b) => Math.round(b.getBoundingClientRect().top));
+        const moreVisible = Boolean(row.querySelector(".help-chip-more"));
+        return {
+          found: true,
+          tops,
+          overflowX: row.scrollWidth > row.clientWidth + 1,
+          moreVisible
+        };
+      });
+      expect(stats.found, `${label}: collapsed chip row exists`).toBe(true);
+      const uniqueTops = new Set(stats.tops);
+      expect(uniqueTops.size, `${label}: all visible chips share 1 row (${stats.tops.join(",")})`).toBeLessThanOrEqual(1);
+      expect(stats.overflowX, `${label}: no horizontal overflow in chip row`).toBe(false);
+      return stats;
+    };
+
+    const s360 = await assertChipsSingleRow("360px ZH");
+    expect(s360.moreVisible, "360px ZH should show +N more button").toBe(true);
+    await assertNoHorizontalOverflow(page, "HelpCenterDrawer 360px");
+
+    // Expand & collapse chips
+    await page.locator(".help-chip-more").click();
+    await expect(page.locator(".help-chips-row.is-expanded")).toBeVisible();
+    await expect(page.locator(".help-chip-more")).toContainText("收合");
+    await page.locator(".help-chip-more").click();
+    await expect(page.locator(".help-chips-row.is-collapsed")).toBeVisible();
+
+    // 390px phone viewport
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+    await assertChipsSingleRow("390px ZH");
+    await assertNoHorizontalOverflow(page, "HelpCenterDrawer 390px");
+
+    // Desktop viewport
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(150);
+    await assertChipsSingleRow("1280px ZH");
+
+    // Close drawer, switch to EN, verify localized tagsEn & Devices FAQ jump from LauncherGuideModal
+    await page.getByRole("button", { name: /關閉幫助中心|Close Help Center/ }).click();
+    await page.locator(".lang-toggle, button:has-text('EN')").first().click();
+    await page.waitForTimeout(100);
+
+    // Open Help Center in EN and verify English chips
+    await page.getByRole("button", { name: /Help Center/ }).first().click();
+    await page.waitForSelector(".help-drawer-dialog[open]");
+    await page.waitForTimeout(150);
+    const chipTextsEn = await page.locator(".help-chips-row button.help-chip").allTextContents();
+    expect(chipTextsEn.some((t) => t.includes("#Install"))).toBe(true);
+    await assertChipsSingleRow("1280px EN");
+    await page.getByRole("button", { name: /Close Help Center/ }).click();
+
+    // Switch back to ZH and test LauncherGuideModal -> Devices FAQ jump
+    await page.locator(".lang-toggle, button:has-text('繁中')").first().click();
+    await page.waitForTimeout(100);
+    await page.getByRole("button", { name: /查看指南/ }).click();
+    await page.waitForSelector(".launcher-unsupported-box");
+    const devicesLink = page.getByRole("button", { name: /查看支援裝置 FAQ/ });
+    await expect(devicesLink).toBeVisible();
+    await devicesLink.click();
+
+    await page.waitForSelector(".help-drawer-dialog[open]");
+    const targetDetails = page.locator('details[data-faq-id="preset-faq-devices"]');
+    await expect(targetDetails).toHaveAttribute("open", "");
+    await expect(targetDetails).toContainText(".mrpack");
+
+    // Without preset-faq-devices loaded, the link button is hidden while hint text remains
+    await page.getByRole("button", { name: /關閉幫助中心|Close Help Center/ }).click();
+    const context2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page2 = await context2.newPage();
+    await setupMockPortalApi(page2, { persona: "guest" });
+    await page2.goto("/");
+    await page2.waitForSelector(".hero-card");
+    await page2.getByRole("button", { name: /查看指南/ }).click();
+    await page2.waitForSelector(".launcher-unsupported-box");
+    await expect(page2.locator(".launcher-unsupported-hint")).toContainText(".mrpack");
+    await expect(page2.getByRole("button", { name: /查看支援裝置 FAQ/ })).toHaveCount(0);
+    await context2.close();
+
+    expect(errors, "HelpCenterDrawer & LauncherGuideModal console/page errors").toEqual([]);
+    await context.close();
+  });
+
+  test("Admin Site Content explicit labels, dynamic preset count, auto-focus new FAQ & dirty draft protection", async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+    });
+
+    let remoteSiteContent = {
+      announcementsEnabled: false,
+      announcements: [],
+      mapLink: { enabled: false, url: "", labelZh: "", labelEn: "" },
+      faqEnabled: true,
+      faqItems: [
+        {
+          id: "builtin-rp-guide",
+          builtin: true,
+          context: "home:rps",
+          tags: ["資源包", "安裝"],
+          tagsEn: ["Resource Packs", "Install"],
+          questionZh: "資源包說明？",
+          questionEn: "Resource pack guide?",
+          answerZh: "自動套用。",
+          answerEn: "Auto applied."
+        },
+        {
+          id: "preset-faq-saves",
+          context: "home:install",
+          tags: ["安裝", "存檔"],
+          tagsEn: ["Install", "Saves"],
+          questionZh: "會唔會覆蓋存檔？",
+          questionEn: "Overwrite saves?",
+          answerZh: "不會。",
+          answerEn: "No."
+        }
+      ],
+      rulesEnabled: true,
+      ruleItems: [
+        {
+          id: "rule-1",
+          titleZh: "規則一",
+          titleEn: "Rule 1",
+          bodyZh: "保持友善。",
+          bodyEn: "Be kind.",
+          tags: ["禮儀"]
+        }
+      ]
+    };
+
+    await setupMockPortalApi(page, {
+      persona: "owner",
+      getSiteContent: () => remoteSiteContent
+    });
+
+    await page.goto("/");
+    await page.waitForSelector(".hero-card");
+    await page.locator(".main-nav button").nth(2).click();
+    await page.waitForSelector(".admin-layout");
+    await page.getByRole("tab", { name: /網站內容/ }).click();
+    await page.waitForSelector(".site-content-admin-wrap");
+
+    // 1. Explicit visible labels on all 4 FAQ fields + 4 Rule fields + tagsEn
+    const firstFaqCard = page.locator("[data-faq-card-id='builtin-rp-guide']");
+    await expect(firstFaqCard.getByLabel("繁體中文問題標題")).toBeVisible();
+    await expect(firstFaqCard.getByLabel("English 問題標題")).toBeVisible();
+    await expect(firstFaqCard.getByLabel("繁體中文解答（支援換行分段）")).toBeVisible();
+    await expect(firstFaqCard.getByLabel("English 解答（支援換行分段）")).toBeVisible();
+    await expect(firstFaqCard.getByLabel("英文標籤（選填，以逗號分隔）")).toBeVisible();
+
+    await expect(page.getByLabel("繁體中文規則標題").first()).toBeVisible();
+    await expect(page.getByLabel("English 規則標題").first()).toBeVisible();
+    await expect(page.getByLabel("繁體中文規則詳情（支援換行分段）").first()).toBeVisible();
+    await expect(page.getByLabel("English 規則詳情（支援換行分段）").first()).toBeVisible();
+
+    await assertNoHorizontalOverflow(page, "Admin Site Content 390px");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.waitForTimeout(100);
+    await assertNoHorizontalOverflow(page, "Admin Site Content 360px");
+
+    // 2. Dynamic missing preset count button (2 loaded out of 6 -> 4 left)
+    const presetBtn = page.getByRole("button", { name: "補入預設 FAQ（尚欠 4 條）" });
+    await expect(presetBtn).toBeEnabled();
+    await presetBtn.click();
+    const allLoadedBtn = page.getByRole("button", { name: "已載入全部預設 FAQ（6 條）" });
+    await expect(allLoadedBtn).toBeDisabled();
+
+    // 3. Add new FAQ auto-focuses the new card's Traditional Chinese title input
+    await page.getByRole("button", { name: /新增常見問題/ }).click();
+    const draftTitle = "未儲存測試草稿標題";
+    await page.keyboard.type(draftTitle);
+    const activeInputVal = await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value || "");
+    expect(activeInputVal).toBe(draftTitle);
+
+    // 4. Switch to Home and back to Admin Site Content -> sessionStorage restores dirty draft
+    await page.locator(".main-nav button").nth(0).click();
+    await page.waitForSelector(".hero-card");
+    await page.locator(".main-nav button").nth(2).click();
+    await page.waitForSelector(".admin-layout");
+    await page.getByRole("tab", { name: /網站內容/ }).click();
+    await page.waitForSelector(".site-content-admin-wrap");
+    await expect(page.locator(`input[value="${draftTitle}"]`)).toBeVisible();
+
+    // 5. Remote update + visibilitychange while dirty must NOT overwrite draft and shows banner
+    remoteSiteContent = {
+      ...remoteSiteContent,
+      faqItems: [
+        {
+          id: "builtin-rp-guide",
+          builtin: true,
+          context: "home:rps",
+          tags: ["資源包"],
+          tagsEn: ["Resource Packs"],
+          questionZh: "遠端已更新的問題標題",
+          questionEn: "Remotely updated question",
+          answerZh: "遠端更新內容。",
+          answerEn: "Updated remotely."
+        }
+      ]
+    };
+
+    // Advance clock past the 15s visibilitychange throttle via Date.now monkeypatch and dispatch event
+    await page.evaluate(() => {
+      const realNow = Date.now;
+      Date.now = () => realNow() + 60000;
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Date.now = realNow;
+    });
+
+    await expect(page.locator(".site-content-remote-banner")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`input[value="${draftTitle}"]`)).toBeVisible();
+    await expect(page.locator('input[value="遠端已更新的問題標題"]')).toHaveCount(0);
+
+    // Manual discard reloads latest remote content and clears draft banner
+    await page.getByRole("button", { name: /載入最新內容（放棄草稿）/ }).click();
+    await expect(page.locator('input[value="遠端已更新的問題標題"]')).toBeVisible();
+    await expect(page.locator(".site-content-remote-banner")).toHaveCount(0);
+
+    expect(errors, "Admin Site Content console/page errors").toEqual([]);
     await context.close();
   });
 });

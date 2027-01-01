@@ -269,6 +269,7 @@ export const api = {
     text?: string;
     title?: string;
     body?: string;
+    tags?: string[];
   }) =>
     req<{
       ok: boolean;
@@ -276,6 +277,7 @@ export const api = {
       text?: string;
       title?: string;
       body?: string;
+      tags?: string[];
       modelUsed?: string;
       error?: string;
     }>("/api/admin/ai/translate-site-content", {
