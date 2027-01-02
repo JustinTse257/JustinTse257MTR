@@ -144,6 +144,12 @@ export function App() {
   const shareBtnRef = useRef<HTMLButtonElement>(null);
   const sharePopoverRef = useRef<HTMLDivElement>(null);
   const shareCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const footerRowRef = useRef<HTMLDivElement>(null);
+  const footerMainRef = useRef<HTMLDivElement>(null);
+  const footerMetaRef = useRef<HTMLDivElement>(null);
+  const footerSepMetaRef = useRef<HTMLSpanElement>(null);
+  const footerSepWidthRef = useRef(5);
+  const [footerMetaWrapped, setFooterMetaWrapped] = useState(false);
   const [relaySwitching, setRelaySwitching] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
@@ -1152,6 +1158,54 @@ export function App() {
     }
   }, [isPreviewing, effectiveIsStaff, page]);
 
+  useLayoutEffect(() => {
+    const rowEl = footerRowRef.current;
+    const footerEl = rowEl?.parentElement;
+    const mainEl = footerMainRef.current;
+    const metaEl = footerMetaRef.current;
+    if (!rowEl || !footerEl || !mainEl || !metaEl) return;
+
+    const updateFooterWrap = () => {
+      const footerStyle = window.getComputedStyle(footerEl);
+      const padLeft = parseFloat(footerStyle.paddingLeft) || 0;
+      const padRight = parseFloat(footerStyle.paddingRight) || 0;
+      const availableWidth = footerEl.clientWidth - padLeft - padRight;
+      if (availableWidth <= 0) return;
+
+      const rowStyle = window.getComputedStyle(rowEl);
+      const colGap = parseFloat(rowStyle.columnGap) || 0;
+      const sepEl = footerSepMetaRef.current;
+      if (sepEl && sepEl.offsetWidth > 0) {
+        footerSepWidthRef.current = sepEl.getBoundingClientRect().width;
+      }
+
+      const mainWidth = mainEl.getBoundingClientRect().width;
+      const metaWidth = metaEl.getBoundingClientRect().width;
+      const neededWidth = mainWidth + metaWidth + footerSepWidthRef.current + colGap * 2 + 1;
+      const nextWrapped = neededWidth > availableWidth;
+      setFooterMetaWrapped((prev) => (prev === nextWrapped ? prev : nextWrapped));
+    };
+
+    updateFooterWrap();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(updateFooterWrap);
+      ro.observe(footerEl);
+      ro.observe(mainEl);
+      ro.observe(metaEl);
+    }
+    window.addEventListener("resize", updateFooterWrap);
+    let active = true;
+    document.fonts?.ready?.then(() => {
+      if (active) updateFooterWrap();
+    });
+    return () => {
+      active = false;
+      ro?.disconnect();
+      window.removeEventListener("resize", updateFooterWrap);
+    };
+  }, [lang, effectiveUser?.role, user?.role, user?.devMode]);
+
   const siteContent = config.siteContent || DEFAULT_SITE_CONTENT;
   const visibleHelpFaqs = siteContent.faqEnabled
     ? (siteContent.faqItems || []).filter((f) => Boolean((f.questionZh || "").trim() || (f.questionEn || "").trim()))
@@ -1667,8 +1721,12 @@ export function App() {
       </main>
 
       <footer className="site-footer">
-        <div className="footer-row">
-          <div className="footer-group footer-group-main">
+        <div
+          ref={footerRowRef}
+          className="footer-row"
+          data-meta-wrapped={footerMetaWrapped ? "true" : undefined}
+        >
+          <div ref={footerMainRef} className="footer-group footer-group-main">
             <span className="footer-site-name">
               {t.siteName}
               {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""}
@@ -1775,8 +1833,8 @@ export function App() {
               )}
             </div>
           </div>
-          <span className="footer-sep footer-sep-meta" aria-hidden="true">·</span>
-          <div className="footer-group footer-group-meta">
+          <span ref={footerSepMetaRef} className="footer-sep footer-sep-meta" aria-hidden="true">·</span>
+          <div ref={footerMetaRef} className="footer-group footer-group-meta">
             <button
               type="button"
               className="footer-version-btn"

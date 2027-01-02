@@ -1759,7 +1759,16 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           };
         });
         const sepMeta = document.querySelector(".footer-sep-meta");
-        const mainGroup = document.querySelector(".footer-group-main");
+        const footerRow = document.querySelector(".footer-row") as HTMLElement | null;
+        const mainGroup = document.querySelector(".footer-group-main") as HTMLElement | null;
+        const metaGroup = document.querySelector(".footer-group-meta") as HTMLElement | null;
+        const mainRect = mainGroup?.getBoundingClientRect();
+        const metaRect = metaGroup?.getBoundingClientRect();
+        const rowRect = footerRow?.getBoundingClientRect();
+        const footerWrapped =
+          mainRect && metaRect
+            ? Math.abs(mainRect.top + mainRect.height / 2 - (metaRect.top + metaRect.height / 2)) > 6
+            : false;
         const lastMainChildClass = mainGroup?.lastElementChild?.className || "";
         return {
           left: popRect.left,
@@ -1775,6 +1784,9 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
           innerHeight: window.innerHeight,
           rows,
           sepMetaDisplay: sepMeta ? window.getComputedStyle(sepMeta).display : "none",
+          footerWrapped,
+          footerRowRight: rowRect ? rowRect.right : 0,
+          footerRowFlexDirection: footerRow ? window.getComputedStyle(footerRow).flexDirection : "",
           lastMainChildClass
         };
       });
@@ -1840,8 +1852,16 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
         expect(metrics.rows[1].descVisible).toBe(false);
       }
 
+      expect(metrics.footerRowFlexDirection, `${vp.label} footer-row uses horizontal row wrap`).toBe("row");
+      expect(metrics.footerRowRight, `${vp.label} footer-row has no horizontal overflow`).toBeLessThanOrEqual(
+        metrics.contentWidth + 1
+      );
+      if (metrics.footerWrapped) {
+        expect(metrics.sepMetaDisplay, `${vp.label} hides meta separator dot when wrapped`).toBe("none");
+      } else {
+        expect(metrics.sepMetaDisplay, `${vp.label} shows meta separator dot when on single line`).not.toBe("none");
+      }
       if (vp.width <= 640) {
-        expect(metrics.sepMetaDisplay, `${vp.label} hides meta separator dot on narrow screens`).toBe("none");
         expect(metrics.lastMainChildClass).toContain("footer-share-wrap");
       }
 

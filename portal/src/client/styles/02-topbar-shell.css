@@ -1394,13 +1394,15 @@ dialog.portal-dialog::backdrop {
 
 @media (max-width: 640px) {
   .footer-row {
-    flex-direction: column;
-    gap: 0.28rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.25rem 0.45rem;
   }
+}
 
-  .footer-sep-meta {
-    display: none;
-  }
+.footer-row[data-meta-wrapped="true"] .footer-sep-meta {
+  display: none;
 }
 
 @media (max-width: 639.98px), (max-height: 500px) {
