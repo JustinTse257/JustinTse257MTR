@@ -581,6 +581,7 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
     let latestPackSettings = await getPackDisplaySettings(env.PORTAL_KV);
     let packSettingsDirty = false;
     let changedItemCount = 0;
+    const changedPackItemPaths = new Set<string>();
     if (body.packDisplay && typeof body.packDisplay === "object") {
       if (body.packDisplay.settings && typeof body.packDisplay.settings === "object") {
         const sb = body.packDisplay.settings;
@@ -641,7 +642,14 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
           categories: nextCategories,
           itemCategories: nextItemCategories
         };
+        const prevItemCats = latestPackSettings.itemCategories || {};
         if (!arePackDisplayGlobalSettingsEqual(latestPackSettings, candidate)) {
+          const allCatPaths = new Set([...Object.keys(prevItemCats), ...Object.keys(nextItemCategories)]);
+          for (const p of allCatPaths) {
+            if ((prevItemCats[p] || "") !== (nextItemCategories[p] || "")) {
+              changedPackItemPaths.add(p);
+            }
+          }
           latestPackSettings = candidate;
           packSettingsDirty = true;
           totalChanges += 1;
@@ -663,6 +671,7 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
         if (res.changed) {
           packSettingsDirty = true;
           changedItemCount += 1;
+          changedPackItemPaths.add(itemPatch.path.trim());
           totalChanges += 1;
           if (res.ownerOnlyAudit) anyOwnerOnly = true;
         }
@@ -675,11 +684,13 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
 
     // 3. Suggestion board settings
     let latestSugSettings = await getSuggestionBoardSettings(env.PORTAL_KV);
+    let suggestionBoardChanged = false;
     if (body.suggestionBoard && typeof body.suggestionBoard === "object") {
       const nextSug = sanitizeSuggestionBoardSettings(body.suggestionBoard, latestSugSettings);
       if (!areSuggestionBoardSettingsEqual(latestSugSettings, nextSug)) {
         await saveSuggestionBoardSettings(env.PORTAL_KV, nextSug);
         latestSugSettings = nextSug;
+        suggestionBoardChanged = true;
         totalChanges += 1;
       }
     }
@@ -688,6 +699,7 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
     const unlockedChangelogs =
       newlyOpened.length > 0 ? await unlockPublicChangelogsForSections(env.PORTAL_KV, newlyOpened) : 0;
 
+    const effectiveChangedItemCount = Math.max(changedItemCount, changedPackItemPaths.size);
     const changed = totalChanges > 0;
     if (changed) {
       await recordAuditAndNotify(env, ctx, user, {
@@ -697,7 +709,9 @@ export async function handleAdminSettingsRoutes(adminCtx: AdminRouteContext): Pr
         details: {
           totalChanges,
           changedSections: updatedSections,
-          changedItemCount,
+          suggestionBoardChanged,
+          packChanged: packSettingsDirty,
+          changedItemCount: effectiveChangedItemCount,
           unlockedChangelogs
         },
         ownerOnly: anyOwnerOnly,

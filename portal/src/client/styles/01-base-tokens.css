@@ -236,6 +236,18 @@ a {
   color: var(--text);
 }
 
+.btn-danger-text {
+  color: var(--rail-red);
+  border-color: rgba(189, 1, 60, 0.25);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger-text:hover:not(:disabled) {
+    background: var(--rail-red-soft);
+    border-color: rgba(189, 1, 60, 0.45);
+  }
+}
+
 .topbar .btn-ghost {
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.35);
@@ -443,6 +455,12 @@ a {
   border: 1px solid #a7e3c5;
 }
 
+.alert-info {
+  background: var(--blue-soft);
+  color: #1e3a8a;
+  border: 1px solid #bfdbfe;
+}
+
 .copy-box,
 .copy-box-inline {
   background: #ffffff;
@@ -499,6 +517,21 @@ a {
 .muted-sm {
   color: var(--muted);
   font-size: 0.79rem;
+}
+
+.muted-xs {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 .empty-state {

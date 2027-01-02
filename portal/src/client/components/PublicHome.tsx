@@ -727,9 +727,7 @@ export function PublicHome({
               </h2>
             </div>
             <span className="server-ver-badge">
-              {serverStatus?.primary?.online && serverStatus.primary.version?.trim()
-                ? serverStatus.primary.version.trim()
-                : `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin}`}
+              {`MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin}`}
             </span>
           </div>
 

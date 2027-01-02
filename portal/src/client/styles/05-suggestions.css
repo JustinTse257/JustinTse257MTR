@@ -468,6 +468,32 @@
   font-size: 0.9rem;
 }
 
+.pending-compact-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-size: 0.96rem;
+  color: #78350f;
+}
+
+.pending-compact-desc {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #92400e;
+}
+
+.pending-compact-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-top: 0.2rem;
+}
+
 .fb-att-list {
   display: flex;
   flex-direction: column;

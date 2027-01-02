@@ -297,8 +297,8 @@ export function LauncherGuideModal({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 lang === "zh"
-                  ? "搜尋 27 款啟動器..."
-                  : "Search 27 launchers..."
+                  ? `搜尋 ${LAUNCHER_GUIDES.length} 款啟動器...`
+                  : `Search ${LAUNCHER_GUIDES.length} launchers...`
               }
               aria-label={lang === "zh" ? "搜尋啟動器" : "Search launchers"}
             />

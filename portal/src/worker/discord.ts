@@ -396,6 +396,62 @@ export function buildWhatsappResolutionText(params: {
   ].join("\n");
 }
 
+export function buildSafeVisibilityDiscordSummary(
+  details?: Record<string, unknown>
+): { zh: string; en: string } {
+  const hasPageVisibilityChange = Boolean(
+    (Array.isArray(details?.changedSections) && details.changedSections.length > 0) ||
+      details?.suggestionBoardChanged ||
+      (Array.isArray(details?.sections) && details.sections.length > 0) ||
+      (typeof details?.section === "string" && details.section.trim().length > 0)
+  );
+
+  const rawChangedItemCount =
+    typeof details?.changedItemCount === "number" && Number.isFinite(details.changedItemCount)
+      ? Math.max(0, Math.floor(details.changedItemCount))
+      : typeof details?.itemPath === "string" && details.itemPath.trim().length > 0
+        ? 1
+        : 0;
+
+  const hasPackChange = Boolean(
+    details?.packChanged ||
+      rawChangedItemCount > 0 ||
+      typeof details?.sortMode === "string" ||
+      typeof details?.categoryCount === "number"
+  );
+
+  if (hasPageVisibilityChange && hasPackChange) {
+    if (rawChangedItemCount > 0) {
+      return {
+        zh: `更新了頁面可見度與模組與資源包設定（${rawChangedItemCount} 項）`,
+        en: `Updated page visibility and mod/resource pack settings (${rawChangedItemCount} item(s))`
+      };
+    }
+    return {
+      zh: "更新了頁面可見度與模組與資源包設定",
+      en: "Updated page visibility and mod/resource pack settings"
+    };
+  }
+
+  if (hasPackChange) {
+    if (rawChangedItemCount > 0) {
+      return {
+        zh: `更新了模組與資源包設定（${rawChangedItemCount} 項）`,
+        en: `Updated mod & resource pack settings (${rawChangedItemCount} item(s))`
+      };
+    }
+    return {
+      zh: "更新了模組與資源包設定",
+      en: "Updated mod & resource pack settings"
+    };
+  }
+
+  return {
+    zh: "更新了頁面可見度設定",
+    en: "Updated page & section visibility settings"
+  };
+}
+
 export async function notifyAdminAuditLog(
   env: Env,
   entry: {
@@ -405,6 +461,7 @@ export async function notifyAdminAuditLog(
     hkTime: string;
     summaryZh: string;
     summaryEn: string;
+    details?: Record<string, unknown>;
     ownerOnly?: boolean;
   }
 ): Promise<boolean> {
@@ -417,8 +474,9 @@ export async function notifyAdminAuditLog(
   let safeZh = entry.summaryZh;
   let safeEn = entry.summaryEn;
   if (entry.action === "visibility_update") {
-    safeZh = "更新了頁面可見度設定";
-    safeEn = "Updated page & section visibility settings";
+    const safeSummary = buildSafeVisibilityDiscordSummary(entry.details);
+    safeZh = safeSummary.zh;
+    safeEn = safeSummary.en;
   } else if (entry.ownerOnly && entry.action.startsWith("draft_")) {
     safeZh = "更新了草稿清單設定";
     safeEn = "Updated draft list settings";

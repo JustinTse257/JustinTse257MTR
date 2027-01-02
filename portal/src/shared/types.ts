@@ -183,6 +183,7 @@ export interface PackDisplaySettings {
   pinnedNoticeMods?: PinnedNoticeBanner;
   pinnedNoticeRps?: PinnedNoticeBanner;
   categories?: PackCategory[];
+  categorySchemaVersion?: number;
   itemCategories?: Record<string, string>;
   items: Record<string, PackItemVisibilityRule>;
 }

@@ -1,9 +1,10 @@
-// Lightweight Read-Only Offline Service Worker (Network-First)
-// Caches pages, static assets, and public read-only lists (/api/pack, /api/changelog).
+// Lightweight Read-Only Offline Service Worker
+// - Cache-First for content-hashed static assets under /assets/ (JS/CSS bundles)
+// - Network-First for page navigations, other static assets, and public read-only lists (/api/pack, /api/changelog)
 // Strictly excludes /api/auth/*, /api/admin/*, /api/suggestions, and all non-GET requests.
 
 const CACHE_PREFIX = "ftr-portal-offline-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 
 const ALLOWED_PUBLIC_API_PATHS = new Set(["/api/pack", "/api/changelog"]);
 
@@ -16,6 +17,10 @@ function isExcludedApiPath(pathname) {
     pathname === "/api/suggestions" ||
     pathname.startsWith("/api/suggestions/")
   );
+}
+
+function isImmutableAssetPath(pathname) {
+  return typeof pathname === "string" && pathname.startsWith("/assets/");
 }
 
 function shouldHandleRequest(request, origin) {
@@ -69,6 +74,39 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  let pathname = "";
+  try {
+    pathname = new URL(request.url).pathname;
+  } catch {
+    return;
+  }
+
+  // Cache-First for content-hashed /assets/ JS/CSS bundles
+  if (isImmutableAssetPath(pathname)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        try {
+          const networkResponse = await fetch(request);
+          if (networkResponse && networkResponse.ok && networkResponse.type === "basic") {
+            cache.put(request, networkResponse.clone()).catch(() => {});
+          }
+          return networkResponse;
+        } catch {
+          return new Response("Offline and asset not cached", {
+            status: 503,
+            statusText: "Service Unavailable",
+            headers: { "Content-Type": "text/plain; charset=utf-8" }
+          });
+        }
+      })()
+    );
+    return;
+  }
+
+  // Network-First for page navigations, allowed public APIs, and unhashed files
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);

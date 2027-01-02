@@ -1,9 +1,13 @@
 export const OFFLINE_CACHE_PREFIX = "ftr-portal-offline-";
-export const OFFLINE_CACHE_VERSION = "v2";
+export const OFFLINE_CACHE_VERSION = "v3";
 export const OFFLINE_CACHE_NAME = `${OFFLINE_CACHE_PREFIX}${OFFLINE_CACHE_VERSION}`;
 export const PORTAL_RELOAD_VERSION_KEY = "ftr_portal_reloaded_version";
 
 const ALLOWED_PUBLIC_API_PATHS = new Set(["/api/pack", "/api/changelog"]);
+
+export function isImmutableStaticAssetPath(pathname: string): boolean {
+  return typeof pathname === "string" && pathname.startsWith("/assets/");
+}
 
 export function isExcludedOfflineApiPath(pathname: string): boolean {
   return (

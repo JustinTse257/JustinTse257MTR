@@ -86,14 +86,18 @@ export const DEFAULT_SERVER_CONN_ROLE_MESSAGES: VisibilityRoleMessages = {
   }
 };
 
+export const PACK_CATEGORY_SCHEMA_VERSION = 2;
+
 export const DEFAULT_PACK_CATEGORIES: readonly PackCategory[] = [
-  { id: "mtr-core", nameZh: "MTR 核心／擴展", nameEn: "MTR Core & Addons", order: 0 },
+  { id: "mtr-core", nameZh: "MTR 系列", nameEn: "MTR & Addons", order: 0 },
   { id: "library", nameZh: "前置 API", nameEn: "Libraries & APIs", order: 1 },
-  { id: "performance", nameZh: "畫面優化", nameEn: "Performance & Visuals", order: 2 },
-  { id: "utility", nameZh: "實用輔助", nameEn: "Utilities", order: 3 },
-  { id: "mtr-vehicles", nameZh: "列車／載具包", nameEn: "Trains & Vehicles", order: 4 },
-  { id: "mtr-decor", nameZh: "站牌與裝飾包", nameEn: "Signs & Decor", order: 5 },
-  { id: "general-pack", nameZh: "一般材質／音效包", nameEn: "General Textures & Audio", order: 6 }
+  { id: "performance", nameZh: "效能優化", nameEn: "Performance", order: 2 },
+  { id: "visuals", nameZh: "畫面／光影", nameEn: "Visuals & Shaders", order: 3 },
+  { id: "audio", nameZh: "音效", nameEn: "Audio", order: 4 },
+  { id: "utility", nameZh: "實用輔助", nameEn: "Utilities", order: 5 },
+  { id: "mtr-vehicles", nameZh: "列車／載具包", nameEn: "Trains & Vehicles", order: 6 },
+  { id: "mtr-decor", nameZh: "站牌與裝飾包", nameEn: "Signs & Decor", order: 7 },
+  { id: "general-pack", nameZh: "一般資源包", nameEn: "General Resource Packs", order: 8 }
 ];
 
 export const DEFAULT_SUGGESTION_BLOCKED_ZH = "登入並通過管理員批核後即可提交建議與投票。";

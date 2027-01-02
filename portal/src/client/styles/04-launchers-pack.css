@@ -591,6 +591,38 @@ dialog.portal-dialog.portal-dialog-wide {
   margin-right: 0.2rem;
 }
 
+.pack-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.45rem 0.65rem;
+}
+
+.pack-filter-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  min-width: 4.5rem;
+  padding-top: 0.26rem;
+  flex-shrink: 0;
+}
+
+.pack-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.pack-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 0.2rem;
+  border-top: 1px dashed var(--border);
+}
+
 .filter-pill {
   display: inline-flex;
   align-items: center;

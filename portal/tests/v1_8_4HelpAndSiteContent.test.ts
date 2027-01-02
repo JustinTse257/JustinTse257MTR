@@ -441,14 +441,14 @@ describe("v1.8.4 Help Center Drawer, Site Content KV/AI & UI Polish", () => {
     expect(adminDashboardSource).toContain('subTab === "site_content"');
   });
 
-  it("verifies 27-launcher copy parity, smooth 0.22s grid-template-rows accordion, 16x16 chevron SVG & text selectability", () => {
-    // Counts updated to 27 everywhere in frontend/admin sources
-    expect(launcherGuideSource).toContain("搜尋 27 款啟動器...");
-    expect(launcherGuideSource).toContain("Search 27 launchers...");
+  it("verifies dynamic launcher count parity, smooth 0.22s grid-template-rows accordion, 16x16 chevron SVG & text selectability", () => {
+    // Counts dynamically driven by LAUNCHER_GUIDES.length everywhere in frontend/admin sources
+    expect(launcherGuideSource).toContain("搜尋 ${LAUNCHER_GUIDES.length} 款啟動器...");
+    expect(launcherGuideSource).toContain("Search ${LAUNCHER_GUIDES.length} launchers...");
     expect(launcherGuideSource).not.toContain("28 款");
     expect(launcherGuideSource).not.toContain("28 launchers");
-    expect(adminLauncherStatusCardSource).toContain("啟動器實測狀態管理（27 款）");
-    expect(adminLauncherStatusCardSource).toContain("Launcher Verification Status (27 Launchers)");
+    expect(adminLauncherStatusCardSource).toContain("啟動器實測狀態管理（${LAUNCHER_GUIDES.length} 款）");
+    expect(adminLauncherStatusCardSource).toContain("Launcher Verification Status (${LAUNCHER_GUIDES.length} Launchers)");
 
     // Replaced native <details> on launcher rows with controlled div + 0fr/1fr grid wrapper + 16x16 ChevronDownIcon
     expect(launcherGuideSource).not.toContain('<details className="launcher-acc-item">');

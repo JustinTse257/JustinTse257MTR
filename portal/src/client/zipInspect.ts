@@ -567,16 +567,43 @@ export function suggestModCategoryId(input: {
   const mrCats = (input.modrinthCategories || []).map((c) => c.toLowerCase());
   const idLow = (input.modId || "").toLowerCase();
   const nameLow = (input.name || "").toLowerCase();
+  const combined = `${idLow} ${nameLow}`;
 
   if (idLow === "mtr" || deps.includes("mtr") || nameLow.includes("mtr") || nameLow.includes("minecraft transit railway")) {
     return "mtr-core";
   }
-  if (badges.includes("library") || mrCats.includes("library")) {
+  if (
+    badges.includes("library") ||
+    mrCats.includes("library") ||
+    /\b(fabric[-_\s]*api|architectury|cloth[-_\s]*config|balm|collective|yungs?[-_\s]*api|yung['’]?s\s+api)\b/.test(
+      combined
+    )
+  ) {
     return "library";
   }
   if (
-    mrCats.some((c) => c === "optimization" || c === "graphics" || c === "cursed") ||
-    /sodium|lithium|iris|phosphor|starlight|ferrite|indium|entityculling|modernfix|immediatelyfast|krypton/.test(idLow)
+    mrCats.includes("audio") ||
+    /dynamic[-_\s]*sound[-_\s]*filters?|sound[-_\s]*physics|ambientsounds|presence[-_\s]*footsteps|sound[-_\s]*remastered/.test(
+      combined
+    )
+  ) {
+    return "audio";
+  }
+  // Check Visuals & Shaders before Performance so Sodium Extra / Reese's Sodium Options /
+  // Sodium Blending Registry / Indium / Iris do not get caught by generic "sodium".
+  if (
+    mrCats.includes("graphics") ||
+    /\biris\b|iris[-_\s]*shaders?|indium|sodium[-_\s]*extra|reese['’]?s[-_\s]*sodium|reeses[-_\s]*sodium|sodium[-_\s]*blending|continuity|lambdynamiclights|animatica|citresewn|shader/.test(
+      combined
+    )
+  ) {
+    return "visuals";
+  }
+  if (
+    mrCats.some((c) => c === "optimization" || c === "cursed") ||
+    /sodium|lithium|phosphor|starlight|krypton|lazydfu|smooth[-_\s]*boot|lazy[-_\s]*language[-_\s]*loader|ferrite|entityculling|modernfix|immediatelyfast|c2me|noisium|memoryleakfix/.test(
+      combined
+    )
   ) {
     return "performance";
   }

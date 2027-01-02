@@ -162,10 +162,11 @@ describe("v1.8.2 RAM-only tab cache & stale epoch guard", () => {
   });
 });
 
-describe("v1.8.2 SW v2, foreground version update, Keychain & UI guardrails", () => {
-  it("upgrades sw.js cache to v2 and uses cache: no-cache for navigation requests", () => {
-    expect(OFFLINE_CACHE_NAME).toBe("ftr-portal-offline-v2");
-    expect(swJsSource).toContain("}v2`");
+describe("v1.8.2 SW v3, foreground version update, Keychain & UI guardrails", () => {
+  it("upgrades sw.js cache to v3, uses Cache-First for /assets/, and keeps cache: no-cache for navigation requests", () => {
+    expect(OFFLINE_CACHE_NAME).toBe("ftr-portal-offline-v3");
+    expect(swJsSource).toContain("}v3`");
+    expect(swJsSource).toContain('pathname.startsWith("/assets/")');
     expect(swJsSource).toContain('request.mode === "navigate"');
     expect(swJsSource).toContain('cache: "no-cache"');
   });
@@ -232,7 +233,7 @@ describe("v1.8.2 SW v2, foreground version update, Keychain & UI guardrails", ()
   });
 });
 
-describe("Server status pill alignment, class parity, MTR label & live version badge", () => {
+describe("Server status pill alignment, class parity, MTR label & consistent version badge", () => {
   it("aligns server status pill classes and flex layout with PublicHome output", () => {
     const homeInstallCss = readFileSync(
       new URL("../src/client/styles/03-home-install.css", import.meta.url),
@@ -256,16 +257,15 @@ describe("Server status pill alignment, class parity, MTR label & live version b
     expect(publicHomeRaw).toContain('className="server-status-pills"');
   });
 
-  it("uses MTR label and prefers live primary version with compact offline fallback in .server-ver-badge", () => {
+  it("uses MTR label and consistently displays MC + Fabric minimum version in .server-ver-badge", () => {
     expect(publicHomeRaw).toContain('<span className="spec-label">MTR</span>');
     expect(publicHomeRaw).not.toContain('<span className="spec-label">MTR Core</span>');
 
     const badgeMatch = publicHomeRaw.match(/<span className="server-ver-badge">([\s\S]*?)<\/span>/);
     expect(badgeMatch).not.toBeNull();
     const badgeBody = badgeMatch?.[1] || "";
-    expect(badgeBody).toContain("serverStatus?.primary?.online && serverStatus.primary.version?.trim()");
-    expect(badgeBody).toContain("serverStatus.primary.version.trim()");
     expect(badgeBody).toContain("MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin}");
+    expect(badgeBody).not.toContain("serverStatus?.primary?.online");
     expect(badgeBody).not.toContain("mtrVersion");
   });
 });

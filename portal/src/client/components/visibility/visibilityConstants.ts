@@ -222,7 +222,7 @@ export function inferCategoryForPackItem(
     const valid = pickValid(inferred);
     if (valid) return valid;
     if (entry.side === "client") {
-      return pickValid("performance") || pickValid("utility");
+      return pickValid("utility") || pickValid("performance");
     }
     return pickValid("utility");
   }
@@ -234,7 +234,13 @@ export function inferCategoryForPackItem(
   if (/(sign|station|decor|billboard|pisp|announcement|mtr|rail|metro|港鐵|車站|站牌|裝飾|報站|路線)/i.test(combinedText)) {
     return pickValid("mtr-decor") || pickValid("mtr-core");
   }
-  if (/(shader|iris|sodium|fps|optim|performance|優化|光影)/i.test(combinedText)) {
+  if (/(sound|audio|music|sfx|音效|聲音)/i.test(combinedText)) {
+    return pickValid("audio") || pickValid("general-pack");
+  }
+  if (/(shader|iris|光影)/i.test(combinedText)) {
+    return pickValid("visuals") || pickValid("performance") || pickValid("general-pack");
+  }
+  if (/(sodium|fps|optim|performance|優化)/i.test(combinedText)) {
     return pickValid("performance") || pickValid("general-pack");
   }
   return pickValid("general-pack") || pickValid("utility");

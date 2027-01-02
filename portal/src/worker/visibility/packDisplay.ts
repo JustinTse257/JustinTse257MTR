@@ -16,7 +16,8 @@ import {
   ALL_VISIBILITY_ROLES,
   DEFAULT_MERGED_INSTALL_TERMINAL_EN,
   DEFAULT_MERGED_INSTALL_TERMINAL_ZH,
-  DEFAULT_PACK_CATEGORIES
+  DEFAULT_PACK_CATEGORIES,
+  PACK_CATEGORY_SCHEMA_VERSION
 } from "../../shared/visibilityDefaults";
 import {
   resolveUserVisibilityRole,
@@ -48,6 +49,92 @@ export function formatMergedLockedText(template: string | undefined, count: numb
 
 export function cloneDefaultPackCategories(): PackCategory[] {
   return DEFAULT_PACK_CATEGORIES.map((c, idx) => ({ ...c, order: idx }));
+}
+
+const LEGACY_CATEGORY_NAME_UPGRADES: Record<
+  string,
+  { oldZh: readonly string[]; newZh: string; oldEn: readonly string[]; newEn: string }
+> = {
+  "mtr-core": {
+    oldZh: ["MTR 核心／擴展"],
+    newZh: "MTR 系列",
+    oldEn: ["MTR Core & Addons"],
+    newEn: "MTR & Addons"
+  },
+  performance: {
+    oldZh: ["畫面優化"],
+    newZh: "效能優化",
+    oldEn: ["Performance & Visuals"],
+    newEn: "Performance"
+  },
+  "general-pack": {
+    oldZh: ["一般材質／音效包"],
+    newZh: "一般資源包",
+    oldEn: ["General Textures & Audio"],
+    newEn: "General Resource Packs"
+  }
+};
+
+/**
+ * Smoothly upgrades legacy v1 KV categories (without schema version 2):
+ * - Updates untouched legacy default labels to their v2 labels (preserving any admin custom renames).
+ * - Inserts missing `visuals` and `audio` categories in their canonical positions without removing
+ *   existing categories or breaking stored `itemCategories` mappings.
+ */
+export function upgradeLegacyPackCategories(
+  categories: PackCategory[],
+  schemaVersion?: number
+): PackCategory[] {
+  if (schemaVersion !== undefined && schemaVersion >= PACK_CATEGORY_SCHEMA_VERSION) {
+    return categories;
+  }
+  const upgraded = categories.map((cat) => {
+    const rule = LEGACY_CATEGORY_NAME_UPGRADES[cat.id];
+    if (!rule) return { ...cat };
+    return {
+      ...cat,
+      nameZh: rule.oldZh.includes(cat.nameZh) ? rule.newZh : cat.nameZh,
+      nameEn: rule.oldEn.includes(cat.nameEn) ? rule.newEn : cat.nameEn
+    };
+  });
+
+  const existingIds = new Set(upgraded.map((c) => c.id));
+  const insertAfterOrBefore = (
+    catToInsert: PackCategory,
+    afterIds: readonly string[],
+    beforeIds: readonly string[]
+  ) => {
+    if (existingIds.has(catToInsert.id)) return;
+    for (const afterId of afterIds) {
+      const idx = upgraded.findIndex((c) => c.id === afterId);
+      if (idx !== -1) {
+        upgraded.splice(idx + 1, 0, { ...catToInsert });
+        existingIds.add(catToInsert.id);
+        return;
+      }
+    }
+    for (const beforeId of beforeIds) {
+      const idx = upgraded.findIndex((c) => c.id === beforeId);
+      if (idx !== -1) {
+        upgraded.splice(idx, 0, { ...catToInsert });
+        existingIds.add(catToInsert.id);
+        return;
+      }
+    }
+    upgraded.push({ ...catToInsert });
+    existingIds.add(catToInsert.id);
+  };
+
+  const visualsDef = DEFAULT_PACK_CATEGORIES.find((c) => c.id === "visuals");
+  const audioDef = DEFAULT_PACK_CATEGORIES.find((c) => c.id === "audio");
+  if (visualsDef) {
+    insertAfterOrBefore(visualsDef, ["performance"], ["utility", "mtr-vehicles", "general-pack"]);
+  }
+  if (audioDef) {
+    insertAfterOrBefore(audioDef, ["visuals", "performance"], ["utility", "mtr-vehicles", "general-pack"]);
+  }
+
+  return upgraded.map((c, idx) => ({ ...c, order: idx })).slice(0, 40);
 }
 
 export function sanitizePackCategories(raw: unknown): PackCategory[] {
@@ -112,6 +199,7 @@ export function createDefaultPackDisplaySettings(): PackDisplaySettings {
     mergedInstallTerminalHideMessage: false,
     mergedInstallTerminalShowAuthButtons: false,
     categories: cloneDefaultPackCategories(),
+    categorySchemaVersion: PACK_CATEGORY_SCHEMA_VERSION,
     itemCategories: {},
     items: {}
   };
@@ -211,7 +299,8 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
         : DEFAULT_MERGED_INSTALL_TERMINAL_EN;
     const pinnedNoticeMods = sanitizePinnedNoticeBanner(parsed.pinnedNoticeMods);
     const pinnedNoticeRps = sanitizePinnedNoticeBanner(parsed.pinnedNoticeRps);
-    const categories = sanitizePackCategories(parsed.categories);
+    const sanitizedCategories = sanitizePackCategories(parsed.categories);
+    const categories = upgradeLegacyPackCategories(sanitizedCategories, parsed.categorySchemaVersion);
     const validCatIds = new Set(categories.map((c) => c.id));
     const itemCategories = sanitizeItemCategories(parsed.itemCategories, validCatIds);
     return {
@@ -235,6 +324,7 @@ export async function getPackDisplaySettings(kv: KVNamespace): Promise<PackDispl
       ...(pinnedNoticeMods ? { pinnedNoticeMods } : {}),
       ...(pinnedNoticeRps ? { pinnedNoticeRps } : {}),
       categories,
+      categorySchemaVersion: PACK_CATEGORY_SCHEMA_VERSION,
       itemCategories,
       items
     };
@@ -247,7 +337,14 @@ export async function savePackDisplaySettings(
   kv: KVNamespace,
   settings: PackDisplaySettings
 ): Promise<void> {
-  await kvPutWithRetry(kv, PACK_DISPLAY_STORAGE_KEY, JSON.stringify(settings));
+  await kvPutWithRetry(
+    kv,
+    PACK_DISPLAY_STORAGE_KEY,
+    JSON.stringify({
+      ...settings,
+      categorySchemaVersion: PACK_CATEGORY_SCHEMA_VERSION
+    })
+  );
 }
 
 export function resolveItemMaskedMessage(

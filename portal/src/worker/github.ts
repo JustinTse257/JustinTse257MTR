@@ -422,6 +422,8 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     })
   );
 
+  mods.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
   const buildRpItem = async (
     entry: GqlTreeEntry,
     dir: string,
@@ -471,6 +473,7 @@ export async function getPackInventory(env: Env, forceRefresh = false): Promise<
     ...(await Promise.all(rpAutoEntries.map((e) => buildRpItem(e, "config/paxi/resourcepacks", "auto")))),
     ...(await Promise.all(rpOptEntries.map((e) => buildRpItem(e, "resourcepacks", "optional"))))
   ];
+  resourcePacks.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 
   // Batch fetch Modrinth descriptions only for items lacking built-in descriptions
   const mrIdsNeedingDesc = [

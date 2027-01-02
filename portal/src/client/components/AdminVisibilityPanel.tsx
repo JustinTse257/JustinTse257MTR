@@ -662,7 +662,9 @@ export function AdminVisibilityPanel({
 
   const filteredPackItems = useMemo(() => {
     const base = packItems.filter((i) => i.kind === itemFilterKind);
-    if (sortMode !== "custom") return base;
+    const cmpDisplayName = (a: AdminPackItemVisibilityEntry, b: AdminPackItemVisibilityEntry) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    if (sortMode !== "custom") return [...base].sort(cmpDisplayName);
     const orderList = itemFilterKind === "mod" ? customOrderMods : customOrderRps;
     const rank = new Map<string, number>();
     orderList.forEach((p, idx) => rank.set(p, idx));
@@ -670,7 +672,7 @@ export function AdminVisibilityPanel({
       const ra = rank.has(a.path) ? rank.get(a.path)! : Number.MAX_SAFE_INTEGER;
       const rb = rank.has(b.path) ? rank.get(b.path)! : Number.MAX_SAFE_INTEGER;
       if (ra !== rb) return ra - rb;
-      return a.name.localeCompare(b.name);
+      return cmpDisplayName(a, b);
     });
   }, [packItems, itemFilterKind, sortMode, customOrderMods, customOrderRps]);
 

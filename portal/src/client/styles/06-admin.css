@@ -1508,3 +1508,22 @@ html.vis-dragging * {
   white-space: nowrap;
 }
 
+.launcher-status-select {
+  width: auto;
+  min-width: 6.5rem;
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.launcher-status-select.status-verified {
+  border-color: #86efac;
+  background: var(--green-soft);
+  color: #0b5d37;
+}
+
+.launcher-status-select.status-issue {
+  border-color: #f3b5bf;
+  background: var(--rail-red-soft);
+  color: #8f0b20;
+}
+

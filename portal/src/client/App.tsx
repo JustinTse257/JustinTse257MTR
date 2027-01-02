@@ -1673,11 +1673,15 @@ export function App() {
               {t.siteName}
               {user?.role === "owner" && user.devMode ? " · Packwiz + unsup" : ""}
             </span>
-            <span className="footer-sep" aria-hidden="true">·</span>
-            <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
-              <span>GitHub</span>
-              <ExternalLinkIcon size={12} />
-            </a>
+            {effectiveUser?.role === "owner" && (
+              <>
+                <span className="footer-sep" aria-hidden="true">·</span>
+                <a href={config.repoUrl} target="_blank" rel="noreferrer" className="text-link link-nowrap">
+                  <span>GitHub</span>
+                  <ExternalLinkIcon size={12} />
+                </a>
+              </>
+            )}
             <span className="footer-sep" aria-hidden="true">·</span>
             <div className="footer-share-wrap" ref={shareMenuRef}>
               <button

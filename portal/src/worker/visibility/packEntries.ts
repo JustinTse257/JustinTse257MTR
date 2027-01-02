@@ -313,6 +313,9 @@ export function buildAdminPackItemEntries(
   const validCatIds = new Set(categories.map((c) => c.id));
   const itemCategories = settings.itemCategories || {};
 
+  const sortedMods = [...mods].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  const sortedRps = [...rps].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
   const allSource: Array<{
     path: string;
     name: string;
@@ -321,7 +324,7 @@ export function buildAdminPackItemEntries(
     optional?: boolean;
     categoryId?: string;
   }> = [
-    ...mods.map((m) => {
+    ...sortedMods.map((m) => {
       const catId = itemCategories[m.path];
       return {
         path: m.path,
@@ -332,7 +335,7 @@ export function buildAdminPackItemEntries(
         categoryId: catId && validCatIds.has(catId) ? catId : ""
       };
     }),
-    ...rps.map((r) => {
+    ...sortedRps.map((r) => {
       const catId = itemCategories[r.path];
       return {
         path: r.path,

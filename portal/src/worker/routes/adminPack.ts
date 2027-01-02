@@ -1169,6 +1169,7 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
         summaryZh: `更新清單排列與類別設定（${nextSortMode}，合併相鄰鎖定：${nextSettings.mergeAdjacentLocked ? "開" : "關"}，類別數：${nextCategories.length}）`,
         summaryEn: `Updated pack display settings (${nextSortMode}, merge locked: ${nextSettings.mergeAdjacentLocked}, categories: ${nextCategories.length})`,
         details: {
+          packChanged: true,
           sortMode: nextSortMode,
           mergeAdjacentLocked: nextSettings.mergeAdjacentLocked,
           mergeInstallTerminalLocks: nextSettings.mergeInstallTerminalLocks,
@@ -1339,6 +1340,7 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
           ? `Batch saved pack display settings and ${changedItemCount} item(s) (restricted scope)`
           : `Batch saved pack display settings and ${changedItemCount} item(s)`,
         details: {
+          packChanged: true,
           sortMode: latestSettings.sortMode,
           updatedItemCount,
           changedItemCount,
@@ -1409,6 +1411,8 @@ export async function handleAdminPackRoutes(adminCtx: AdminRouteContext): Promis
           ? "Updated item visibility settings (restricted scope)"
           : `Updated item visibility settings (${res.rule.enabled ? res.rule.displayMode : "disabled"})`,
         details: {
+          packChanged: true,
+          changedItemCount: 1,
           itemPath: body.path.trim(),
           enabled: res.rule.enabled,
           displayMode: res.rule.displayMode

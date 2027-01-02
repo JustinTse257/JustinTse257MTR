@@ -291,6 +291,19 @@ details[open] > summary .details-chevron {
   }
 }
 
+.chip-link-featured {
+  background: var(--blue-soft);
+  border-color: #93c5fd;
+  color: var(--navy);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chip-link-featured:hover {
+    background: #dbeafe;
+    border-color: var(--navy);
+  }
+}
+
 /* Collapsible FAQ Section */
 .faq-card {
   padding: 0;
@@ -743,8 +756,49 @@ details[open] > summary .details-chevron {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .scheme-a-ctrl-btn:hover {
+  .scheme-a-ctrl-btn:hover,
+  .scheme-a-all-btn:hover {
     background: #edf3fa;
+  }
+}
+
+.scheme-a-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.scheme-a-all-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.16rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid #cbd8e6;
+  background: #ffffff;
+  color: #1e3a5f;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.scheme-a-mobile-count {
+  padding-inline: 0.45rem;
+}
+
+@keyframes scheme-a-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scheme-a-fade-in {
+    animation: scheme-a-fade 0.22s ease-out;
   }
 }
 
