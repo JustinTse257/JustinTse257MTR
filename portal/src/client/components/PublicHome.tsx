@@ -727,7 +727,9 @@ export function PublicHome({
               </h2>
             </div>
             <span className="server-ver-badge">
-              MC {config.mcVersion} · Fabric ≥ {config.fabricLoaderMin} · MTR {config.mtrVersion}
+              {serverStatus?.primary?.online && serverStatus.primary.version?.trim()
+                ? serverStatus.primary.version.trim()
+                : `MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin}`}
             </span>
           </div>
 
@@ -920,7 +922,7 @@ export function PublicHome({
                   <strong>≥ {config.fabricLoaderMin}</strong>
                 </div>
                 <div className="spec-box">
-                  <span className="spec-label">MTR Core</span>
+                  <span className="spec-label">MTR</span>
                   <strong>{config.mtrVersion}</strong>
                 </div>
               </div>

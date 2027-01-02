@@ -231,3 +231,42 @@ describe("v1.8.2 SW v2, foreground version update, Keychain & UI guardrails", ()
     expect(typeof PublicHome).toBe("function");
   });
 });
+
+describe("Server status pill alignment, class parity, MTR label & live version badge", () => {
+  it("aligns server status pill classes and flex layout with PublicHome output", () => {
+    const homeInstallCss = readFileSync(
+      new URL("../src/client/styles/03-home-install.css", import.meta.url),
+      "utf8"
+    );
+
+    expect(stylesSource).toMatch(
+      /\.server-status-pills\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*center;[^}]*gap:\s*0\.45rem;/
+    );
+    expect(homeInstallCss).not.toContain(".server-status-pill.is-online");
+    expect(homeInstallCss).not.toContain(".server-status-pill.is-offline");
+    expect(homeInstallCss).not.toMatch(/^\.status-dot\s*\{/m);
+
+    expect(stylesSource).toMatch(/\.server-status-pill\.status-online\s*\{/);
+    expect(stylesSource).toMatch(/\.server-status-pill\.status-offline\s*\{/);
+    expect(stylesSource).toMatch(/\.server-status-dot\s*\{/);
+    expect(stylesSource).toMatch(/\.server-status-pill\.status-online\s+\.server-status-dot\s*\{/);
+
+    expect(publicHomeRaw).toContain('`server-status-pill ${node.online ? "status-online" : "status-offline"}`');
+    expect(publicHomeRaw).toContain('className="server-status-dot"');
+    expect(publicHomeRaw).toContain('className="server-status-pills"');
+  });
+
+  it("uses MTR label and prefers live primary version with compact offline fallback in .server-ver-badge", () => {
+    expect(publicHomeRaw).toContain('<span className="spec-label">MTR</span>');
+    expect(publicHomeRaw).not.toContain('<span className="spec-label">MTR Core</span>');
+
+    const badgeMatch = publicHomeRaw.match(/<span className="server-ver-badge">([\s\S]*?)<\/span>/);
+    expect(badgeMatch).not.toBeNull();
+    const badgeBody = badgeMatch?.[1] || "";
+    expect(badgeBody).toContain("serverStatus?.primary?.online && serverStatus.primary.version?.trim()");
+    expect(badgeBody).toContain("serverStatus.primary.version.trim()");
+    expect(badgeBody).toContain("MC ${config.mcVersion} · Fabric ≥ ${config.fabricLoaderMin}");
+    expect(badgeBody).not.toContain("mtrVersion");
+  });
+});
+

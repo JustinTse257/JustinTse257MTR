@@ -792,6 +792,13 @@ details[open] > summary .details-chevron {
   gap: 0.5rem;
 }
 
+.server-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
 .server-status-pill {
   display: inline-flex;
   align-items: center;
@@ -805,19 +812,19 @@ details[open] > summary .details-chevron {
   color: var(--text);
 }
 
-.server-status-pill.is-online {
+.server-status-pill.status-online {
   background: #e6f7ef;
   color: #0f7650;
   border-color: #b9e8d2;
 }
 
-.server-status-pill.is-offline {
+.server-status-pill.status-offline {
   background: #f1f5f9;
   color: #475569;
   border-color: #cbd5e1;
 }
 
-.status-dot {
+.server-status-dot {
   width: 8px;
   height: 8px;
   border-radius: 999px;
@@ -825,7 +832,7 @@ details[open] > summary .details-chevron {
   flex-shrink: 0;
 }
 
-.server-status-pill.is-online .status-dot {
+.server-status-pill.status-online .server-status-dot {
   background: #10b981;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
