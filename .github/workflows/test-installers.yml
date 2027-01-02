@@ -1728,7 +1728,25 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path $InstDir "unsup.ini"), $LocalIni, $Utf8NoBom)
           Write-Host "✅ Added $($FlavorEntries.Count) headless flavor choices to unsup.ini"
 
-          $httpProc = Start-Process -FilePath "python" -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1" -WorkingDirectory $PWD.Path -PassThru
+          $SrvScript = @'
+          import http.server
+
+          class HighBacklogServer(http.server.ThreadingHTTPServer):
+              allow_reuse_address = True
+              request_queue_size = 128
+
+          class CleanHandler(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, fmt, *args):
+                  pass
+              def end_headers(self):
+                  self.send_header("Connection", "close")
+                  super().end_headers()
+
+          HighBacklogServer(("127.0.0.1", 8765), CleanHandler).serve_forever()
+          '@
+          $SrvPath = Join-Path $env:RUNNER_TEMP "win_sync_http.py"
+          [System.IO.File]::WriteAllText($SrvPath, $SrvScript, $Utf8NoBom)
+          $httpProc = Start-Process -FilePath "python" -ArgumentList $SrvPath -WorkingDirectory $PWD.Path -PassThru
           try {
             for ($i = 0; $i -lt 30; $i++) {
               try {
