@@ -103,16 +103,22 @@ jobs:
               assert en_notice in mgr_body, f"Missing en fallback notice in {mgr_name} manager"
 
           checks = [
-              ("install-win.ps1", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win, re.M)),
-              ("embedded win manager.ps1", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win_mgr, re.M)),
-              ("install-mac.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', mac, re.M)),
-              ("embedded mac manager.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', mac_mgr, re.M)),
-              ("install-linux.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', lin, re.M)),
-              ("embedded linux manager.sh", re.search(r'^MANAGER_VERSION="([^"]+)"', lin_mgr, re.M)),
+              ("install-win.ps1 MANAGER_VERSION", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win, re.M)),
+              ("embedded win manager.ps1 MANAGER_VERSION", re.search(r'^\$MANAGER_VERSION\s*=\s*"([^"]+)"', win_mgr, re.M)),
+              ("install-mac.sh MANAGER_VERSION", re.search(r'^MANAGER_VERSION="([^"]+)"', mac, re.M)),
+              ("embedded mac manager.sh MANAGER_VERSION", re.search(r'^MANAGER_VERSION="([^"]+)"', mac_mgr, re.M)),
+              ("install-linux.sh MANAGER_VERSION", re.search(r'^MANAGER_VERSION="([^"]+)"', lin, re.M)),
+              ("embedded linux manager.sh MANAGER_VERSION", re.search(r'^MANAGER_VERSION="([^"]+)"', lin_mgr, re.M)),
+              ("install-win.ps1 ScriptVersion", re.search(r'^\$ScriptVersion\s*=\s*"([^"]+)"', win, re.M)),
+              ("embedded win manager.ps1 ScriptVersion", re.search(r'^\$ScriptVersion\s*=\s*"([^"]+)"', win_mgr, re.M)),
+              ("install-mac.sh SCRIPT_VERSION", re.search(r'^SCRIPT_VERSION="([^"]+)"', mac, re.M)),
+              ("embedded mac manager.sh SCRIPT_VERSION", re.search(r'^SCRIPT_VERSION="([^"]+)"', mac_mgr, re.M)),
+              ("install-linux.sh SCRIPT_VERSION", re.search(r'^SCRIPT_VERSION="([^"]+)"', lin, re.M)),
+              ("embedded linux manager.sh SCRIPT_VERSION", re.search(r'^SCRIPT_VERSION="([^"]+)"', lin_mgr, re.M)),
           ]
           for label, m in checks:
-              assert m and m.group(1) == expected, f"MANAGER_VERSION mismatch in {label}: got {m.group(1) if m else None!r}, expected {expected!r}"
-          print(f"✅ All 6 MANAGER_VERSION constants match manager-version.txt ({expected}) and .packwizignore is updated")
+              assert m and m.group(1) == expected, f"Version mismatch in {label}: got {m.group(1) if m else None!r}, expected {expected!r}"
+          print(f"✅ All 12 MANAGER_VERSION/SCRIPT_VERSION constants match manager-version.txt ({expected}) and .packwizignore is updated")
           PY
 
       - name: Run PSScriptAnalyzer on install-win.ps1 & embedded manager.ps1
@@ -217,6 +223,7 @@ jobs:
               (b"> [1/2, Enter=1]: ", b"\n"),
               (b"Enter \xe9\xa0\x90\xe8\xa8\xad 1\xef\xbc\x8cm \xe6\x89\x8b\xe5\x8b\x95", b"1\n"),
               (b"Enter \xe9\xa0\x90\xe8\xa8\xad 0\xef\xbc\x8cb \xe8\xbf\x94\xe5\x9b\x9e", b"0\n"),
+              (b"\xe8\x87\xaa\xe8\xa8\x82\xe8\xa8\xad\xe5\xae\x9a\xe6\xaa\x94\xe9\xa1\xaf\xe7\xa4\xba\xe5\x90\x8d\xe7\xa8\xb1", "  我的港鐵專線  \n".encode("utf-8")),
               (b"\xe8\xab\x8b\xe8\xbc\xb8\xe5\x85\xa5\xe8\xa8\x98\xe6\x86\xb6\xe9\xab\x94\xe9\x81\xb8\xe9\xa0\x85", b"\n"),
               (b"[y/N]: ", b"n\n"),
           ]
@@ -251,7 +258,7 @@ jobs:
                   sys.stdout.buffer.flush()
                   if step_idx < len(prompts):
                       needle, reply = prompts[step_idx]
-                      if needle in buf and (b"]: " in buf or b"? [y/N]: " in buf or b"[y/N]: " in buf):
+                      if needle in buf and (b"]: " in buf or b"? [y/N]: " in buf or b"[y/N]: " in buf or b"\xef\xbc\x89: " in buf or b"): " in buf):
                           os.write(master, reply)
                           step_idx += 1
                           buf = b""
@@ -275,17 +282,23 @@ jobs:
           cmp -s "$MC_DIR/options.txt" "$INST_DIR/options.txt"
           cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
 
-          # Verify launcher_profiles.json backup, existing profile preserved, and new profile javaArgs
+          # Verify launcher_profiles.json backup, existing profile preserved, custom display name & fixed key/gameDir
           test -f "$MC_DIR/launcher_profiles.json.bak"
-          python3 - "$MC_DIR/launcher_profiles.json" "$INST_DIR" << 'PY'
+          python3 - "$MC_DIR/launcher_profiles.json" "$INST_DIR" "$INST_DIR/last_target_meta.json" << 'PY'
           import json, re, sys
           data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
           assert data["profiles"]["existing-vanilla"]["javaArgs"] == "-Xmx2G"
           p = data["profiles"]["JustinTse257MTR"]
+          assert p["name"] == "我的港鐵專線", p["name"]
           assert p["gameDir"] == sys.argv[2]
           assert "-javaagent:unsup.jar" in p["javaArgs"]
           assert re.search(r"-Xmx\d+[GMgm]", p["javaArgs"])
-          print("✅ macOS launcher_profiles.json verified:", p["javaArgs"])
+          meta = json.load(open(sys.argv[3], "r", encoding="utf-8"))
+          assert meta["key"] == "JustinTse257MTR", meta
+          assert meta["name"] == "我的港鐵專線", meta
+          assert meta.get("launcherName"), f"Missing launcherName in meta: {meta}"
+          assert meta["scriptVersion"] == open("manager-version.txt", encoding="utf-8").read().strip(), meta
+          print("✅ macOS launcher_profiles.json & last_target_meta.json verified:", p["name"], p["javaArgs"])
           PY
 
           # Verify unsup.jar & unsup.ini (Mirror URL + dynamic flavor_dialog_geom)
@@ -521,6 +534,137 @@ jobs:
           print("✅ macOS manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
           PY
 
+      - name: Verify macOS dual verification, auto update mode, custom name sanitization & legacy meta compat
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import json, os, pathlib, pty, select, subprocess, tempfile, time
+
+          def run_pty(cmd, env, steps, timeout=25):
+              master, slave = pty.openpty()
+              proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+              os.close(slave)
+              out = bytearray()
+              sent = 0
+              deadline = time.time() + timeout
+              while time.time() < deadline:
+                  r, _, _ = select.select([master], [], [], 0.15)
+                  if r:
+                      try: chunk = os.read(master, 4096)
+                      except OSError: break
+                      if not chunk: break
+                      out.extend(chunk)
+                      if sent < len(steps) and (b"]: " in out or b"Enter=1]: " in out):
+                          time.sleep(0.05)
+                          os.write(master, steps[sent] + b"\n")
+                          sent += 1
+                  elif proc.poll() is not None:
+                      break
+              if proc.poll() is None:
+                  proc.terminate()
+                  try: proc.wait(timeout=3)
+                  except Exception: proc.kill()
+              os.close(master)
+              return out.decode("utf-8", errors="replace")
+
+          with tempfile.TemporaryDirectory(prefix="jtmtr-mac-dual-") as tmp:
+              home = pathlib.Path(tmp)
+              mc_dir = home / "Library" / "Application Support" / "minecraft"
+              inst_dir = mc_dir / "instances" / "JustinTse257MTR"
+              inst_dir.mkdir(parents=True)
+              (home / "Desktop").mkdir(parents=True)
+
+              base_env = {
+                  "HOME": str(home),
+                  "USER": os.environ.get("USER", "runner"),
+                  "TMPDIR": tmp,
+                  "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                  "JTMTR_SKIP_LOCK": "1",
+              }
+
+              # Seed manager.sh
+              seed = subprocess.run(["/bin/bash", "./install-mac.sh", "--update-manager-only"], env=base_env, capture_output=True, text=True)
+              assert seed.returncode == 0, seed.stderr
+
+              # 1. Foreign pack unsup.ini -> silent fallthrough to Step 0 & manager treats as NOT installed without leaking "unsup.ini"
+              (inst_dir / "unsup.jar").write_text("FAKE_JAR", encoding="utf-8")
+              (inst_dir / "unsup.ini").write_text("source=https://other-pack.example.com/pack.toml\n", encoding="utf-8")
+              (inst_dir / "last_target_meta.json").write_text(json.dumps({
+                  "kind": "standalone", "key": "JustinTse257MTR", "name": "OtherPack",
+                  "targetDir": str(inst_dir), "ram": "4G", "lang": "en",
+                  "launcherId": "official", "configPath": str(mc_dir / "launcher_profiles.json"), "mode": "auto"
+              }), encoding="utf-8")
+
+              mgr_foreign = subprocess.run(
+                  ["/bin/bash", str(inst_dir / "manager.sh")],
+                  input="q\n", env={**base_env, "JTMTR_MANAGER_RELOADED": "1"}, capture_output=True, text=True
+              )
+              assert mgr_foreign.returncode == 0, mgr_foreign.stderr
+              assert "not currently installed" in mgr_foreign.stdout, mgr_foreign.stdout
+              assert "Current path:" in mgr_foreign.stdout, mgr_foreign.stdout
+              assert "Current location:" not in mgr_foreign.stdout, mgr_foreign.stdout
+              assert "unsup.ini" not in mgr_foreign.stdout.lower(), mgr_foreign.stdout
+
+              foreign_out = run_pty(["/bin/bash", "./install-mac.sh"], base_env, [b"1", b"q"])
+              assert "JustinTse257MTR Installer" in foreign_out and "[1] 繁體中文" in foreign_out, foreign_out
+              assert "Existing JustinTse257MTR" not in foreign_out and "偵測到已安裝" not in foreign_out, foreign_out
+              assert "unsup.ini" not in foreign_out.lower(), foreign_out
+
+              # 2. Valid install + legacy meta (no launcherName, no ram) + launcher UI renamed profile -> update mode reuses saved English lang
+              prof_path = mc_dir / "launcher_profiles.json"
+              prof_path.write_text(json.dumps({
+                  "profiles": {
+                      "JustinTse257MTR": {
+                          "name": "UI Renamed Mac Pack",
+                          "gameDir": str(inst_dir),
+                          "javaArgs": "-javaagent:unsup.jar -Xmx8G"
+                      }
+                  }
+              }), encoding="utf-8")
+              (inst_dir / "unsup.ini").write_text("source=https://justintse257mtr-server-web.pages.dev/mirror/raw/pack.toml\n", encoding="utf-8")
+              (inst_dir / "last_target_meta.json").write_text(json.dumps({
+                  "kind": "standalone", "key": "JustinTse257MTR", "name": "OldMacName",
+                  "targetDir": str(inst_dir), "lang": "en",
+                  "launcherId": "official", "configPath": str(prof_path), "mode": "auto"
+              }), encoding="utf-8")
+
+              valid_out = run_pty(["/bin/bash", "./install-mac.sh"], base_env, [b"q"])
+              assert "[1] 繁體中文" not in valid_out, valid_out
+              assert "Existing JustinTse257MTR Installation Detected" in valid_out, valid_out
+              assert 'Current location: Standalone profile "UI Renamed Mac Pack" (Official Minecraft Launcher)' in valid_out, valid_out
+              assert "Memory allocation: Per launcher settings" in valid_out, valid_out
+
+              mgr_valid = subprocess.run(
+                  ["/bin/bash", str(inst_dir / "manager.sh")],
+                  input="q\n", env={**base_env, "JTMTR_MANAGER_RELOADED": "1"}, capture_output=True, text=True
+              )
+              assert mgr_valid.returncode == 0, mgr_valid.stderr
+              assert 'Current location: Standalone profile "UI Renamed Mac Pack" (Official Minecraft Launcher)' in mgr_valid.stdout, mgr_valid.stdout
+              assert f"Current path: {inst_dir}" in mgr_valid.stdout, mgr_valid.stdout
+
+              # 3. Custom name sanitization (control chars + >40 chars truncation) & legacy location formats
+              bash_checks = "\n".join([
+                  "set -euo pipefail",
+                  "source <(sed '/^select_language_step0$/q' ./install-mac.sh | sed '$d')",
+                  "sanitize_profile_display_name $'  \\x07\\x1bMac 港鐵  '",
+                  '[ "$SANITIZED_PROFILE_NAME" = "Mac 港鐵" ] && [ "$SANITIZED_PROFILE_TRUNCATED" -eq 0 ]',
+                  'sanitize_profile_display_name "1234567890123456789012345678901234567890EXTRA"',
+                  '[ "$SANITIZED_PROFILE_NAME" = "1234567890123456789012345678901234567890" ] && [ "$SANITIZED_PROFILE_TRUNCATED" -eq 1 ]',
+                  "sanitize_profile_display_name $'  \\x01\\x1f  '",
+                  '[ "$SANITIZED_PROFILE_NAME" = "JustinTse257MTR" ]',
+                  'LANG_CODE="zh"',
+                  '[ "$(format_install_location "manual" "MyDir" "/tmp/MyDir" "manual" "" "")" = "自選資料夾（未綁定啟動器）— MyDir" ]',
+                  '[ "$(format_install_location "standalone" "JustinTse257MTR" "/tmp/JustinTse257MTR" "standalone" "" "")" = "獨立資料夾 JustinTse257MTR" ]',
+              ])
+              helper_test = subprocess.run(
+                  ["/bin/bash", "-c", bash_checks],
+                  env=base_env, capture_output=True, text=True
+              )
+              assert helper_test.returncode == 0, helper_test.stderr
+          print("✅ macOS dual verification, auto update mode, custom name sanitization & legacy meta compat verified")
+          PY
+
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: bash
         run: |
@@ -631,7 +775,7 @@ jobs:
           cmp -s "$MC_DIR/servers.dat" "$INST_DIR/servers.dat"
           echo "✅ Linux localized ~/桌面 & Official standalone verified"
 
-          # Test Flatpak Prism auto-write (physical copy, no symlinks)
+          # Test Flatpak Prism auto-write (physical copy, no symlinks) + auto update mode prompt -> [2] switch launcher
           HOME="$FAKE_HOME" XDG_CONFIG_HOME="$FAKE_HOME/.config" JTMTR_LANG=zh \
             python3 - << 'PY'
           import os, pty, select, subprocess, time
@@ -640,9 +784,10 @@ jobs:
           env.pop("CI", None)
           proc = subprocess.Popen(["bash", "./install-linux.sh"], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
           os.close(slave)
-          answers = [b"2\n", b"1\n", b"\n", b"n\n"]
+          answers = [b"2\n", b"2\n", b"1\n", b"\n", b"n\n"]
           ans_i = 0
           buf = b""
+          transcript = bytearray()
           deadline = time.time() + 120
           while time.time() < deadline:
               r, _, _ = select.select([master], [], [], 0.3)
@@ -651,6 +796,7 @@ jobs:
                   except OSError: break
                   if not chunk: break
                   buf += chunk
+                  transcript.extend(chunk)
                   if ans_i < len(answers) and (b"]: " in buf or b"? [y/N]: " in buf or b"[y/N]: " in buf):
                       os.write(master, answers[ans_i])
                       ans_i += 1
@@ -659,6 +805,9 @@ jobs:
                   break
           rc = proc.wait()
           os.close(master)
+          out_txt = transcript.decode("utf-8", errors="replace")
+          assert "偵測到已安裝 JustinTse257MTR" in out_txt, f"Expected update mode prompt:\n{out_txt}"
+          assert ans_i == len(answers), f"Only answered {ans_i}/{len(answers)}:\n{out_txt}"
           assert rc == 0, f"Flatpak Prism install failed with rc={rc}"
           PY
           test -f "$FLATPAK_INST/.minecraft/unsup.jar"
@@ -841,6 +990,120 @@ jobs:
                   httpd.shutdown()
                   httpd.server_close()
           print("✅ Linux manager-only update, auto self-update, reload-once & offline/HTML fallback verified")
+          PY
+
+      - name: Verify Linux dual verification, auto update mode, custom name sanitization & legacy meta compat
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import json, os, pathlib, pty, select, subprocess, tempfile, time
+
+          def run_pty(cmd, env, steps, timeout=90):
+              master, slave = pty.openpty()
+              proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+              os.close(slave)
+              out = bytearray()
+              sent = 0
+              deadline = time.time() + timeout
+              while time.time() < deadline:
+                  r, _, _ = select.select([master], [], [], 0.2)
+                  if r:
+                      try: chunk = os.read(master, 4096)
+                      except OSError: break
+                      if not chunk: break
+                      out.extend(chunk)
+                      if sent < len(steps) and (b"]: " in out or b"Enter=1]: " in out):
+                          time.sleep(0.05)
+                          os.write(master, steps[sent] + b"\n")
+                          sent += 1
+                  elif proc.poll() is not None:
+                      break
+              if proc.poll() is None:
+                  proc.terminate()
+                  try: proc.wait(timeout=3)
+                  except Exception: proc.kill()
+              os.close(master)
+              return proc.returncode, out.decode("utf-8", errors="replace")
+
+          with tempfile.TemporaryDirectory(prefix="jtmtr-lin-dual-") as tmp:
+              home = pathlib.Path(tmp)
+              mc_dir = home / ".minecraft"
+              inst_dir = mc_dir / "instances" / "JustinTse257MTR"
+              inst_dir.mkdir(parents=True)
+              (home / "Desktop").mkdir(parents=True)
+
+              base_env = os.environ.copy()
+              base_env.pop("CI", None)
+              base_env["HOME"] = str(home)
+              base_env["XDG_CONFIG_HOME"] = str(home / ".config")
+              base_env["TMPDIR"] = tmp
+              base_env["JTMTR_SKIP_LOCK"] = "1"
+              base_env.pop("JTMTR_LANG", None)
+
+              seed = subprocess.run(["bash", "./install-linux.sh", "--update-manager-only"], env=base_env, capture_output=True, text=True)
+              assert seed.returncode == 0, seed.stderr
+
+              # 1. Foreign pack -> silent fallthrough to Step 0, manager shows NOT installed without leaking unsup.ini
+              (inst_dir / "unsup.jar").write_text("FAKE_JAR", encoding="utf-8")
+              (inst_dir / "unsup.ini").write_text("source=https://other-server.example.net/pack.toml\n", encoding="utf-8")
+              (inst_dir / "last_target_meta.json").write_text(json.dumps({
+                  "kind": "standalone", "key": "JustinTse257MTR", "name": "OtherPack",
+                  "targetDir": str(inst_dir), "ram": "4G", "lang": "en",
+                  "launcherId": "official", "configPath": str(mc_dir / "launcher_profiles.json"), "mode": "auto"
+              }), encoding="utf-8")
+
+              mgr_foreign = subprocess.run(
+                  ["bash", str(inst_dir / "manager.sh")],
+                  input="q\n", env={**base_env, "JTMTR_MANAGER_RELOADED": "1"}, capture_output=True, text=True
+              )
+              assert mgr_foreign.returncode == 0, mgr_foreign.stderr
+              assert "not currently installed" in mgr_foreign.stdout, mgr_foreign.stdout
+              assert "Current location:" not in mgr_foreign.stdout, mgr_foreign.stdout
+              assert "unsup.ini" not in mgr_foreign.stdout.lower(), mgr_foreign.stdout
+
+              _, foreign_out = run_pty(["bash", "./install-linux.sh"], base_env, [b"1", b"q"], timeout=20)
+              assert "JustinTse257MTR Installer" in foreign_out and "[1] 繁體中文" in foreign_out, foreign_out
+              assert "unsup.ini" not in foreign_out.lower(), foreign_out
+
+              # 2. Valid install + renamed profile in launcher_profiles.json + legacy meta missing launcherName -> execute [1] Update Now!
+              prof_path = mc_dir / "launcher_profiles.json"
+              orig_prof = {
+                  "profiles": {
+                      "JustinTse257MTR": {
+                          "name": "Player Renamed MTR",
+                          "gameDir": str(inst_dir),
+                          "javaArgs": "-javaagent:unsup.jar -Xmx9G"
+                      }
+                  }
+              }
+              prof_path.write_text(json.dumps(orig_prof, indent=2) + "\n", encoding="utf-8")
+              orig_prof_raw = prof_path.read_text(encoding="utf-8")
+              (inst_dir / "unsup.ini").write_text("source=https://raw.githubusercontent.com/JustinTse257/JustinTse257MTR/main/pack.toml\n", encoding="utf-8")
+              (inst_dir / "last_target_meta.json").write_text(json.dumps({
+                  "kind": "standalone", "key": "JustinTse257MTR", "name": "StaleName",
+                  "targetDir": str(inst_dir), "ram": "9G", "lang": "en",
+                  "launcherId": "official", "configPath": str(prof_path), "mode": "auto"
+              }), encoding="utf-8")
+
+              # Avoid full 40-mod network sync in this unit check (full sync is tested in the next step)
+              quick_upd_env = {**base_env, "JTMTR_PACK_URL": "http://127.0.0.1:1/pack.toml"}
+              rc_upd, upd_out = run_pty(["bash", "./install-linux.sh"], quick_upd_env, [b"1"], timeout=90)
+              assert rc_upd == 0, f"Quick update failed rc={rc_upd}:\n{upd_out}"
+              assert "[1] 繁體中文" not in upd_out, upd_out
+              assert "Existing JustinTse257MTR Installation Detected" in upd_out, upd_out
+              assert 'Standalone profile "Player Renamed MTR" (Official Minecraft Launcher)' in upd_out, upd_out
+              assert "Memory allocation: -Xmx9G" in upd_out, upd_out
+              assert "Update complete!" in upd_out, upd_out
+              # launcher_profiles.json must NOT be modified by [1] quick update
+              assert prof_path.read_text(encoding="utf-8") == orig_prof_raw, "launcher_profiles.json was modified during quick update!"
+              # Updated last_target_meta.json must persist renamed profile, launcherName, and preserved RAM
+              meta_after = json.loads((inst_dir / "last_target_meta.json").read_text(encoding="utf-8"))
+              assert meta_after["name"] == "Player Renamed MTR", meta_after
+              assert meta_after["ram"] == "9G", meta_after
+              assert meta_after["launcherName"] == "Official Minecraft Launcher", meta_after
+              assert meta_after["lang"] == "en", meta_after
+          print("✅ Linux dual verification, [1] quick update name-sync & RAM preservation verified")
           PY
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
@@ -1289,6 +1552,108 @@ jobs:
           [System.IO.File]::WriteAllText($PyPath, $PyScript, (New-Object System.Text.UTF8Encoding($false)))
           & python -X utf8 $PyPath
           if ($LASTEXITCODE -ne 0) { throw "Windows self-update E2E test failed with exit code $LASTEXITCODE" }
+
+      - name: Verify Windows dual verification, custom name sanitization, fixed key/gameDir & legacy meta compat
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PsTest = @'
+          $ErrorActionPreference = "Stop"
+          $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $src = [System.IO.File]::ReadAllText((Join-Path $PWD "install-win.ps1"), [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+          $idx = $src.IndexOf("Select-LanguageStep0`r`n")
+          if ($idx -lt 0) { $idx = $src.IndexOf("Select-LanguageStep0`n") }
+          if ($idx -lt 0) { throw "Could not locate Select-LanguageStep0 call" }
+          $headerChunk = $src.Substring(0, $idx)
+          # Extract Write-AutoLauncherConfig too
+          $cfgMatch = [regex]::Match($src, '(?ms)^function Write-AutoLauncherConfig \{.*?^\}')
+          if (-not $cfgMatch.Success) { throw "Could not extract Write-AutoLauncherConfig" }
+          $fnMatch = [regex]::Match($src, '(?ms)^function Format-JavaArg \{.*?^\}')
+          if (-not $fnMatch.Success) { throw "Could not extract Format-JavaArg" }
+
+          $tmpLib = Join-Path $env:RUNNER_TEMP "win_dual_helpers.ps1"
+          [System.IO.File]::WriteAllText($tmpLib, $headerChunk + "`r`n" + $fnMatch.Value + "`r`n" + $cfgMatch.Value + "`r`n", (New-Object System.Text.UTF8Encoding($true)))
+          . $tmpLib
+
+          $tmpRoot = Join-Path $env:RUNNER_TEMP ("jtmtr-win-dual-" + [guid]::NewGuid().ToString("N"))
+          $mcDir = Join-Path $tmpRoot ".minecraft"
+          $instDir = Join-Path (Join-Path $mcDir "instances") "JustinTse257MTR"
+          New-Item -ItemType Directory -Force -Path $instDir, (Join-Path $tmpRoot "Desktop") | Out-Null
+
+          # 1. Dual verification whitelist & foreign rejection
+          foreach ($pair in @(
+              @("v1", "source=https://raw.githubusercontent.com/JustinTse257/JustinTse257MTR/main/pack.toml", $true),
+              @("v2", "source=https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/pack.toml", $true),
+              @("v3", "source=https://justintse257mtr-server-web.pages.dev/mirror/raw/pack.toml", $true),
+              @("vbad", "# source=https://justintse257mtr-server-web.jt257.is-a.dev/pack.toml`nsource=https://other-pack.example/pack.toml", $false)
+          )) {
+              $d = Join-Path $tmpRoot $pair[0]
+              New-Item -ItemType Directory -Force -Path $d | Out-Null
+              [System.IO.File]::WriteAllText((Join-Path $d "unsup.jar"), "JAR", $Utf8NoBom)
+              [System.IO.File]::WriteAllText((Join-Path $d "unsup.ini"), $pair[1] + "`n", $Utf8NoBom)
+              $actual = Test-JtmtrInstallDir -TargetDir $d
+              if ($actual -ne $pair[2]) { throw "Dual verification mismatch for $($pair[0]): expected $($pair[2]), got $actual" }
+          }
+
+          # 2. Custom profile display name sanitization
+          $c1 = Format-ProfileDisplayName -RawInput ("  " + [char]7 + [char]27 + "港鐵測試組  ")
+          if ($c1.Value -ne "港鐵測試組" -or $c1.Truncated) { throw "Unexpected sanitize result c1: $($c1.Value)" }
+          $c2 = Format-ProfileDisplayName -RawInput ("  " + [char]1 + [char]31 + "  ")
+          if ($c2.Value -ne "JustinTse257MTR" -or $c2.Truncated) { throw "Unexpected sanitize result c2: $($c2.Value)" }
+          $c3 = Format-ProfileDisplayName -RawInput "1234567890123456789012345678901234567890EXTRA"
+          if ($c3.Value -ne "1234567890123456789012345678901234567890" -or (-not $c3.Truncated)) { throw "Unexpected truncate result c3: $($c3.Value)" }
+
+          # 3. Write standalone profile with custom name -> JSON key & gameDir stay fixed
+          $profPath = Join-Path $mcDir "launcher_profiles.json"
+          [System.IO.File]::WriteAllText($profPath, '{"profiles":{}}', $Utf8NoBom)
+          $okW = Write-AutoLauncherConfig -Kind "standalone" -ConfigPath $profPath -Key "JustinTse257MTR" -InstDir $instDir -FabricVer "fabric-loader-0.18.4-1.19.4" -RamVal "6G" -ProfileName "港鐵自訂名稱"
+          if (-not $okW) { throw "Write-AutoLauncherConfig failed" }
+          $profJson = [System.IO.File]::ReadAllText($profPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+          if ($profJson.profiles.JustinTse257MTR.name -ne "港鐵自訂名稱") { throw "Custom name not written" }
+          if ($profJson.profiles.JustinTse257MTR.gameDir -ne $instDir) { throw "gameDir changed unexpectedly" }
+
+          # 4. Legacy location formatting & live rename detection
+          $Script:LangCode = "zh"
+          if ((Format-InstallLocation -Kind "standalone" -Name "JustinTse257MTR" -TargetDir $instDir -LauncherId "official" -LauncherName "" -ConfigPath $profPath) -ne "獨立設定檔 JustinTse257MTR（官方 Minecraft 啟動器）") { throw "Default standalone zh format mismatch" }
+          if ((Format-InstallLocation -Kind "standalone" -Name "港鐵自訂名稱" -TargetDir $instDir -LauncherId "official" -LauncherName "" -ConfigPath $profPath) -ne "獨立設定檔「港鐵自訂名稱」（官方 Minecraft 啟動器）") { throw "Custom standalone zh format mismatch" }
+          if ((Format-InstallLocation -Kind "standalone" -Name "JustinTse257MTR" -TargetDir $instDir -LauncherId "standalone" -LauncherName "" -ConfigPath "") -ne "獨立資料夾 JustinTse257MTR") { throw "Folder standalone zh format mismatch" }
+          if ((Format-InstallLocation -Kind "manual" -Name "CustomDir" -TargetDir "C:\Games\CustomDir" -LauncherId "manual" -LauncherName "" -ConfigPath "") -ne "自選資料夾（未綁定啟動器）— CustomDir") { throw "Manual zh format mismatch" }
+
+          $liveNm = Get-LiveLauncherProfileName -Kind "standalone" -Key "JustinTse257MTR" -ConfigPath $profPath
+          if ($liveNm -ne "港鐵自訂名稱") { throw "Live profile name mismatch: $liveNm" }
+
+          # 5. Manager.ps1 dual verification & top header display (foreign -> not installed, no unsup.ini leak; valid -> Current location & path)
+          $env:APPDATA = $tmpRoot
+          $env:USERPROFILE = $tmpRoot
+          $env:JTMTR_UPDATE_MANAGER_ONLY = "1"
+          $env:JTMTR_SKIP_LOCK = "1"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD "install-win.ps1") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Seed manager.ps1 failed" }
+          $env:JTMTR_UPDATE_MANAGER_ONLY = ""
+
+          [System.IO.File]::WriteAllText((Join-Path $instDir "unsup.jar"), "JAR", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $instDir "unsup.ini"), "source=https://other-pack.example/pack.toml`n", $Utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $instDir "last_target_meta.json"), (@{
+              kind = "standalone"; key = "JustinTse257MTR"; name = "OldWinName"; targetDir = $instDir; lang = "en"; launcherId = "official"; configPath = $profPath; mode = "auto"
+          } | ConvertTo-Json), $Utf8NoBom)
+
+          $env:JTMTR_MANAGER_RELOADED = "1"
+          $outForeign = ("q`n" | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $instDir "manager.ps1")) -join "`n"
+          if ($outForeign -notlike "*not currently installed*") { throw "Foreign pack should be treated as not installed:`n$outForeign" }
+          if ($outForeign -like "*Current location:*") { throw "Foreign pack must not show Current location:`n$outForeign" }
+          if ($outForeign.ToLowerInvariant().Contains("unsup.ini")) { throw "Manager leaked unsup.ini:`n$outForeign" }
+
+          [System.IO.File]::WriteAllText((Join-Path $instDir "unsup.ini"), "source=https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/pack.toml`n", $Utf8NoBom)
+          $outValid = ("q`n" | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $instDir "manager.ps1")) -join "`n"
+          if ($outValid -notlike '*Current location: Standalone profile "港鐵自訂名稱" (Official Minecraft Launcher)*') { throw "Manager missing renamed Current location:`n$outValid" }
+          if ($outValid -notlike "*Current path: $instDir*") { throw "Manager missing Current path:`n$outValid" }
+
+          Write-Host "✅ Windows dual verification, custom name sanitization, fixed key/gameDir & legacy meta compat verified"
+          '@
+          $TestFile = Join-Path $env:RUNNER_TEMP "win_dual_test.ps1"
+          [System.IO.File]::WriteAllText($TestFile, $PsTest, (New-Object System.Text.UTF8Encoding($true)))
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $TestFile
+          if ($LASTEXITCODE -ne 0) { throw "Windows dual verification test failed with exit code $LASTEXITCODE" }
 
       - name: Run real unsup sync against local HTTP server and verify all pack files
         shell: pwsh

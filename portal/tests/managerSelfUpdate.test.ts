@@ -147,12 +147,15 @@ describe("desktop manager auto self-update guardrails", () => {
     expect(winTopHeader.startsWith("#Requires -Version 5.1")).toBe(true);
     expect(winTopHeader).not.toMatch(/^\s*param\s*\(/m);
 
-    // Top-level MANAGER_VERSION constants
+    // Top-level MANAGER_VERSION & SCRIPT_VERSION constants
     expect(winSrc.match(/^\$MANAGER_VERSION\s*=\s*"([^"]+)"/m)?.[1]).toBe(expectedVersion);
     expect(macSrc.match(/^MANAGER_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
     expect(linuxSrc.match(/^MANAGER_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(winSrc.match(/^\$ScriptVersion\s*=\s*"([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(macSrc.match(/^SCRIPT_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(linuxSrc.match(/^SCRIPT_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
 
-    // Embedded manager scripts MANAGER_VERSION constants & bilingual non-blocking failure notice
+    // Embedded manager scripts MANAGER_VERSION & SCRIPT_VERSION constants & bilingual non-blocking failure notice
     const winMgr = extractWinEmbeddedManager(winSrc);
     const macMgr = extractShellEmbeddedManager(macSrc);
     const linuxMgr = extractShellEmbeddedManager(linuxSrc);
@@ -160,6 +163,9 @@ describe("desktop manager auto self-update guardrails", () => {
     expect(winMgr.match(/^\$MANAGER_VERSION\s*=\s*"([^"]+)"/m)?.[1]).toBe(expectedVersion);
     expect(macMgr.match(/^MANAGER_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
     expect(linuxMgr.match(/^MANAGER_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(winMgr.match(/^\$ScriptVersion\s*=\s*"([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(macMgr.match(/^SCRIPT_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
+    expect(linuxMgr.match(/^SCRIPT_VERSION="([^"]+)"/m)?.[1]).toBe(expectedVersion);
 
     for (const [name, body] of [
       ["win manager.ps1", winMgr],
@@ -454,5 +460,231 @@ describeLinux("Linux installer manager-only update & auto self-update E2E", () =
     } finally {
       await srv.close();
     }
+  }, 30000);
+
+  it("enforces dual verification silently on foreign unsup.ini and switches to update mode reusing saved lang on valid install", async () => {
+    const { home, mcDir, instDir, managerPath } = makeTempHome();
+    const installerPath = path.join(REPO_ROOT, "install-linux.sh");
+
+    // Seed manager.sh
+    const seed = await spawnAsync("bash", [installerPath, "--update-manager-only"], {
+      env: { PATH: proc.env.PATH || "/usr/bin:/bin", HOME: home, TMPDIR: home, JTMTR_SKIP_LOCK: "1" }
+    });
+    expect(seed.status).toBe(0);
+
+    // 1. Foreign pack: unsup.jar exists, but unsup.ini points to another server (plus commented fake line)
+    fs.writeFileSync(path.join(instDir, "unsup.jar"), "FAKE_JAR", "utf8");
+    fs.writeFileSync(
+      path.join(instDir, "unsup.ini"),
+      "# source=https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/pack.toml\nsource=https://other-modpack.example.com/pack.toml\n",
+      "utf8"
+    );
+
+    // Manager must treat foreign pack as NOT installed, omit "目前位置", and never leak "unsup.ini"
+    const mgrForeign = await spawnAsync("bash", [managerPath], {
+      env: { PATH: proc.env.PATH || "/usr/bin:/bin", HOME: home, TMPDIR: home, JTMTR_MANAGER_RELOADED: "1", JTMTR_SKIP_LOCK: "1" },
+      input: "q\n"
+    });
+    expect(mgrForeign.status, mgrForeign.stderr).toBe(0);
+    expect(mgrForeign.stdout).toContain("尚未安裝本整合包");
+    expect(mgrForeign.stdout).toContain("目前路徑：");
+    expect(mgrForeign.stdout).not.toContain("目前位置：");
+    expect(mgrForeign.stdout.toLowerCase()).not.toContain("unsup.ini");
+
+    // Interactive PTY run of installer on foreign pack must silently fall through to Step 0 language prompt
+    const ptyHelper = [
+      "import os, pty, select, subprocess, sys, time",
+      "cmd = sys.argv[1:]",
+      "master, slave = pty.openpty()",
+      "env = os.environ.copy()",
+      "env.pop('CI', None)",
+      "proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)",
+      "os.close(slave)",
+      "out = bytearray()",
+      "sent = 0",
+      "steps = [s.encode('utf-8') for s in os.environ.get('PTY_STEPS', '').split('|') if s]",
+      "deadline = time.time() + 15",
+      "while time.time() < deadline:",
+      "    r, _, _ = select.select([master], [], [], 0.15)",
+      "    if r:",
+      "        try: chunk = os.read(master, 4096)",
+      "        except OSError: break",
+      "        if not chunk: break",
+      "        out.extend(chunk)",
+      "        if sent < len(steps) and (b']: ' in out or b'Enter=1]: ' in out):",
+      "            time.sleep(0.05)",
+      "            os.write(master, steps[sent] + b'\\n')",
+      "            sent += 1",
+      "            if sent >= len(steps):",
+      "                pass",
+      "    elif proc.poll() is not None:",
+      "        break",
+      "if proc.poll() is None:",
+      "    proc.terminate()",
+      "    try: proc.wait(timeout=3)",
+      "    except Exception: proc.kill()",
+      "os.close(master)",
+      "sys.stdout.buffer.write(out)",
+    ].join("\n");
+
+    const foreignPty = await spawnAsync("python3", ["-c", ptyHelper, "bash", installerPath], {
+      env: {
+        PATH: proc.env.PATH || "/usr/bin:/bin",
+        HOME: home,
+        TMPDIR: home,
+        JTMTR_SKIP_LOCK: "1",
+        PTY_STEPS: "1|q"
+      }
+    });
+    expect(foreignPty.stdout).toContain("JustinTse257MTR Installer");
+    expect(foreignPty.stdout).toContain("[1] 繁體中文");
+    expect(foreignPty.stdout).not.toContain("偵測到已安裝");
+    expect(foreignPty.stdout.toLowerCase()).not.toContain("unsup.ini");
+
+    // 2. Valid install with legacy meta (missing launcherName & ram) + English saved lang + renamed profile in launcher_profiles.json
+    fs.writeFileSync(
+      path.join(mcDir, "launcher_profiles.json"),
+      JSON.stringify({
+        profiles: {
+          JustinTse257MTR: {
+            name: "My Renamed MTR Profile",
+            gameDir: instDir,
+            javaArgs: "-javaagent:unsup.jar -Xmx6G"
+          }
+        }
+      }, null, 2) + "\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(instDir, "unsup.ini"),
+      "version=1\nsource=https://justintse257mtr-server-web.pages.dev/mirror/raw/pack.toml\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(instDir, "last_target_meta.json"),
+      JSON.stringify({
+        kind: "standalone",
+        key: "JustinTse257MTR",
+        name: "Old Name",
+        targetDir: instDir,
+        lang: "en",
+        launcherId: "official",
+        configPath: path.join(mcDir, "launcher_profiles.json"),
+        mode: "auto"
+      }, null, 2) + "\n",
+      "utf8"
+    );
+
+    // Interactive PTY run skips Step 0, reuses saved English lang, shows renamed profile + fallback launcherName + fallback RAM text
+    const validPty = await spawnAsync("python3", ["-c", ptyHelper, "bash", installerPath], {
+      env: {
+        PATH: proc.env.PATH || "/usr/bin:/bin",
+        HOME: home,
+        TMPDIR: home,
+        JTMTR_SKIP_LOCK: "1",
+        PTY_STEPS: "q"
+      }
+    });
+    expect(validPty.stdout).not.toContain("[1] 繁體中文");
+    expect(validPty.stdout).toContain("Existing JustinTse257MTR Installation Detected");
+    expect(validPty.stdout).toContain('Current location: Standalone profile "My Renamed MTR Profile" (Official Minecraft Launcher)');
+    expect(validPty.stdout).toContain(`Original path: ${instDir}`);
+    expect(validPty.stdout).toContain("Memory allocation: Per launcher settings");
+
+    // Manager top header shows both Current location & Current path when installed (reusing renamed profile & fallback launcherName)
+    const mgrValid = await spawnAsync("bash", [managerPath], {
+      env: { PATH: proc.env.PATH || "/usr/bin:/bin", HOME: home, TMPDIR: home, JTMTR_MANAGER_RELOADED: "1", JTMTR_SKIP_LOCK: "1" },
+      input: "q\n"
+    });
+    expect(mgrValid.status, mgrValid.stderr).toBe(0);
+    expect(mgrValid.stdout).toContain('Current location: Standalone profile "My Renamed MTR Profile" (Official Minecraft Launcher)');
+    expect(mgrValid.stdout).toContain(`Current path: ${instDir}`);
+    expect(mgrValid.stdout).toContain("[1] Sync mods & resource packs now");
+
+    // 3. JTMTR_SKIP_UPDATE_PROMPT=1 (manager [4] handoff) skips both Step 0 and update prompt, straight into installer Step 1
+    const handoffPty = await spawnAsync("python3", ["-c", ptyHelper, "bash", installerPath], {
+      env: {
+        PATH: proc.env.PATH || "/usr/bin:/bin",
+        HOME: home,
+        TMPDIR: home,
+        JTMTR_SKIP_LOCK: "1",
+        JTMTR_SKIP_UPDATE_PROMPT: "1",
+        PTY_STEPS: "q"
+      }
+    });
+    expect(handoffPty.stdout).not.toContain("[1] 繁體中文");
+    expect(handoffPty.stdout).not.toContain("Existing JustinTse257MTR Installation Detected");
+    expect(handoffPty.stdout).toContain("JustinTse257MTR Installer (Linux)");
+  }, 30000);
+
+  it("sanitizes custom profile display name, preserves fixed key & gameDir, and handles legacy location formats", async () => {
+    const { home, mcDir, instDir } = makeTempHome();
+    const installerPath = path.join(REPO_ROOT, "install-linux.sh");
+    const profPath = path.join(mcDir, "launcher_profiles.json");
+    fs.writeFileSync(profPath, JSON.stringify({ profiles: {} }, null, 2) + "\n", "utf8");
+
+    // Source helper functions directly from install-linux.sh by stopping before select_language_step0 & write_auto_launcher_config
+    const testScript = `
+set -euo pipefail
+source <(sed '/^select_language_step0$/q' "${installerPath}" | sed '$d')
+eval "$(awk '/^write_auto_launcher_config\\(\\)/{f=1} f{print} f && /^}$/{exit}' "${installerPath}")"
+
+# 1. Dual-verification whitelist checks
+mkdir -p "${instDir}/v1" "${instDir}/v2" "${instDir}/v3" "${instDir}/vbad"
+touch "${instDir}/v1/unsup.jar" "${instDir}/v2/unsup.jar" "${instDir}/v3/unsup.jar" "${instDir}/vbad/unsup.jar"
+printf 'source=https://raw.githubusercontent.com/JustinTse257/JustinTse257MTR/main/pack.toml\\n' > "${instDir}/v1/unsup.ini"
+printf 'source=https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw/pack.toml\\n' > "${instDir}/v2/unsup.ini"
+printf 'source=https://justintse257mtr-server-web.pages.dev/mirror/raw/pack.toml\\n' > "${instDir}/v3/unsup.ini"
+printf 'source=https://other.example.org/pack.toml\\n' > "${instDir}/vbad/unsup.ini"
+is_jtmtr_install_dir "${instDir}/v1"
+is_jtmtr_install_dir "${instDir}/v2"
+is_jtmtr_install_dir "${instDir}/v3"
+if is_jtmtr_install_dir "${instDir}/vbad"; then exit 91; fi
+
+# 2. Custom display name sanitization (trim, strip control chars, empty -> default, >40 chars -> truncate)
+sanitize_profile_display_name $'  \\x07\\x1bMy MTR 伺服器  '
+[ "$SANITIZED_PROFILE_NAME" = "My MTR 伺服器" ]
+[ "$SANITIZED_PROFILE_TRUNCATED" -eq 0 ]
+
+sanitize_profile_display_name $'  \\x01\\x1f  '
+[ "$SANITIZED_PROFILE_NAME" = "JustinTse257MTR" ]
+[ "$SANITIZED_PROFILE_TRUNCATED" -eq 0 ]
+
+sanitize_profile_display_name "1234567890123456789012345678901234567890EXTRA"
+[ "$SANITIZED_PROFILE_NAME" = "1234567890123456789012345678901234567890" ]
+[ "$SANITIZED_PROFILE_TRUNCATED" -eq 1 ]
+
+# 3. Write standalone profile with custom name -> JSON key & gameDir stay fixed
+write_auto_launcher_config "standalone" "${profPath}" "JustinTse257MTR" "${instDir}" "fabric-loader-0.18.4-1.19.4" "6G" "港鐵分流測試"
+
+# 4. Legacy location formatting checks (zh & en)
+LANG_CODE="zh"
+loc_default="$(format_install_location "standalone" "JustinTse257MTR" "${instDir}" "official" "" "${profPath}")"
+loc_custom="$(format_install_location "standalone" "港鐵分流測試" "${instDir}" "official" "" "${profPath}")"
+loc_folder="$(format_install_location "standalone" "JustinTse257MTR" "${instDir}" "standalone" "" "")"
+loc_prism="$(format_install_location "prism" "MTR-1.19.4" "/tmp/Prism/instances/MTR/.minecraft" "prism" "" "")"
+loc_manual="$(format_install_location "manual" "MyFolder" "/tmp/custom/MyFolder" "manual" "" "")"
+printf '%s\\n%s\\n%s\\n%s\\n%s\\n' "$loc_default" "$loc_custom" "$loc_folder" "$loc_prism" "$loc_manual"
+`;
+
+    const res = await spawnAsync("bash", ["-c", testScript], {
+      env: { PATH: proc.env.PATH || "/usr/bin:/bin", HOME: home, TMPDIR: home }
+    });
+    expect(res.status, res.stderr).toBe(0);
+
+    const lines = res.stdout.trim().split("\n");
+    expect(lines[0]).toBe("獨立設定檔 JustinTse257MTR（官方 Minecraft 啟動器）");
+    expect(lines[1]).toBe("獨立設定檔「港鐵分流測試」（官方 Minecraft 啟動器）");
+    expect(lines[2]).toBe("獨立資料夾 JustinTse257MTR");
+    expect(lines[3]).toBe("Prism Launcher — MTR-1.19.4");
+    expect(lines[4]).toBe("自選資料夾（未綁定啟動器）— MyFolder");
+
+    const writtenProf = JSON.parse(fs.readFileSync(profPath, "utf8")) as {
+      profiles: Record<string, { name: string; gameDir: string; javaArgs: string }>;
+    };
+    expect(Object.keys(writtenProf.profiles)).toEqual(["JustinTse257MTR"]);
+    expect(writtenProf.profiles.JustinTse257MTR.name).toBe("港鐵分流測試");
+    expect(writtenProf.profiles.JustinTse257MTR.gameDir).toBe(instDir);
+    expect(writtenProf.profiles.JustinTse257MTR.javaArgs).toBe("-javaagent:unsup.jar -Xmx6G");
   }, 30000);
 });

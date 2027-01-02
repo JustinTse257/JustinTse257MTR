@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# === JustinTse257MTR macOS Installer (v1.8.0) ===
-# Strictly Bash 3.2 compatible, zero python3 calls (100% JXA osascript -l JavaScript)
-SCRIPT_VERSION="1.8.0"
-MANAGER_VERSION="2026.12.30-1"
+# === JustinTse257MTR macOS Installer (v2027.01.02-1) ===
+# Strictly Bash 3.2 compatible, 100% JXA osascript -l JavaScript
+SCRIPT_VERSION="2027.01.02-1"
+MANAGER_VERSION="2027.01.02-1"
 MIRROR_PRIMARY="${JTMTR_MIRROR_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw}"
 MIRROR_BACKUP="${JTMTR_MIRROR_BACKUP:-https://justintse257mtr-server-web.pages.dev/mirror/raw}"
 REPORT_PRIMARY="${JTMTR_REPORT_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/api/installer-report}"
@@ -13,6 +13,10 @@ REPORT_BACKUP="${JTMTR_REPORT_BACKUP:-https://justintse257mtr-server-web.pages.d
 UPDATE_MANAGER_ONLY=0
 if [ "${JTMTR_UPDATE_MANAGER_ONLY:-0}" = "1" ]; then
   UPDATE_MANAGER_ONLY=1
+fi
+SKIP_UPDATE_PROMPT=0
+if [ "${JTMTR_SKIP_UPDATE_PROMPT:-0}" = "1" ]; then
+  SKIP_UPDATE_PROMPT=1
 fi
 for _arg in "$@"; do
   case "$_arg" in
@@ -75,29 +79,268 @@ read_tty_choice() {
   return 0
 }
 
-# === Step 0: Minimal 4-line Language Selection ===
-LANG_CODE="zh"
-select_language_step0() {
-  if [ "${JTMTR_LANG:-}" = "en" ] || [ "${JTMTR_LANG:-}" = "zh" ]; then
-    LANG_CODE="$JTMTR_LANG"
+# === Dedicated Dual-Verification & Metadata Helpers (100% JXA + POSIX awk) ===
+is_unsup_ini_source_valid() {
+  local ini_path="$1"
+  [ -f "$ini_path" ] || return 1
+  local last_src=""
+  last_src="$(/usr/bin/awk '
+    {
+      line = $0
+      sub(/^\357\273\277/, "", line)
+      gsub(/\r/, "", line)
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "" || line ~ /^[#;]/) next
+      low = tolower(line)
+      if (low ~ /^source[ \t]*=/) {
+        val = line
+        sub(/^[^=]*=/, "", val)
+        sub(/^[ \t]+/, "", val)
+        sub(/[ \t]+$/, "", val)
+        last = tolower(val)
+      }
+    }
+    END { print last }
+  ' "$ini_path" 2>/dev/null || true)"
+  [ -n "$last_src" ] || return 1
+  case "$last_src" in
+    *justintse257/justintse257mtr*|*justintse257mtr-server-web.jt257.is-a.dev*|*justintse257mtr-server-web.pages.dev*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+is_jtmtr_install_dir() {
+  local target_dir="$1"
+  [ -n "$target_dir" ] || return 1
+  [ -f "$target_dir/unsup.jar" ] || return 1
+  is_unsup_ini_source_valid "$target_dir/unsup.ini"
+}
+
+read_meta_field_from_file() {
+  local meta_path="$1" field="$2" default_val="${3:-}"
+  if [ ! -f "$meta_path" ]; then
+    printf '%s' "$default_val"
     return 0
   fi
-  if [ "$UPDATE_MANAGER_ONLY" -eq 1 ]; then
-    if [ -f "$META_FILE" ]; then
-      local saved_lang=""
-      saved_lang="$(/usr/bin/osascript -l JavaScript - "$META_FILE" << 'JXA' 2>/dev/null || true
+  /usr/bin/osascript -l JavaScript - "$meta_path" "$field" "$default_val" << 'JXA' 2>/dev/null || printf '%s' "$default_val"
+ObjC.import("Foundation");
+function run(argv) {
+  var ns = $.NSString.stringWithContentsOfFileEncodingError(String(argv[0]), $.NSUTF8StringEncoding, null);
+  if (!ns) return String(argv[2]);
+  try {
+    var d = JSON.parse(ObjC.unwrap(ns).replace(/^\uFEFF/, ""));
+    if (!d || typeof d !== "object" || Array.isArray(d)) return String(argv[2]);
+    var v = d[String(argv[1])];
+    return (v !== undefined && v !== null) ? String(v) : String(argv[2]);
+  } catch (e) {
+    return String(argv[2]);
+  }
+}
+JXA
+}
+
+VERIFIED_EXISTING_INSTALL=0
+detect_verified_existing_install() {
+  VERIFIED_EXISTING_INSTALL=0
+  [ -f "$META_FILE" ] || return 1
+  local tdir=""
+  tdir="$(read_meta_field_from_file "$META_FILE" "targetDir" "")"
+  tdir="${tdir#"${tdir%%[![:space:]]*}"}"
+  tdir="${tdir%"${tdir##*[![:space:]]}"}"
+  [ -n "$tdir" ] || return 1
+  if is_jtmtr_install_dir "$tdir"; then
+    VERIFIED_EXISTING_INSTALL=1
+    return 0
+  fi
+  return 1
+}
+
+resolve_launcher_display_name() {
+  local lid="$1" kind="$2" saved="$3"
+  local id_low="" k_low=""
+  id_low="$(printf '%s' "$lid" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  if [ -n "$saved" ]; then
+    if [ "$id_low" = "official" ]; then
+      case "$saved" in
+        *"MS Store"*)
+          t "官方 Minecraft 啟動器（標準 / MS Store）" "Official Minecraft Launcher (Standard / MS Store)"
+          ;;
+        *)
+          t "官方 Minecraft 啟動器" "Official Minecraft Launcher"
+          ;;
+      esac
+      return 0
+    fi
+    printf '%s' "$saved"
+    return 0
+  fi
+  local lookup="$id_low"
+  [ -z "$lookup" ] && lookup="$k_low"
+  case "$lookup" in
+    official)   t "官方 Minecraft 啟動器" "Official Minecraft Launcher" ;;
+    prism)      printf '%s' "Prism Launcher" ;;
+    multimc)    printf '%s' "MultiMC" ;;
+    polymc)     printf '%s' "PolyMC" ;;
+    freesm)     printf '%s' "Freesm Launcher" ;;
+    elyprism)   printf '%s' "ElyPrismLauncher" ;;
+    ultimmc)    printf '%s' "UltimMC" ;;
+    sklauncher) printf '%s' "SKlauncher" ;;
+    tlauncher)  printf '%s' "TLauncher" ;;
+    modrinth)   printf '%s' "Modrinth App" ;;
+    curseforge) printf '%s' "CurseForge App" ;;
+    atlauncher) printf '%s' "ATLauncher" ;;
+    gdlauncher) printf '%s' "GDLauncher" ;;
+    xmcl)       printf '%s' "XMCL" ;;
+    pollymc)    printf '%s' "PollyMC" ;;
+    fjord)      printf '%s' "Fjord Launcher" ;;
+    standalone) t "獨立資料夾" "Standalone folder" ;;
+    manual)     t "自選資料夾" "Custom folder" ;;
+    *)          printf '%s' "$lookup" ;;
+  esac
+}
+
+format_install_location() {
+  local kind="$1" name="$2" tdir="$3" lid="$4" lname="$5" cfg="$6"
+  local k_low="" id_low="" trimmed_dir="" folder_name="" disp_name=""
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  id_low="$(printf '%s' "$lid" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  trimmed_dir="${tdir%/}"
+  folder_name="${trimmed_dir##*/}"
+  [ -z "$folder_name" ] && folder_name="$tdir"
+  if [ -n "$name" ]; then
+    disp_name="$name"
+  elif [ "$k_low" = "standalone" ]; then
+    disp_name="JustinTse257MTR"
+  else
+    disp_name="$folder_name"
+  fi
+
+  if [ "$k_low" = "manual" ]; then
+    local flabel="$folder_name"
+    [ -z "$flabel" ] && flabel="$disp_name"
+    t "自選資料夾（未綁定啟動器）— ${flabel}" "Custom folder (no launcher bound) — ${flabel}"
+    return 0
+  fi
+  if [ "$k_low" = "standalone" ]; then
+    if [ "$id_low" = "standalone" ] || [ -z "$cfg" ]; then
+      t "獨立資料夾 ${disp_name}" "Standalone folder ${disp_name}"
+      return 0
+    fi
+    local ldisp=""
+    ldisp="$(resolve_launcher_display_name "$lid" "$kind" "$lname")"
+    if [ -z "$ldisp" ]; then
+      t "獨立資料夾 ${disp_name}" "Standalone folder ${disp_name}"
+      return 0
+    fi
+    if [ "$disp_name" = "JustinTse257MTR" ]; then
+      t "獨立設定檔 JustinTse257MTR（${ldisp}）" "Standalone profile JustinTse257MTR (${ldisp})"
+    else
+      t "獨立設定檔「${disp_name}」（${ldisp}）" "Standalone profile \"${disp_name}\" (${ldisp})"
+    fi
+    return 0
+  fi
+  local ldisp2=""
+  ldisp2="$(resolve_launcher_display_name "$lid" "$kind" "$lname")"
+  if [ -n "$ldisp2" ]; then
+    printf '%s — %s' "$ldisp2" "$disp_name"
+  else
+    printf '%s' "$disp_name"
+  fi
+}
+
+read_live_profile_name() {
+  local kind="$1" key="$2" cfg="$3"
+  local k_low=""
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  case "$k_low" in
+    standalone|official|sklauncher|tlauncher)
+      [ -n "$cfg" ] && [ -f "$cfg" ] || return 0
+      local pkey="$key"
+      [ -z "$pkey" ] && [ "$k_low" = "standalone" ] && pkey="JustinTse257MTR"
+      [ -n "$pkey" ] || return 0
+      /usr/bin/osascript -l JavaScript - "$cfg" "$pkey" << 'JXA' 2>/dev/null || true
 ObjC.import("Foundation");
 function run(argv) {
   var ns = $.NSString.stringWithContentsOfFileEncodingError(String(argv[0]), $.NSUTF8StringEncoding, null);
   if (!ns) return "";
   try {
     var d = JSON.parse(ObjC.unwrap(ns).replace(/^\uFEFF/, ""));
-    return d && d.lang ? String(d.lang) : "";
-  } catch (e) { return ""; }
+    if (d && d.profiles && d.profiles[String(argv[1])] && d.profiles[String(argv[1])].name) {
+      return String(d.profiles[String(argv[1])].name).trim();
+    }
+  } catch (e) {}
+  return "";
+}
+JXA
+      ;;
+    prism|multimc|polymc|freesm|elyprism|ultimmc)
+      [ -n "$key" ] && [ -f "$key/instance.cfg" ] || return 0
+      /usr/bin/awk -F'=' '/^name=/{val=$0; sub(/^name=/,"",val); gsub(/\r/,"",val); sub(/^[ \t]+/,"",val); sub(/[ \t]+$/,"",val); if (val != "") { print val; exit }}' "$key/instance.cfg" 2>/dev/null || true
+      ;;
+  esac
+}
+
+SANITIZED_PROFILE_NAME="JustinTse257MTR"
+SANITIZED_PROFILE_TRUNCATED=0
+sanitize_profile_display_name() {
+  local raw="$1"
+  local res=""
+  res="$(/usr/bin/osascript -l JavaScript - "$raw" << 'JXA' 2>/dev/null || true
+function run(argv) {
+  var s = String(argv[0] || "").replace(/[\u0000-\u001F\u007F-\u009F]/g, "").trim();
+  if (!s) return "0\tJustinTse257MTR";
+  var trunc = 0;
+  if (s.length > 40) {
+    s = s.slice(0, 40).replace(/\s+$/, "");
+    trunc = 1;
+  }
+  if (!s) return "0\tJustinTse257MTR";
+  return trunc + "\t" + s;
 }
 JXA
 )"
-      if [ "$saved_lang" = "en" ]; then
+  if [ -n "$res" ]; then
+    SANITIZED_PROFILE_TRUNCATED="${res%%$'\t'*}"
+    SANITIZED_PROFILE_NAME="${res#*$'\t'}"
+    if [ -z "$SANITIZED_PROFILE_NAME" ]; then
+      SANITIZED_PROFILE_NAME="JustinTse257MTR"
+      SANITIZED_PROFILE_TRUNCATED=0
+    fi
+  else
+    SANITIZED_PROFILE_NAME="JustinTse257MTR"
+    SANITIZED_PROFILE_TRUNCATED=0
+  fi
+}
+
+# === Step 0: Minimal 4-line Language Selection ===
+LANG_CODE="zh"
+select_language_step0() {
+  if [ "$UPDATE_MANAGER_ONLY" -ne 1 ] && [ "$SKIP_UPDATE_PROMPT" -ne 1 ] && is_interactive; then
+    detect_verified_existing_install || true
+  fi
+  if [ "${JTMTR_LANG:-}" = "en" ] || [ "${JTMTR_LANG:-}" = "zh" ]; then
+    LANG_CODE="$JTMTR_LANG"
+    return 0
+  fi
+  if [ "$VERIFIED_EXISTING_INSTALL" -eq 1 ]; then
+    local saved_lang=""
+    saved_lang="$(read_meta_field_from_file "$META_FILE" "lang" "zh")"
+    if [ "$saved_lang" = "en" ]; then
+      LANG_CODE="en"
+    else
+      LANG_CODE="zh"
+    fi
+    return 0
+  fi
+  if [ "$UPDATE_MANAGER_ONLY" -eq 1 ] || [ "$SKIP_UPDATE_PROMPT" -eq 1 ]; then
+    if [ -f "$META_FILE" ]; then
+      local saved_lang2=""
+      saved_lang2="$(read_meta_field_from_file "$META_FILE" "lang" "zh")"
+      if [ "$saved_lang2" = "en" ]; then
         LANG_CODE="en"
         return 0
       fi
@@ -1390,13 +1633,22 @@ prompt_two_page_selection() {
           ;;
         ""|0)
           if [ "$lcc" = "1" ]; then
+            echo "$(t '  ℹ️  僅更改啟動器顯示名稱，檔案仍存放於 instances/JustinTse257MTR（啟動器內按資料夾圖示即可直達）' '  ℹ️  Only changes the display name in your launcher; files stay in instances/JustinTse257MTR (click the folder icon in your launcher to open it).')"
+            local raw_name=""
+            if read_tty_choice "$(t '自訂設定檔顯示名稱（選填，直接按 Enter 預設 JustinTse257MTR，上限 40 字）: ' 'Custom profile display name (optional, press Enter for JustinTse257MTR, max 40 chars): ')"; then
+              raw_name="$TTY_CHOICE"
+            fi
+            sanitize_profile_display_name "$raw_name"
+            if [ "$SANITIZED_PROFILE_TRUNCATED" -eq 1 ]; then
+              echo "$(t "ℹ️  顯示名稱超過 40 字，已自動截斷為：${SANITIZED_PROFILE_NAME}" "ℹ️  Display name exceeded 40 characters and was truncated to: ${SANITIZED_PROFILE_NAME}")"
+            fi
             SEL_LAUNCHER_ID="$lid"
             SEL_LAUNCHER_NAME="$lname"
             SEL_MODE="$lmode"
             SEL_CFG_PATH="$lcfg"
             SEL_KIND="standalone"
             SEL_KEY="JustinTse257MTR"
-            SEL_NAME="JustinTse257MTR"
+            SEL_NAME="$SANITIZED_PROFILE_NAME"
             SEL_DIR="$INST_DIR"
             return 0
           fi
@@ -1686,7 +1938,7 @@ inherit_user_configs() {
 
 # === Auto-Write with .bak + Structure Verification + Auto-Fallback (100% JXA) ===
 write_auto_launcher_config() {
-  local kind="$1" cfg_path="$2" sel_key="$3" inst_dir="$4" fabric_ver="$5" ram_val="$6"
+  local kind="$1" cfg_path="$2" sel_key="$3" inst_dir="$4" fabric_ver="$5" ram_val="$6" profile_name="${7:-JustinTse257MTR}"
 
   if [ "$kind" = "standalone" ] || [ "$kind" = "official" ] || [ "$kind" = "sklauncher" ] || [ "$kind" = "tlauncher" ]; then
     [ -f "$cfg_path" ] || return 1
@@ -1696,7 +1948,7 @@ write_auto_launcher_config() {
     local tmp_prof="${cfg_path}.tmp.$$"
 
     local jxa_res=""
-    jxa_res="$(/usr/bin/osascript -l JavaScript - "$kind" "$cfg_path" "$tmp_prof" "$sel_key" "$inst_dir" "$fabric_ver" "$ram_val" << 'JXA' 2>/dev/null || true
+    jxa_res="$(/usr/bin/osascript -l JavaScript - "$kind" "$cfg_path" "$tmp_prof" "$sel_key" "$inst_dir" "$fabric_ver" "$ram_val" "$profile_name" << 'JXA' 2>/dev/null || true
 ObjC.import("Foundation");
 
 function run(argv) {
@@ -1707,6 +1959,7 @@ function run(argv) {
   var instDir = String(argv[4]);
   var fabricVer = String(argv[5]);
   var ramVal = String(argv[6]);
+  var profName = String(argv[7] || "JustinTse257MTR").trim() || "JustinTse257MTR";
 
   function readText(p) {
     var ns = $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null);
@@ -1744,7 +1997,7 @@ function run(argv) {
       var existing = data.profiles["JustinTse257MTR"];
       var created = (existing && existing.created) ? existing.created : now;
       data.profiles["JustinTse257MTR"] = {
-        name: "JustinTse257MTR",
+        name: profName,
         type: "custom",
         created: created,
         lastUsed: now,
@@ -1850,8 +2103,254 @@ JXA
   return 1
 }
 
+write_command_shortcut() {
+  local dest="$1"
+  cat << 'CMD_EOF' > "$dest"
+#!/bin/bash
+exec /bin/bash "$HOME/Library/Application Support/minecraft/instances/JustinTse257MTR/manager.sh"
+CMD_EOF
+  chmod +x "$dest"
+  /usr/bin/xattr -d com.apple.quarantine "$dest" 2>/dev/null || true
+}
+
+save_meta_jxa() {
+  local meta_path="$1" kind="$2" key="$3" name="$4" tdir="$5" ram="$6" lang="$7" lid="$8" lname="$9" cfg="${10}" shortcut="${11}" mode="${12}" ver="${13}"
+  /usr/bin/osascript -l JavaScript - "$meta_path" "$kind" "$key" "$name" "$tdir" "$ram" "$lang" "$lid" "$lname" "$cfg" "$shortcut" "$mode" "$ver" << 'JXA' >/dev/null
+ObjC.import("Foundation");
+function run(argv) {
+  var obj = {
+    kind: String(argv[1]),
+    key: String(argv[2]),
+    name: String(argv[3]),
+    targetDir: String(argv[4]),
+    ram: String(argv[5]),
+    lang: String(argv[6]),
+    launcherId: String(argv[7]),
+    launcherName: String(argv[8]),
+    configPath: String(argv[9]),
+    desktopShortcutPath: String(argv[10]),
+    mode: String(argv[11]),
+    scriptVersion: String(argv[12])
+  };
+  var ns = $.NSString.alloc.initWithUTF8String(JSON.stringify(obj, null, 2) + "\n");
+  ns.writeToFileAtomicallyEncodingError(String(argv[0]), true, $.NSUTF8StringEncoding, null);
+  return "OK";
+}
+JXA
+}
+
+DST_REAL=""
+install_unsup_core() {
+  local target_dir="$1" launcher_id="$2"
+  mkdir -p "$INST_DIR"
+  resolve_pack_url
+
+  echo ""
+  echo "$(t '正在查詢並下載最新自動更新元件...' 'Fetching and verifying latest auto-updater...')"
+  local unsup_json=""
+  unsup_json="$(/usr/bin/curl -fsSL --max-time 20 -H "User-Agent: JustinTse257MTR-Installer/${SCRIPT_VERSION}" "https://api.modrinth.com/v2/project/unsup/version" || true)"
+  if [ -z "$unsup_json" ]; then
+    echo "$(t '❌ 無法連線取得自動更新元件資訊，請檢查網路連線後重試。' '❌ Failed to fetch auto-updater metadata. Please check your internet connection.')"
+    offer_anonymous_report "download_unsup_meta" "MODRINTH_API_FAILED" "Empty response from Modrinth version API" "$launcher_id"
+    exit 1
+  fi
+
+  local tmp_unsup_json=""
+  tmp_unsup_json="$(/usr/bin/mktemp)"
+  printf '%s' "$unsup_json" > "$tmp_unsup_json"
+  local unsup_meta=""
+  unsup_meta="$(/usr/bin/osascript -l JavaScript - "$tmp_unsup_json" << 'JXA' 2>/dev/null || true
+ObjC.import("Foundation");
+function run(argv) {
+  var ns = $.NSString.stringWithContentsOfFileEncodingError(String(argv[0]), $.NSUTF8StringEncoding, null);
+  if (!ns) return "";
+  var raw = ObjC.unwrap(ns).replace(/^\uFEFF/, "");
+  var out = "";
+  try {
+    var versions = JSON.parse(raw);
+    for (var i = 0; i < versions.length && !out; i++) {
+      var files = versions[i].files || [];
+      var chosen = null;
+      for (var j = 0; j < files.length; j++) {
+        if (files[j].primary && /\.jar$/.test(String(files[j].url || ""))) { chosen = files[j]; break; }
+      }
+      if (!chosen) {
+        for (var j = 0; j < files.length; j++) {
+          if (/\.jar$/.test(String(files[j].url || ""))) { chosen = files[j]; break; }
+        }
+      }
+      if (chosen) {
+        var u = String(chosen.url || "");
+        var h = (chosen.hashes && chosen.hashes.sha512) ? String(chosen.hashes.sha512) : "";
+        out = u + "\t" + h;
+      }
+    }
+  } catch (e) { out = ""; }
+  return out;
+}
+JXA
+)"
+  rm -f "$tmp_unsup_json"
+
+  local unsup_url="${unsup_meta%%$'\t'*}"
+  local unsup_sha512="${unsup_meta#*$'\t'}"
+  [ "$unsup_url" = "$unsup_sha512" ] && unsup_sha512=""
+
+  if [[ "$unsup_url" != https://cdn.modrinth.com/* ]] || [[ ! "$unsup_sha512" =~ ^[0-9a-fA-F]{128}$ ]]; then
+    echo "$(t '❌ 自動更新元件來源或雜湊值驗證未通過，已中止安裝以策安全。' '❌ Auto-updater source or SHA-512 metadata check failed. Installation aborted for safety.')"
+    offer_anonymous_report "verify_unsup_meta" "UNSUP_META_INVALID" "Invalid download origin or missing sha512" "$launcher_id"
+    exit 1
+  fi
+
+  local tmp_jar="$INST_DIR/.unsup.jar.tmp.$$"
+  if ! /usr/bin/curl -fsSL --max-time 60 -H "User-Agent: JustinTse257MTR-Installer/${SCRIPT_VERSION}" "$unsup_url" -o "$tmp_jar" || [ ! -s "$tmp_jar" ]; then
+    rm -f "$tmp_jar"
+    echo "$(t '❌ 下載 unsup.jar 失敗，請稍後重試。' '❌ Failed to download unsup.jar. Please try again later.')"
+    offer_anonymous_report "download_unsup_jar" "UNSUP_DOWNLOAD_FAILED" "Failed downloading unsup.jar" "$launcher_id"
+    exit 1
+  fi
+
+  local actual_sha512="" expected_sha512=""
+  actual_sha512="$(/usr/bin/shasum -a 512 "$tmp_jar" | /usr/bin/awk '{print tolower($1)}')"
+  expected_sha512="$(printf '%s' "$unsup_sha512" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  if [ -z "$actual_sha512" ] || [ "$actual_sha512" != "$expected_sha512" ]; then
+    rm -f "$tmp_jar"
+    echo "$(t '❌ unsup.jar SHA-512 雜湊值不符，檔案已刪除並中止安裝。' '❌ unsup.jar SHA-512 mismatch. Temp file deleted and installation aborted.')"
+    offer_anonymous_report "verify_unsup_sha512" "SHA512_MISMATCH" "Downloaded unsup.jar failed SHA-512 verification" "$launcher_id"
+    exit 1
+  fi
+  mv -f "$tmp_jar" "$INST_DIR/unsup.jar"
+
+  cat << EOF > "$INST_DIR/unsup.ini"
+version=1
+source_format=packwiz
+source=${PACK_URL}
+preset=minecraft
+behavior=auto
+flavor_dialog_geom=${FLAVOR_DIALOG_GEOM}
+EOF
+  echo "$(t "✅ 已通過安全驗證並寫入自動更新元件（視窗尺寸 ${FLAVOR_DIALOG_GEOM}）" "✅ Verified and installed auto-updater (dialog size ${FLAVOR_DIALOG_GEOM})")"
+
+  mkdir -p "$target_dir"
+  local src_real=""
+  src_real="$(cd "$INST_DIR" && pwd -P)"
+  DST_REAL="$(cd "$target_dir" && pwd -P)"
+  if [ "$src_real" != "$DST_REAL" ]; then
+    cp -f "$src_real/unsup.jar" "$DST_REAL/unsup.jar"
+    cp -f "$src_real/unsup.ini" "$DST_REAL/unsup.ini"
+  fi
+}
+
 # === Main Flow ===
+QUICK_UPDATE_MODE=0
+QUICK_UPDATE_LOCATION=""
+QUICK_UPDATE_RAM_LABEL=""
+QUICK_UPDATE_DST=""
+SHORTCUT_PATH=""
+TCC_FALLBACK=0
+FABRIC_WARN=""
+SELECTED_RAM=""
+
 if [ "$UPDATE_MANAGER_ONLY" -ne 1 ]; then
+if [ "$VERIFIED_EXISTING_INSTALL" -eq 1 ]; then
+  EX_KIND="$(read_meta_field_from_file "$META_FILE" "kind" "")"
+  EX_KEY="$(read_meta_field_from_file "$META_FILE" "key" "")"
+  EX_NAME="$(read_meta_field_from_file "$META_FILE" "name" "")"
+  EX_TARGET_DIR="$(read_meta_field_from_file "$META_FILE" "targetDir" "")"
+  EX_RAM="$(read_meta_field_from_file "$META_FILE" "ram" "")"
+  EX_LAUNCHER_ID="$(read_meta_field_from_file "$META_FILE" "launcherId" "")"
+  EX_LAUNCHER_NAME="$(read_meta_field_from_file "$META_FILE" "launcherName" "")"
+  EX_CFG_PATH="$(read_meta_field_from_file "$META_FILE" "configPath" "")"
+  EX_SHORTCUT="$(read_meta_field_from_file "$META_FILE" "desktopShortcutPath" "")"
+  EX_MODE="$(read_meta_field_from_file "$META_FILE" "mode" "auto")"
+  [ -z "$EX_MODE" ] && EX_MODE="auto"
+
+  LIVE_NAME="$(read_live_profile_name "$EX_KIND" "$EX_KEY" "$EX_CFG_PATH")"
+  [ -n "$LIVE_NAME" ] && EX_NAME="$LIVE_NAME"
+  RESOLVED_LNAME="$(resolve_launcher_display_name "$EX_LAUNCHER_ID" "$EX_KIND" "$EX_LAUNCHER_NAME")"
+  EX_LOCATION="$(format_install_location "$EX_KIND" "$EX_NAME" "$EX_TARGET_DIR" "$EX_LAUNCHER_ID" "$RESOLVED_LNAME" "$EX_CFG_PATH")"
+  if [ -n "$EX_RAM" ]; then
+    EX_RAM_DISP="-Xmx${EX_RAM}"
+  else
+    EX_RAM_DISP="$(t '依啟動器設定' 'Per launcher settings')"
+  fi
+
+  echo ""
+  echo "$(t '=== 偵測到已安裝 JustinTse257MTR ===' '=== Existing JustinTse257MTR Installation Detected ===')"
+  echo "$(t "目前位置：${EX_LOCATION}" "Current location: ${EX_LOCATION}")"
+  echo "$(t "原本路徑：${EX_TARGET_DIR}" "Original path: ${EX_TARGET_DIR}")"
+  echo "$(t "記憶體配置：${EX_RAM_DISP}" "Memory allocation: ${EX_RAM_DISP}")"
+  echo ""
+  echo "  [1] $(t '立即更新此安裝（更新自動更新元件、桌面管理器並同步最新模組與資源包，Enter 預設）' 'Update this installation now (refresh auto-updater, Desktop Manager & sync mods/packs, Enter default)')"
+  echo "  [2] $(t '重新安裝或切換至其他啟動器／資料夾' 'Reinstall or switch to another launcher / folder')"
+  echo "  [q] $(t '離開' 'Quit')"
+  echo ""
+
+  while true; do
+    if ! read_tty_choice "$(t '請選擇操作 [1/2/q，Enter 預設 1]: ' 'Choose action [1/2/q, Enter=1]: ')"; then
+      echo "$(t 'ℹ️  已安全離開。' 'ℹ️  Exited safely.')"
+      exit 0
+    fi
+    case "$TTY_CHOICE" in
+      q|Q)
+        echo "$(t 'ℹ️  已安全離開。' 'ℹ️  Exited safely.')"
+        exit 0
+        ;;
+      ""|1)
+        QUICK_UPDATE_MODE=1
+        break
+        ;;
+      2)
+        break
+        ;;
+      *)
+        echo "$(t "⚠️  輸入無效「${TTY_CHOICE}」，請重試。" "⚠️  Invalid choice '${TTY_CHOICE}'. Please try again.")"
+        ;;
+    esac
+  done
+
+  if [ "$QUICK_UPDATE_MODE" -eq 1 ]; then
+    check_running_launchers
+    detect_flavor_dialog_geom
+
+    # Re-read launcher profile name read-only in case user renamed it before closing launcher
+    LIVE_NAME2="$(read_live_profile_name "$EX_KIND" "$EX_KEY" "$EX_CFG_PATH")"
+    [ -n "$LIVE_NAME2" ] && EX_NAME="$LIVE_NAME2"
+
+    install_unsup_core "$EX_TARGET_DIR" "$EX_LAUNCHER_ID"
+    check_duplicate_mod_ids "$DST_REAL"
+    if [ "$EX_MODE" = "universal" ]; then
+      export_bootstrap_mrpack "$DST_REAL"
+    fi
+
+    if [ "$LANG_CODE" = "en" ]; then
+      SHORTCUT_BASENAME="JustinTse257MTR Manager.command"
+    else
+      SHORTCUT_BASENAME="JustinTse257MTR 管理器.command"
+    fi
+    DESKTOP_DIR="$HOME/Desktop"
+    if [ -n "$EX_SHORTCUT" ] && [ -f "$EX_SHORTCUT" ]; then
+      SHORTCUT_PATH="$EX_SHORTCUT"
+      write_command_shortcut "$SHORTCUT_PATH"
+    elif [ "${JTMTR_TEST_FORCE_TCC_DENY:-0}" != "1" ] && mkdir -p "$DESKTOP_DIR" 2>/dev/null && ( : > "$DESKTOP_DIR/.jtmtr_write_test.$$" ) 2>/dev/null; then
+      rm -f "$DESKTOP_DIR/.jtmtr_write_test.$$" 2>/dev/null || true
+      SHORTCUT_PATH="$DESKTOP_DIR/$SHORTCUT_BASENAME"
+      write_command_shortcut "$SHORTCUT_PATH"
+    else
+      TCC_FALLBACK=1
+      SHORTCUT_PATH="$HOME/$SHORTCUT_BASENAME"
+      write_command_shortcut "$SHORTCUT_PATH"
+    fi
+
+    printf '%s\n' "$DST_REAL" > "$STATE_FILE"
+    save_meta_jxa "$META_FILE" "$EX_KIND" "$EX_KEY" "$EX_NAME" "$DST_REAL" "$EX_RAM" "$LANG_CODE" "$EX_LAUNCHER_ID" "$RESOLVED_LNAME" "$EX_CFG_PATH" "$SHORTCUT_PATH" "$EX_MODE" "$SCRIPT_VERSION"
+    QUICK_UPDATE_LOCATION="$(format_install_location "$EX_KIND" "$EX_NAME" "$DST_REAL" "$EX_LAUNCHER_ID" "$RESOLVED_LNAME" "$EX_CFG_PATH")"
+    QUICK_UPDATE_RAM_LABEL="$EX_RAM_DISP"
+    QUICK_UPDATE_DST="$DST_REAL"
+  fi
+fi
+
+if [ "$QUICK_UPDATE_MODE" -ne 1 ]; then
 check_running_launchers
 detect_hardware_specs
 detect_flavor_dialog_geom
@@ -1904,98 +2403,7 @@ if [ "$RRC" -eq 2 ]; then
 fi
 
 # === Confirmed: Resolve Mirror, Download & Verify unsup.jar (Modrinth CDN + SHA-512) ===
-mkdir -p "$INST_DIR"
-resolve_pack_url
-
-echo ""
-echo "$(t '正在查詢並下載最新自動更新元件...' 'Fetching and verifying latest auto-updater...')"
-UNSUP_JSON="$(/usr/bin/curl -fsSL --max-time 20 -H "User-Agent: JustinTse257MTR-Installer/${SCRIPT_VERSION}" "https://api.modrinth.com/v2/project/unsup/version" || true)"
-if [ -z "$UNSUP_JSON" ]; then
-  echo "$(t '❌ 無法連線取得自動更新元件資訊，請檢查網路連線後重試。' '❌ Failed to fetch auto-updater metadata. Please check your internet connection.')"
-  offer_anonymous_report "download_unsup_meta" "MODRINTH_API_FAILED" "Empty response from Modrinth version API" "$SEL_LAUNCHER_ID"
-  exit 1
-fi
-
-TMP_UNSUP_JSON="$(/usr/bin/mktemp)"
-printf '%s' "$UNSUP_JSON" > "$TMP_UNSUP_JSON"
-UNSUP_META="$(/usr/bin/osascript -l JavaScript - "$TMP_UNSUP_JSON" << 'JXA' 2>/dev/null || true
-ObjC.import("Foundation");
-function run(argv) {
-  var ns = $.NSString.stringWithContentsOfFileEncodingError(String(argv[0]), $.NSUTF8StringEncoding, null);
-  if (!ns) return "";
-  var raw = ObjC.unwrap(ns).replace(/^\uFEFF/, "");
-  var out = "";
-  try {
-    var versions = JSON.parse(raw);
-    for (var i = 0; i < versions.length && !out; i++) {
-      var files = versions[i].files || [];
-      var chosen = null;
-      for (var j = 0; j < files.length; j++) {
-        if (files[j].primary && /\.jar$/.test(String(files[j].url || ""))) { chosen = files[j]; break; }
-      }
-      if (!chosen) {
-        for (var j = 0; j < files.length; j++) {
-          if (/\.jar$/.test(String(files[j].url || ""))) { chosen = files[j]; break; }
-        }
-      }
-      if (chosen) {
-        var u = String(chosen.url || "");
-        var h = (chosen.hashes && chosen.hashes.sha512) ? String(chosen.hashes.sha512) : "";
-        out = u + "\t" + h;
-      }
-    }
-  } catch (e) { out = ""; }
-  return out;
-}
-JXA
-)"
-rm -f "$TMP_UNSUP_JSON"
-
-UNSUP_URL="${UNSUP_META%%$'\t'*}"
-UNSUP_SHA512="${UNSUP_META#*$'\t'}"
-[ "$UNSUP_URL" = "$UNSUP_SHA512" ] && UNSUP_SHA512=""
-
-if [[ "$UNSUP_URL" != https://cdn.modrinth.com/* ]] || [[ ! "$UNSUP_SHA512" =~ ^[0-9a-fA-F]{128}$ ]]; then
-  echo "$(t '❌ 自動更新元件來源或雜湊值驗證未通過，已中止安裝以策安全。' '❌ Auto-updater source or SHA-512 metadata check failed. Installation aborted for safety.')"
-  offer_anonymous_report "verify_unsup_meta" "UNSUP_META_INVALID" "Invalid download origin or missing sha512" "$SEL_LAUNCHER_ID"
-  exit 1
-fi
-
-TMP_JAR="$INST_DIR/.unsup.jar.tmp.$$"
-if ! /usr/bin/curl -fsSL --max-time 60 -H "User-Agent: JustinTse257MTR-Installer/${SCRIPT_VERSION}" "$UNSUP_URL" -o "$TMP_JAR" || [ ! -s "$TMP_JAR" ]; then
-  rm -f "$TMP_JAR"
-  echo "$(t '❌ 下載 unsup.jar 失敗，請稍後重試。' '❌ Failed to download unsup.jar. Please try again later.')"
-  offer_anonymous_report "download_unsup_jar" "UNSUP_DOWNLOAD_FAILED" "Failed downloading unsup.jar" "$SEL_LAUNCHER_ID"
-  exit 1
-fi
-
-ACTUAL_SHA512="$(/usr/bin/shasum -a 512 "$TMP_JAR" | /usr/bin/awk '{print tolower($1)}')"
-EXPECTED_SHA512="$(printf '%s' "$UNSUP_SHA512" | /usr/bin/tr '[:upper:]' '[:lower:]')"
-if [ -z "$ACTUAL_SHA512" ] || [ "$ACTUAL_SHA512" != "$EXPECTED_SHA512" ]; then
-  rm -f "$TMP_JAR"
-  echo "$(t '❌ unsup.jar SHA-512 雜湊值不符，檔案已刪除並中止安裝。' '❌ unsup.jar SHA-512 mismatch. Temp file deleted and installation aborted.')"
-  offer_anonymous_report "verify_unsup_sha512" "SHA512_MISMATCH" "Downloaded unsup.jar failed SHA-512 verification" "$SEL_LAUNCHER_ID"
-  exit 1
-fi
-mv -f "$TMP_JAR" "$INST_DIR/unsup.jar"
-
-cat << EOF > "$INST_DIR/unsup.ini"
-version=1
-source_format=packwiz
-source=${PACK_URL}
-preset=minecraft
-behavior=auto
-flavor_dialog_geom=${FLAVOR_DIALOG_GEOM}
-EOF
-echo "$(t "✅ 已通過安全驗證並寫入 unsup.jar 與 unsup.ini（視窗尺寸 ${FLAVOR_DIALOG_GEOM}）" "✅ Verified and installed unsup.jar & unsup.ini (dialog size ${FLAVOR_DIALOG_GEOM})")"
-
-mkdir -p "$SEL_DIR"
-SRC_REAL="$(cd "$INST_DIR" && pwd -P)"
-DST_REAL="$(cd "$SEL_DIR" && pwd -P)"
-if [ "$SRC_REAL" != "$DST_REAL" ]; then
-  cp -f "$SRC_REAL/unsup.jar" "$DST_REAL/unsup.jar"
-  cp -f "$SRC_REAL/unsup.ini" "$DST_REAL/unsup.ini"
-fi
+install_unsup_core "$SEL_DIR" "$SEL_LAUNCHER_ID"
 
 EFFECTIVE_MODE="$SEL_MODE"
 if [ "$SEL_KIND" = "standalone" ]; then
@@ -2006,9 +2414,9 @@ if [ "$SEL_MODE" = "auto" ]; then
   if [ "$SEL_KIND" = "standalone" ] && [ ! -f "$SEL_CFG_PATH" ]; then
     echo "$(t "ℹ️  未找到既有啟動器設定檔，已配置獨立資料夾：${DST_REAL}" "ℹ️  No existing launcher profile file found; configured standalone folder: ${DST_REAL}")"
     EFFECTIVE_MODE="universal"
-  elif write_auto_launcher_config "$SEL_KIND" "$SEL_CFG_PATH" "$SEL_KEY" "$INST_DIR" "$FABRIC_VER" "$SELECTED_RAM"; then
+  elif write_auto_launcher_config "$SEL_KIND" "$SEL_CFG_PATH" "$SEL_KEY" "$INST_DIR" "$FABRIC_VER" "$SELECTED_RAM" "$SEL_NAME"; then
     if [ "$SEL_KIND" = "standalone" ]; then
-      echo "$(t "✅ 已新增／更新獨立設定檔 JustinTse257MTR（${FABRIC_VER}，-Xmx${SELECTED_RAM}）" "✅ Created/updated isolated profile JustinTse257MTR (${FABRIC_VER}, -Xmx${SELECTED_RAM})")"
+      echo "$(t "✅ 已新增／更新獨立設定檔「${SEL_NAME}」（${FABRIC_VER}，-Xmx${SELECTED_RAM}）" "✅ Created/updated isolated profile \"${SEL_NAME}\" (${FABRIC_VER}, -Xmx${SELECTED_RAM})")"
     else
       echo "$(t "✅ 已自動更新 ${SEL_LAUNCHER_NAME} 設定檔「${SEL_NAME}」（-javaagent:unsup.jar -Xmx${SELECTED_RAM}）" "✅ Updated ${SEL_LAUNCHER_NAME} profile '${SEL_NAME}' (-javaagent:unsup.jar -Xmx${SELECTED_RAM})")"
     fi
@@ -2076,16 +2484,6 @@ DESKTOP_DIR="$HOME/Desktop"
 SHORTCUT_PATH=""
 TCC_FALLBACK=0
 
-write_command_shortcut() {
-  local dest="$1"
-  cat << 'CMD_EOF' > "$dest"
-#!/bin/bash
-exec /bin/bash "$HOME/Library/Application Support/minecraft/instances/JustinTse257MTR/manager.sh"
-CMD_EOF
-  chmod +x "$dest"
-  /usr/bin/xattr -d com.apple.quarantine "$dest" 2>/dev/null || true
-}
-
 if [ "${JTMTR_TEST_FORCE_TCC_DENY:-0}" != "1" ] && mkdir -p "$DESKTOP_DIR" 2>/dev/null && ( : > "$DESKTOP_DIR/.jtmtr_write_test.$$" ) 2>/dev/null; then
   rm -f "$DESKTOP_DIR/.jtmtr_write_test.$$" 2>/dev/null || true
   rm -f "$DESKTOP_DIR/$OTHER_SHORTCUT_BASENAME" 2>/dev/null || true
@@ -2101,27 +2499,8 @@ fi
 
 # Save state & metadata (100% JXA)
 printf '%s\n' "$DST_REAL" > "$STATE_FILE"
-/usr/bin/osascript -l JavaScript - "$META_FILE" "$SEL_KIND" "$SEL_KEY" "$SEL_NAME" "$DST_REAL" "$SELECTED_RAM" "$LANG_CODE" "$SEL_LAUNCHER_ID" "$SEL_CFG_PATH" "$SHORTCUT_PATH" "$EFFECTIVE_MODE" << 'JXA' >/dev/null
-ObjC.import("Foundation");
-function run(argv) {
-  var obj = {
-    kind: String(argv[1]),
-    key: String(argv[2]),
-    name: String(argv[3]),
-    targetDir: String(argv[4]),
-    ram: String(argv[5]),
-    lang: String(argv[6]),
-    launcherId: String(argv[7]),
-    configPath: String(argv[8]),
-    desktopShortcutPath: String(argv[9]),
-    mode: String(argv[10]),
-    scriptVersion: "1.8.0"
-  };
-  var ns = $.NSString.alloc.initWithUTF8String(JSON.stringify(obj, null, 2) + "\n");
-  ns.writeToFileAtomicallyEncodingError(String(argv[0]), true, $.NSUTF8StringEncoding, null);
-  return "OK";
-}
-JXA
+save_meta_jxa "$META_FILE" "$SEL_KIND" "$SEL_KEY" "$SEL_NAME" "$DST_REAL" "$SELECTED_RAM" "$LANG_CODE" "$SEL_LAUNCHER_ID" "$SEL_LAUNCHER_NAME" "$SEL_CFG_PATH" "$SHORTCUT_PATH" "$EFFECTIVE_MODE" "$SCRIPT_VERSION"
+fi
 fi
 
 # === Write Bilingual macOS Desktop Manager (manager.sh, 100% JXA + Bash 3.2) ===
@@ -2131,8 +2510,8 @@ cat << 'MANAGER_EOF' > "$TMP_MANAGER_SCRIPT"
 #!/bin/bash
 set -u
 
-SCRIPT_VERSION="1.8.0"
-MANAGER_VERSION="2026.12.30-1"
+SCRIPT_VERSION="2027.01.02-1"
+MANAGER_VERSION="2027.01.02-1"
 MIRROR_PRIMARY="${JTMTR_MIRROR_PRIMARY:-https://justintse257mtr-server-web.jt257.is-a.dev/mirror/raw}"
 MIRROR_BACKUP="${JTMTR_MIRROR_BACKUP:-https://justintse257mtr-server-web.pages.dev/mirror/raw}"
 MC_DIR="$HOME/Library/Application Support/minecraft"
@@ -2393,9 +2772,187 @@ find_java() {
   return 1
 }
 
+is_unsup_ini_source_valid() {
+  local ini_path="$1"
+  [ -f "$ini_path" ] || return 1
+  local last_src=""
+  last_src="$(/usr/bin/awk '
+    {
+      line = $0
+      sub(/^\357\273\277/, "", line)
+      gsub(/\r/, "", line)
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "" || line ~ /^[#;]/) next
+      low = tolower(line)
+      if (low ~ /^source[ \t]*=/) {
+        val = line
+        sub(/^[^=]*=/, "", val)
+        sub(/^[ \t]+/, "", val)
+        sub(/[ \t]+$/, "", val)
+        last = tolower(val)
+      }
+    }
+    END { print last }
+  ' "$ini_path" 2>/dev/null || true)"
+  [ -n "$last_src" ] || return 1
+  case "$last_src" in
+    *justintse257/justintse257mtr*|*justintse257mtr-server-web.jt257.is-a.dev*|*justintse257mtr-server-web.pages.dev*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+resolve_launcher_display_name() {
+  local lid="$1" kind="$2" saved="$3"
+  local id_low="" k_low=""
+  id_low="$(printf '%s' "$lid" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  if [ -n "$saved" ]; then
+    if [ "$id_low" = "official" ]; then
+      case "$saved" in
+        *"MS Store"*)
+          t "官方 Minecraft 啟動器（標準 / MS Store）" "Official Minecraft Launcher (Standard / MS Store)"
+          ;;
+        *)
+          t "官方 Minecraft 啟動器" "Official Minecraft Launcher"
+          ;;
+      esac
+      return 0
+    fi
+    printf '%s' "$saved"
+    return 0
+  fi
+  local lookup="$id_low"
+  [ -z "$lookup" ] && lookup="$k_low"
+  case "$lookup" in
+    official)   t "官方 Minecraft 啟動器" "Official Minecraft Launcher" ;;
+    prism)      printf '%s' "Prism Launcher" ;;
+    multimc)    printf '%s' "MultiMC" ;;
+    polymc)     printf '%s' "PolyMC" ;;
+    freesm)     printf '%s' "Freesm Launcher" ;;
+    elyprism)   printf '%s' "ElyPrismLauncher" ;;
+    ultimmc)    printf '%s' "UltimMC" ;;
+    sklauncher) printf '%s' "SKlauncher" ;;
+    tlauncher)  printf '%s' "TLauncher" ;;
+    modrinth)   printf '%s' "Modrinth App" ;;
+    curseforge) printf '%s' "CurseForge App" ;;
+    atlauncher) printf '%s' "ATLauncher" ;;
+    gdlauncher) printf '%s' "GDLauncher" ;;
+    xmcl)       printf '%s' "XMCL" ;;
+    pollymc)    printf '%s' "PollyMC" ;;
+    fjord)      printf '%s' "Fjord Launcher" ;;
+    standalone) t "獨立資料夾" "Standalone folder" ;;
+    manual)     t "自選資料夾" "Custom folder" ;;
+    *)          printf '%s' "$lookup" ;;
+  esac
+}
+
+read_live_profile_name() {
+  local kind="$1" key="$2" cfg="$3"
+  local k_low=""
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  case "$k_low" in
+    standalone|official|sklauncher|tlauncher)
+      [ -n "$cfg" ] && [ -f "$cfg" ] || return 0
+      local pkey="$key"
+      [ -z "$pkey" ] && [ "$k_low" = "standalone" ] && pkey="JustinTse257MTR"
+      [ -n "$pkey" ] || return 0
+      /usr/bin/osascript -l JavaScript - "$cfg" "$pkey" << 'JXA' 2>/dev/null || true
+ObjC.import("Foundation");
+function run(argv) {
+  var ns = $.NSString.stringWithContentsOfFileEncodingError(String(argv[0]), $.NSUTF8StringEncoding, null);
+  if (!ns) return "";
+  try {
+    var d = JSON.parse(ObjC.unwrap(ns).replace(/^\uFEFF/, ""));
+    if (d && d.profiles && d.profiles[String(argv[1])] && d.profiles[String(argv[1])].name) {
+      return String(d.profiles[String(argv[1])].name).trim();
+    }
+  } catch (e) {}
+  return "";
+}
+JXA
+      ;;
+    prism|multimc|polymc|freesm|elyprism|ultimmc)
+      [ -n "$key" ] && [ -f "$key/instance.cfg" ] || return 0
+      /usr/bin/awk -F'=' '/^name=/{val=$0; sub(/^name=/,"",val); gsub(/\r/,"",val); sub(/^[ \t]+/,"",val); sub(/[ \t]+$/,"",val); if (val != "") { print val; exit }}' "$key/instance.cfg" 2>/dev/null || true
+      ;;
+  esac
+}
+
+format_current_location() {
+  local tdir="$1"
+  local trimmed_dir="${tdir%/}"
+  local folder_name="${trimmed_dir##*/}"
+  [ -z "$folder_name" ] && folder_name="$tdir"
+  if [ ! -f "$META_FILE" ]; then
+    t "自選資料夾（未綁定啟動器）— ${folder_name}" "Custom folder (no launcher bound) — ${folder_name}"
+    return 0
+  fi
+  local kind="" key="" name="" lid="" lname="" cfg="" live_name=""
+  kind="$(read_meta_field "kind" "")"
+  key="$(read_meta_field "key" "")"
+  name="$(read_meta_field "name" "")"
+  lid="$(read_meta_field "launcherId" "")"
+  lname="$(read_meta_field "launcherName" "")"
+  cfg="$(read_meta_field "configPath" "")"
+  live_name="$(read_live_profile_name "$kind" "$key" "$cfg")"
+  [ -n "$live_name" ] && name="$live_name"
+
+  local k_low="" id_low="" disp_name=""
+  k_low="$(printf '%s' "$kind" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  id_low="$(printf '%s' "$lid" | /usr/bin/tr '[:upper:]' '[:lower:]')"
+  if [ -n "$name" ]; then
+    disp_name="$name"
+  elif [ "$k_low" = "standalone" ]; then
+    disp_name="JustinTse257MTR"
+  else
+    disp_name="$folder_name"
+  fi
+
+  if [ "$k_low" = "manual" ]; then
+    local flabel="$folder_name"
+    [ -z "$flabel" ] && flabel="$disp_name"
+    t "自選資料夾（未綁定啟動器）— ${flabel}" "Custom folder (no launcher bound) — ${flabel}"
+    return 0
+  fi
+  if [ "$k_low" = "standalone" ]; then
+    if [ "$id_low" = "standalone" ] || [ -z "$cfg" ]; then
+      t "獨立資料夾 ${disp_name}" "Standalone folder ${disp_name}"
+      return 0
+    fi
+    local ldisp=""
+    ldisp="$(resolve_launcher_display_name "$lid" "$kind" "$lname")"
+    if [ -z "$ldisp" ]; then
+      t "獨立資料夾 ${disp_name}" "Standalone folder ${disp_name}"
+      return 0
+    fi
+    if [ "$disp_name" = "JustinTse257MTR" ]; then
+      t "獨立設定檔 JustinTse257MTR（${ldisp}）" "Standalone profile JustinTse257MTR (${ldisp})"
+    else
+      t "獨立設定檔「${disp_name}」（${ldisp}）" "Standalone profile \"${disp_name}\" (${ldisp})"
+    fi
+    return 0
+  fi
+  local ldisp2=""
+  ldisp2="$(resolve_launcher_display_name "$lid" "$kind" "$lname")"
+  if [ -n "$ldisp2" ]; then
+    printf '%s — %s' "$ldisp2" "$disp_name"
+  else
+    printf '%s' "$disp_name"
+  fi
+}
+
 get_current_target() {
   local tdir=""
-  if [ -f "$STATE_FILE" ]; then
+  if [ -f "$META_FILE" ]; then
+    tdir="$(read_meta_field "targetDir" "")"
+    tdir="${tdir//$'\r'/}"
+    tdir="${tdir#"${tdir%%[![:space:]]*}"}"
+    tdir="${tdir%"${tdir##*[![:space:]]}"}"
+  fi
+  if [ -z "$tdir" ] && [ -f "$STATE_FILE" ]; then
     IFS= read -r tdir < "$STATE_FILE" || tdir=""
     tdir="${tdir//$'\r'/}"
   fi
@@ -2405,10 +2962,9 @@ get_current_target() {
 
 is_modpack_installed() {
   local target="$1"
-  if [ -f "$target/unsup.jar" ] || [ -f "$target/unsup.ini" ]; then
-    return 0
-  fi
-  return 1
+  [ -n "$target" ] || return 1
+  [ -f "$target/unsup.jar" ] || return 1
+  is_unsup_ini_source_valid "$target/unsup.ini"
 }
 
 run_sync() {
@@ -2856,7 +3412,7 @@ invoke_main_installer() {
   # Release lock BEFORE invoking installer so child never hits parent lock
   release_lock
   local irc=0
-  JTMTR_LANG="$LANG_CODE" /bin/bash "$tmp_installer" || irc=$?
+  JTMTR_LANG="$LANG_CODE" JTMTR_SKIP_UPDATE_PROMPT=1 /bin/bash "$tmp_installer" || irc=$?
   rm -f "$tmp_installer"
 
   if [ "$irc" -eq 0 ] && [ -x "$MANAGER_SELF" ]; then
@@ -2977,15 +3533,23 @@ check_and_self_update_manager || true
 # === Manager Main Loop ===
 while true; do
   CUR_TARGET="$(get_current_target)"
+  IS_INSTALLED=0
+  if is_modpack_installed "$CUR_TARGET"; then
+    IS_INSTALLED=1
+  fi
   echo ""
   echo "$(t "=== JustinTse257MTR 管理器 v${SCRIPT_VERSION} (macOS) ===" "=== JustinTse257MTR Manager v${SCRIPT_VERSION} (macOS) ===")"
   if [ "$MANAGER_UPDATE_FAILED" -eq 1 ]; then
     printf '\033[33m%s\033[0m\n' "$(t '⚠ 無法自動更新桌面管理器（已繼續使用目前版本），可稍後重試或於官網複製最新安裝指令更新' '⚠ Could not auto-update Desktop Manager (continuing with current version). Retry later or run the latest install command from the website.')"
   fi
-  echo "$(t "目前目標資料夾：${CUR_TARGET}" "Current target folder: ${CUR_TARGET}")"
+  if [ "$IS_INSTALLED" -eq 1 ]; then
+    CUR_LOCATION="$(format_current_location "$CUR_TARGET")"
+    echo "$(t "目前位置：${CUR_LOCATION}" "Current location: ${CUR_LOCATION}")"
+  fi
+  echo "$(t "目前路徑：${CUR_TARGET}" "Current path: ${CUR_TARGET}")"
   echo ""
 
-  if is_modpack_installed "$CUR_TARGET"; then
+  if [ "$IS_INSTALLED" -eq 1 ]; then
     echo "  [1] $(t '立即同步更新模組與資源包（預設，直接按 Enter）' 'Sync mods & resource packs now (Enter default)')"
     echo "  [2] $(t '重新選擇可選模組（保留狀態，取消勾選將自動移除舊檔）' 'Change optional mods (cleanly removes deselected mods)')"
     echo "  [3] $(t '調整遊戲記憶體 (RAM)' 'Adjust game memory (RAM)')"
@@ -3036,6 +3600,30 @@ mv -f "$TMP_MANAGER_SCRIPT" "$MANAGER_SCRIPT"
 
 if [ "$UPDATE_MANAGER_ONLY" -eq 1 ]; then
   echo "$(t "✅ 桌面管理器已更新至版本 ${MANAGER_VERSION}。" "✅ Desktop Manager updated to version ${MANAGER_VERSION}.")"
+  exit 0
+fi
+
+if [ "$QUICK_UPDATE_MODE" -eq 1 ]; then
+  JAVA_BIN="$(find_java || true)"
+  if [ -n "$JAVA_BIN" ]; then
+    echo ""
+    echo "$(t '正在立即同步最新模組與資源包...' 'Syncing latest mods and resource packs now...')"
+    if (cd "$QUICK_UPDATE_DST" && "$JAVA_BIN" -Djava.awt.headless=true -jar "unsup.jar" client); then
+      echo "$(t '✅ 模組與資源包同步完成！' '✅ Mods and resource packs synced!')"
+      check_duplicate_mod_ids "$QUICK_UPDATE_DST"
+    else
+      echo "$(t '⚠️  同步未完成，可透過桌面管理器或啟動遊戲時自動重試。' '⚠️  Sync did not finish; retry via Desktop Manager or next game launch.')"
+    fi
+  else
+    echo "$(t 'ℹ️  未找到可用 Java，已完成自動更新元件與桌面管理器更新；請安裝 Java 17+（https://adoptium.net/）或透過啟動器啟動遊戲自動同步。' 'ℹ️  No Java runtime found. Auto-updater and Desktop Manager are updated; install Java 17+ (https://adoptium.net/) or launch via your launcher to sync.')"
+  fi
+
+  echo ""
+  echo "$(t '✅ 更新完成！' '✅ Update complete!')"
+  echo "   - $(t "目前位置：${QUICK_UPDATE_LOCATION}" "Current location: ${QUICK_UPDATE_LOCATION}")"
+  echo "   - $(t "目前路徑：${QUICK_UPDATE_DST}" "Current path: ${QUICK_UPDATE_DST}")"
+  echo "   - $(t "記憶體配置：${QUICK_UPDATE_RAM_LABEL}" "Memory allocation: ${QUICK_UPDATE_RAM_LABEL}")"
+  echo "   - $(t "桌面管理器：${SHORTCUT_PATH}（v${MANAGER_VERSION}）" "Desktop Manager: ${SHORTCUT_PATH} (v${MANAGER_VERSION})")"
   exit 0
 fi
 
