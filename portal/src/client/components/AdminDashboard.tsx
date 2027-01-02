@@ -583,7 +583,7 @@ export function AdminDashboard({
           />
         )}
 
-        {/* 5b. Server Connection Settings & 28-Launcher Verification Status */}
+        {/* 5b. Server Connection Settings & 27-Launcher Verification Status */}
         {subTab === "server" && (
           <AdminServerInfoPanel
             lang={lang}

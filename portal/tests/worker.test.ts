@@ -2593,8 +2593,8 @@ describe("Server Connection Info RBAC, Audit Log, Webhook & Rate Limiting", () =
 });
 
 describe("Launcher Guide Dataset & Instant Search", () => {
-  it("contains all 28 launchers split into 9 auto-integrated and 19 multi-instance (7 popular + 12 expandable) with bilingual steps", () => {
-    expect(LAUNCHER_GUIDES.length).toBe(28);
+  it("contains all 27 launchers split into 9 auto-integrated and 18 multi-instance (7 popular + 11 expandable) with bilingual steps", () => {
+    expect(LAUNCHER_GUIDES.length).toBe(27);
     const autoIds = LAUNCHER_GUIDES.filter((l) => l.category === "auto").map((l) => l.id);
     const multiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance").map((l) => l.id);
     const popularMultiIds = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance" && l.popular).map((l) => l.id);
@@ -2610,7 +2610,7 @@ describe("Launcher Guide Dataset & Instant Search", () => {
       "ultimmc",
       "tlauncher"
     ]);
-    expect(multiIds.length).toBe(19);
+    expect(multiIds.length).toBe(18);
     expect(popularMultiIds).toEqual([
       "modrinth",
       "hmcl",
@@ -2620,8 +2620,9 @@ describe("Launcher Guide Dataset & Instant Search", () => {
       "curseforge",
       "gdlauncher"
     ]);
-    expect(extraMultiIds.length).toBe(12);
+    expect(extraMultiIds.length).toBe(11);
     expect(extraMultiIds).toContain("pollymc");
+    expect(extraMultiIds).not.toContain("shiginima");
 
     for (const item of LAUNCHER_GUIDES) {
       expect(item.name.trim().length).toBeGreaterThan(0);
@@ -2648,17 +2649,18 @@ describe("Launcher Guide Dataset & Instant Search", () => {
   });
 
   it("filters launchers locally by name, alias, or account filter", () => {
-    expect(filterLaunchers("").length).toBe(28);
+    expect(filterLaunchers("").length).toBe(27);
     expect(filterLaunchers("prism").map((l) => l.id)).toEqual(expect.arrayContaining(["prism", "freesm", "elyprism"]));
     expect(filterLaunchers("skmedix").map((l) => l.id)).toEqual(["sklauncher"]);
     expect(filterLaunchers("PCL2").map((l) => l.id)).toEqual(expect.arrayContaining(["pcl2", "pcl2_ce"]));
     expect(filterLaunchers("hmcl").map((l) => l.id)).toEqual(["hmcl"]);
     const msOnly = filterLaunchers("", "microsoft");
     const offlineOnly = filterLaunchers("", "offline");
-    expect(msOnly.length + offlineOnly.length).toBe(28);
+    expect(msOnly.length + offlineOnly.length).toBe(27);
     expect(offlineOnly.map((l) => l.id)).toEqual(
       expect.arrayContaining(["freesm", "sklauncher", "elyprism", "tlauncher", "hmcl", "pcl2", "bakaxl", "pollymc"])
     );
+    expect(filterLaunchers("shiginima")).toEqual([]);
     expect(filterLaunchers("nonexistent-launcher-xyz")).toEqual([]);
   });
 });

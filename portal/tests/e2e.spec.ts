@@ -732,7 +732,7 @@ async function collectCjkLeaksInEnglishMode(page: Page): Promise<string[]> {
 }
 
 test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
-  test("Desktop 1280x800: topbar order, Scheme A bar, OS detect frame, 3-step banner, 28 launchers -> Tab 4 prefill, filters, FAQ, compact changelog & dual-URL share", async ({
+  test("Desktop 1280x800: topbar order, Scheme A bar, OS detect frame, 3-step banner, 27 launchers -> Tab 4 prefill, filters, FAQ, compact changelog & dual-URL share", async ({
     browser
   }) => {
     const context = await browser.newContext({
@@ -783,7 +783,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
 
     // 4) Independent Launcher Guide Entry with live counts -> Modal -> Search PollyMC -> Jump to Tab 4
     const launcherEntry = page.locator(".launcher-entry-card");
-    await expect(launcherEntry).toContainText("支援 28 款（9 款全自動 · 已實測 2 款）");
+    await expect(launcherEntry).toContainText("支援 27 款（9 款全自動 · 已實測 2 款）");
     await launcherEntry.getByRole("button").click();
 
     const guideModal = page.locator("dialog.portal-dialog[open]");
@@ -795,12 +795,12 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await expect(guideModal).toContainText("SKlauncher");
     await expect(guideModal).toContainText("Freesm");
 
-    // Search spans all 28 launchers including PollyMC
+    // Search spans all 27 launchers including PollyMC
     await guideModal.locator('input[type="search"], input[type="text"]').first().fill("PollyMC");
     await expect(guideModal).toContainText("PollyMC");
 
     // Click report button -> jumps directly to Suggestions Tab 4 with prefill
-    await guideModal.locator("details.launcher-acc-item summary").first().click();
+    await guideModal.locator(".launcher-acc-item .launcher-acc-summary").first().click();
     await guideModal.getByRole("button", { name: /回報問題|實測結果/ }).first().click();
     await expect(page.locator(".suggest-layout")).toBeVisible();
     await expect(page.locator(".suggest-layout select").first()).toHaveValue("installer_bug");
@@ -1077,13 +1077,13 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await context.close();
   });
 
-  test("v1.8.1: 10-member scrollable account menu (iPad & Mobile), Group B +12 -> 28 launchers, merge lock standalone/batch save, MC ID alignment & mobile zero overflow", async ({
+  test("v1.8.1: 10-member scrollable account menu (iPad & Mobile), Group B +11 -> 27 launchers, merge lock standalone/batch save, MC ID alignment & mobile zero overflow", async ({
     browser
   }) => {
     const errors: string[] = [];
     const bundlePayloads: Array<{ packDisplay?: { settings?: { mergeInstallTerminalLocks?: boolean } } }> = [];
 
-    // 1) Desktop 1280x800: MC ID prompt inner aligns with .hero-card (<= 2px) & Group B (+12) expands to 28 launchers
+    // 1) Desktop 1280x800: MC ID prompt inner aligns with .hero-card (<= 2px) & Group B (+11) expands to 27 launchers
     const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const dPage = await desktopCtx.newPage();
     dPage.on("console", (msg) => {
@@ -1104,12 +1104,13 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     expect(align.leftDiff, "MC ID inner left alignment vs hero-card").toBeLessThanOrEqual(2);
     expect(align.rightDiff, "MC ID inner right alignment vs hero-card").toBeLessThanOrEqual(2);
 
-    // Open Launcher Guide Modal -> expand Group B (+12) -> verify all 28 launchers render
+    // Open Launcher Guide Modal -> expand Group B (+11) -> verify all 27 launchers render without Shiginima
     await dPage.locator(".launcher-entry-card").getByRole("button").click();
     const guideModal = dPage.locator("dialog.portal-dialog[open]");
     await expect(guideModal.locator(".launcher-acc-item")).toHaveCount(16); // 9 Auto + 7 Popular B
-    await guideModal.getByRole("button", { name: /顯示其餘 12 款啟動器/ }).click();
-    await expect(guideModal.locator(".launcher-acc-item")).toHaveCount(28);
+    await guideModal.getByRole("button", { name: /顯示其餘 11 款啟動器/ }).click();
+    await expect(guideModal.locator(".launcher-acc-item")).toHaveCount(27);
+    await expect(guideModal).not.toContainText("Shiginima");
     await guideModal.locator(".dialog-header .btn-icon").click();
 
     await desktopCtx.close();
@@ -2024,13 +2025,97 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
       await recSummary.click();
       await expect(guideDialog.locator(".launcher-recommend-details")).toHaveAttribute("open", "");
 
-      // Expand all 28 launchers (Group B +12)
+      // Expand all 27 launchers (Group B +11)
       const expandMoreBtn = guideDialog.locator(".launcher-more-wrap button");
       await expect(expandMoreBtn).toBeVisible();
       await expandMoreBtn.click();
-      await expect(guideDialog.locator(".launcher-acc-item")).toHaveCount(28);
+      await expect(guideDialog.locator(".launcher-acc-item")).toHaveCount(27);
+      await expect(guideDialog).not.toContainText("Shiginima");
 
-      await scanPageGeometry(page, `${vp.label} Launcher Guide Modal (28 Expanded)`);
+      // Verify 16x16 chevron SVG, selectable launcher name, 0.22s grid-template-rows animation & 180deg chevron rotation
+      const firstCard = guideDialog.locator(".launcher-acc-item").first();
+      const firstToggle = firstCard.locator(".launcher-acc-toggle");
+      const firstChevron = firstCard.locator(".launcher-acc-chevron");
+      const firstPanel = firstCard.locator(".launcher-acc-panel");
+      const animBefore = await firstCard.evaluate((card) => {
+        const nameEl = card.querySelector(".launcher-acc-name") as HTMLElement;
+        const panelEl = card.querySelector(".launcher-acc-panel") as HTMLElement;
+        const svgEl = card.querySelector(".launcher-acc-chevron") as SVGElement;
+        const pathD = svgEl.querySelector("path")?.getAttribute("d") || "";
+        const pcs = window.getComputedStyle(panelEl);
+        const scs = window.getComputedStyle(svgEl);
+        return {
+          userSelect: window.getComputedStyle(nameEl).userSelect,
+          svgW: svgEl.getAttribute("width"),
+          svgH: svgEl.getAttribute("height"),
+          pathD,
+          panelRows: pcs.gridTemplateRows,
+          panelTransitionDuration: pcs.transitionDuration,
+          panelTransitionProperty: pcs.transitionProperty,
+          chevronTransitionDuration: scs.transitionDuration,
+          chevronTransform: scs.transform
+        };
+      });
+      expect(animBefore.userSelect, `${vp.label} launcher name remains selectable`).not.toBe("none");
+      expect(animBefore.svgW, `${vp.label} chevron width`).toBe("16");
+      expect(animBefore.svgH, `${vp.label} chevron height`).toBe("16");
+      expect(animBefore.pathD.replace(/[\s,]+/g, " ").trim().toLowerCase()).toMatch(/^m\s*6 9\s*(?:l\s*)?6 6 6\s*-6$/);
+      expect(animBefore.panelRows, `${vp.label} collapsed panel row height`).toBe("0px");
+      expect(animBefore.panelTransitionProperty, `${vp.label} panel transitions grid-template-rows`).toContain("grid-template-rows");
+      expect(animBefore.panelTransitionDuration, `${vp.label} panel transition duration`).toContain("0.22s");
+      expect(animBefore.chevronTransitionDuration, `${vp.label} chevron transition duration`).toContain("0.22s");
+      await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+
+      await firstCard.locator(".launcher-acc-summary").click();
+      await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+      await expect(firstCard).toHaveClass(/is-open/);
+      await expect
+        .poll(
+          () =>
+            firstCard.evaluate((card) => {
+              const panelEl = card.querySelector(".launcher-acc-panel") as HTMLElement;
+              const svgEl = card.querySelector(".launcher-acc-chevron") as SVGElement;
+              return {
+                panelRows: parseFloat(window.getComputedStyle(panelEl).gridTemplateRows),
+                chevronTransform: window.getComputedStyle(svgEl).transform
+              };
+            }),
+          { timeout: 3000, message: `${vp.label} expanded panel & 180deg chevron settle` }
+        )
+        .toEqual({
+          panelRows: expect.any(Number),
+          chevronTransform: expect.stringMatching(/^matrix\(-1,/)
+        });
+      const expandedRows = await firstPanel.evaluate((el) => parseFloat(window.getComputedStyle(el).gridTemplateRows));
+      expect(expandedRows, `${vp.label} expanded panel row height > 20`).toBeGreaterThan(20);
+
+      // Verify prefers-reduced-motion disables accordion transitions while keeping final state
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const reducedCheck = await firstCard.evaluate((card) => {
+        const panelEl = card.querySelector(".launcher-acc-panel") as HTMLElement;
+        const svgEl = card.querySelector(".launcher-acc-chevron") as SVGElement;
+        return {
+          panelDuration: window.getComputedStyle(panelEl).transitionDuration,
+          chevronDuration: window.getComputedStyle(svgEl).transitionDuration
+        };
+      });
+      expect(reducedCheck.panelDuration, `${vp.label} reduced-motion panel duration`).toBe("0s");
+      expect(reducedCheck.chevronDuration, `${vp.label} reduced-motion chevron duration`).toBe("0s");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+
+      // Collapse back so geometry scan covers clean collapsed state across all 27 cards
+      await firstCard.locator(".launcher-acc-summary").click();
+      await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+      await expect(firstChevron).toBeVisible();
+      await expect(firstPanel).toHaveAttribute("aria-hidden", "true");
+      await expect
+        .poll(() => firstPanel.evaluate((el) => window.getComputedStyle(el).gridTemplateRows), {
+          timeout: 3000,
+          message: `${vp.label} collapsed panel settles to 0px`
+        })
+        .toBe("0px");
+
+      await scanPageGeometry(page, `${vp.label} Launcher Guide Modal (27 Expanded)`);
 
       const launcherModalReport = await guideDialog.evaluate(
         (dlg, { label, isNarrow }) => {
@@ -2066,13 +2151,14 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
             return r.width > 0 && r.height > 0;
           };
 
-          // (a) + (b) Every single launcher card (28 total): child bounds inside card & zero overlap
+          // (a) + (b) Every single launcher card (27 total): child bounds inside card & zero overlap
           const cards = Array.from(dialogEl.querySelectorAll(".launcher-acc-item"));
           for (const card of cards) {
             const cardRect = card.getBoundingClientRect();
             const nameEl = card.querySelector(".launcher-acc-name") as HTMLElement | null;
             const badgeEls = Array.from(card.querySelectorAll(".launcher-acc-badges .badge")) as HTMLElement[];
             const linkEl = card.querySelector(".launcher-acc-official") as HTMLElement | null;
+            const toggleEl = card.querySelector(".launcher-acc-toggle") as HTMLElement | null;
             const cardName = (nameEl?.textContent || "unknown").trim();
 
             const checkElements: HTMLElement[] = [];
@@ -2083,6 +2169,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
               const innerEls = Array.from(linkEl.querySelectorAll("span, svg")) as HTMLElement[];
               checkElements.push(...innerEls);
             }
+            if (toggleEl) checkElements.push(toggleEl);
 
             // (a) No child overflows card right/left boundary
             for (const el of checkElements) {
@@ -2106,12 +2193,26 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
               );
             }
 
-            // (b) BoundingBox zero overlap between link, badges, and title
+            // (b) BoundingBox zero overlap between link, badges, title, and chevron toggle
             if (nameEl && linkEl && isVisible(nameEl) && isVisible(linkEl)) {
               const nr = nameEl.getBoundingClientRect();
               const lr = linkEl.getBoundingClientRect();
               if (rectsOverlap(nr, lr)) {
                 issues.push(`[${label}] card "${cardName}" title overlaps official link`);
+              }
+            }
+            if (toggleEl && isVisible(toggleEl)) {
+              const tr = toggleEl.getBoundingClientRect();
+              if (nameEl && isVisible(nameEl) && rectsOverlap(nameEl.getBoundingClientRect(), tr)) {
+                issues.push(`[${label}] card "${cardName}" title overlaps chevron toggle`);
+              }
+              if (linkEl && isVisible(linkEl) && rectsOverlap(linkEl.getBoundingClientRect(), tr)) {
+                issues.push(`[${label}] card "${cardName}" official link overlaps chevron toggle`);
+              }
+              for (const badge of badgeEls) {
+                if (isVisible(badge) && rectsOverlap(badge.getBoundingClientRect(), tr)) {
+                  issues.push(`[${label}] card "${cardName}" badge overlaps chevron toggle`);
+                }
               }
             }
             for (const badge of badgeEls) {

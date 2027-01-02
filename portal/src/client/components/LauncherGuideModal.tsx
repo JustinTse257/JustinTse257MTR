@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import {
   filterLaunchers,
   LAUNCHER_GUIDES,
@@ -7,7 +7,7 @@ import {
 } from "../../shared/launchers";
 import type { Lang, LauncherVerifiedStatus, PortalConfig } from "../../shared/types";
 import type { SuggestionPrefillRequest } from "../App";
-import { CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon } from "./Icons";
+import { ChevronDownIcon, CloseIcon, CopyIcon, ExternalLinkIcon, SearchIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 
 const JAVAAGENT_ARG = "-javaagent:unsup.jar";
@@ -43,14 +43,25 @@ function LauncherAccordionRow({
   hideSuggestionsLink: boolean;
   onReport: (launcherName: string) => void;
 }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const panelId = useId();
   const steps = lang === "zh" ? item.stepsZh : item.stepsEn;
   const warning = lang === "zh" ? item.warningZh : item.warningEn;
   const displayName = lang === "zh" ? item.nameZh : item.name;
   const statusMeta = VERIFIED_LABELS[status] || VERIFIED_LABELS.untested;
 
+  const handleSummaryClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("a")) return;
+    const sel = window.getSelection?.();
+    if (sel && sel.toString().length > 0 && e.currentTarget.contains(sel.anchorNode)) {
+      return;
+    }
+    setIsOpen((prev) => !prev);
+  };
+
   return (
-    <details className="launcher-acc-item">
-      <summary className="launcher-acc-summary">
+    <div className={`launcher-acc-item${isOpen ? " is-open" : ""}`}>
+      <div className="launcher-acc-summary" onClick={handleSummaryClick}>
         <span className="launcher-acc-title-wrap">
           <strong className="launcher-acc-name">{displayName}</strong>
           <span className="launcher-acc-badges">
@@ -84,28 +95,53 @@ function LauncherAccordionRow({
             <ExternalLinkIcon size={12} />
           </a>
         )}
-      </summary>
-
-      <div className="launcher-acc-body">
-        {warning && <div className="launcher-warn-box">{warning}</div>}
-        <ol className="launcher-steps-list">
-          {steps.map((step, idx) => (
-            <li key={idx}>{step}</li>
-          ))}
-        </ol>
-        {!hideSuggestionsLink && (
-          <div className="launcher-acc-footer">
-            <button
-              type="button"
-              className="btn-link-inline launcher-report-link"
-              onClick={() => onReport(item.name)}
-            >
-              {lang === "zh" ? "回報問題／實測結果 →" : "Report Issue / Test Result →"}
-            </button>
-          </div>
-        )}
+        <button
+          type="button"
+          className="launcher-acc-toggle"
+          aria-expanded={isOpen}
+          aria-controls={panelId}
+          aria-label={
+            isOpen
+              ? lang === "zh"
+                ? `收合 ${displayName} 安裝步驟`
+                : `Collapse ${displayName} setup steps`
+              : lang === "zh"
+                ? `展開 ${displayName} 安裝步驟`
+                : `Expand ${displayName} setup steps`
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsOpen((prev) => !prev);
+          }}
+        >
+          <ChevronDownIcon size={16} className="launcher-acc-chevron" />
+        </button>
       </div>
-    </details>
+
+      <div id={panelId} className="launcher-acc-panel" aria-hidden={!isOpen} inert={!isOpen ? true : undefined}>
+        <div className="launcher-acc-panel-inner">
+          <div className="launcher-acc-body">
+            {warning && <div className="launcher-warn-box">{warning}</div>}
+            <ol className="launcher-steps-list">
+              {steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+            {!hideSuggestionsLink && (
+              <div className="launcher-acc-footer">
+                <button
+                  type="button"
+                  className="btn-link-inline launcher-report-link"
+                  onClick={() => onReport(item.name)}
+                >
+                  {lang === "zh" ? "回報問題／實測結果 →" : "Report Issue / Test Result →"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -250,7 +286,7 @@ export function LauncherGuideModal({
           </div>
         </details>
 
-        {/* Instant Search Across All 28 Launchers + 3 Account Filter Pills with Live Counts */}
+        {/* Instant Search Across All 27 Launchers + 3 Account Filter Pills with Live Counts */}
         <div className="launcher-filter-bar">
           <div className="launcher-search-box">
             <SearchIcon size={15} className="launcher-search-icon" />
@@ -261,8 +297,8 @@ export function LauncherGuideModal({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 lang === "zh"
-                  ? "搜尋 28 款啟動器..."
-                  : "Search 28 launchers..."
+                  ? "搜尋 27 款啟動器..."
+                  : "Search 27 launchers..."
               }
               aria-label={lang === "zh" ? "搜尋啟動器" : "Search launchers"}
             />
@@ -343,7 +379,7 @@ export function LauncherGuideModal({
               </section>
             )}
 
-            {/* Group B: Multi-Instance / Manual JVM Arg (Top 7 + Expandable +12) */}
+            {/* Group B: Multi-Instance / Manual JVM Arg (Top 7 + Expandable +11) */}
             {groupBAll.length > 0 && (
               <section className="launcher-group-section">
                 <div className="launcher-group-header launcher-group-header-action">

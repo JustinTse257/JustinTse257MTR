@@ -612,7 +612,7 @@ dialog.portal-dialog.portal-dialog-wide {
   color: #1e40af;
 }
 
-/* 5. 28 Launchers Accordion & Collapsible Recommendations */
+/* 5. 27 Launchers Accordion & Collapsible Recommendations */
 .launcher-recommend-details {
   border: 1px solid #c7dcfe;
   border-radius: 12px;
@@ -730,13 +730,15 @@ dialog.portal-dialog.portal-dialog-wide {
   gap: 0.75rem;
   padding: 0.64rem 0.82rem;
   cursor: pointer;
-  list-style: none;
   font-size: 0.88rem;
   min-width: 0;
+  transition: background-color 0.16s ease;
 }
 
-.launcher-acc-summary::-webkit-details-marker {
-  display: none;
+@media (hover: hover) and (pointer: fine) {
+  .launcher-acc-summary:hover {
+    background-color: var(--surface-alt);
+  }
 }
 
 .launcher-acc-title,
@@ -786,6 +788,61 @@ dialog.portal-dialog.portal-dialog-wide {
   flex-shrink: 0;
 }
 
+.launcher-acc-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.launcher-acc-toggle:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.launcher-acc-chevron {
+  display: block;
+  flex-shrink: 0;
+}
+
+.launcher-acc-item.is-open .launcher-acc-chevron {
+  transform: rotate(180deg);
+}
+
+.launcher-acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+.launcher-acc-item.is-open .launcher-acc-panel {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+
+.launcher-acc-panel-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .launcher-acc-panel {
+    transition: grid-template-rows 0.22s ease, visibility 0.22s ease;
+  }
+
+  .launcher-acc-chevron {
+    transition: transform 0.22s ease;
+  }
+}
+
 .launcher-acc-body {
   padding: 0.65rem 0.85rem 0.8rem;
   border-top: 1px solid #ebf0f6;
@@ -828,12 +885,15 @@ dialog.portal-dialog.portal-dialog-wide {
   }
 
   .launcher-acc-summary {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.45rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.45rem 0.6rem;
   }
 
   .launcher-acc-title-wrap {
+    grid-column: 1;
+    grid-row: 1;
     flex-direction: column;
     align-items: flex-start;
     gap: 0.38rem;
@@ -850,8 +910,18 @@ dialog.portal-dialog.portal-dialog-wide {
   }
 
   .launcher-acc-official {
+    grid-column: 1 / -1;
+    grid-row: 2;
     max-width: 100%;
     text-align: left;
+    justify-self: start;
+  }
+
+  .launcher-acc-toggle {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    margin-top: 0.08rem;
   }
 
   .launcher-universal-actions {

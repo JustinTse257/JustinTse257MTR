@@ -61,8 +61,8 @@ async function loginAsOwner(env: Env): Promise<string> {
 }
 
 describe("v1.8.0 Batch 2 — Launchers, MTR 3.2.2, 4-Tier Sort & unsup Prefix", () => {
-  it("lists exactly 28 launchers with 9 Auto (incl. MultiMC & ElyPrismLauncher), 7 Popular (fixed PCL2 URL), and 12 Expandable (incl. PollyMC)", () => {
-    expect(LAUNCHER_GUIDES).toHaveLength(28);
+  it("lists exactly 27 launchers with 9 Auto (incl. MultiMC & ElyPrismLauncher), 7 Popular (fixed PCL2 URL), and 11 Expandable (incl. PollyMC, excl. Shiginima)", () => {
+    expect(LAUNCHER_GUIDES).toHaveLength(27);
     const auto = LAUNCHER_GUIDES.filter((l) => l.category === "auto");
     const popular = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance" && l.popular);
     const expandable = LAUNCHER_GUIDES.filter((l) => l.category === "multi-instance" && !l.popular);
@@ -76,11 +76,13 @@ describe("v1.8.0 Batch 2 — Launchers, MTR 3.2.2, 4-Tier Sort & unsup Prefix", 
     const pcl2 = popular.find((l) => l.id === "pcl2");
     expect(pcl2?.officialUrl).toBe("https://github.com/Hex-Dragon/PCL2");
 
-    expect(expandable).toHaveLength(12);
+    expect(expandable).toHaveLength(11);
     expect(expandable.map((l) => l.id)).toContain("pollymc");
+    expect(LAUNCHER_GUIDES.map((l) => l.id)).not.toContain("shiginima");
 
-    // Search spans all 28 launchers including expandable ones, plus account filter
+    // Search spans all 27 launchers including expandable ones, plus account filter
     expect(filterLaunchers("PollyMC", "all").some((l) => l.id === "pollymc")).toBe(true);
+    expect(filterLaunchers("shiginima", "all")).toEqual([]);
     expect(filterLaunchers("", "microsoft").every((l) => l.accountType === "microsoft")).toBe(true);
     expect(filterLaunchers("", "offline").every((l) => l.accountType === "offline-or-microsoft")).toBe(true);
   });

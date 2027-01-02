@@ -100,7 +100,7 @@ export function AdminLauncherStatusCard({
         <div className="min-w-0">
           <div className="row-gap wrap-row">
             <h3 className="section-title-sm" style={{ margin: 0 }}>
-              {lang === "zh" ? "啟動器實測狀態管理（28 款）" : "Launcher Verification Status (28 Launchers)"}
+              {lang === "zh" ? "啟動器實測狀態管理（27 款）" : "Launcher Verification Status (27 Launchers)"}
             </h3>
             {dirtyLauncherIds.length > 0 && (
               <span className="badge badge-warn-subtle vis-dirty-badge">

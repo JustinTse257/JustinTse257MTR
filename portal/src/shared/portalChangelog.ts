@@ -17,13 +17,13 @@ export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
     titleEn: "Topbar Help Center Drawer, Dedicated Admin Site Content Tab & AI Translation",
     itemsZh: [
       "移除首頁中間佔位的常見問題區塊，改於頂欄語言鍵左側新增純圖示「?」幫助中心入口（桌面右側滑出抽屜、手機底部近全螢幕彈層），支援常見問題與伺服器規則分頁、即時搜尋、熱門標籤捷徑（前 6 個＋展開更多）、目前頁面相關問題自動置頂與底部直連意見回饋。",
-      "管理後台新增獨立「網站內容」頁籤，統一管理頂部公告列、地圖連結、常見問題與伺服器規則（一次合併儲存），支援自訂排序、標籤、原生分組關聯位置與一鍵安全補齊預設 5 條實用 FAQ；28 款啟動器實測狀態保留於「伺服器連線」頁籤。",
+      "管理後台新增獨立「網站內容」頁籤，統一管理頂部公告列、地圖連結、常見問題與伺服器規則（一次合併儲存），支援自訂排序、標籤、原生分組關聯位置與一鍵安全補齊預設 5 條實用 FAQ；27 款啟動器實測狀態保留於「伺服器連線」頁籤。",
       "為每條公告、常見問題與伺服器規則加入單鍵「AI 翻譯」功能（自動補齊空白語言，雙側已有內容時先確認方向，不自動覆蓋手寫草稿）。",
       "還原啟動器指南推薦欄前的彩色 ✨ 圖示，並統一整合包「管理類別」折疊標題內的儲存按鈕提示文案。"
     ],
     itemsEn: [
       "Replaced the inline homepage FAQ block with a clean topbar '?' Help Center drawer (slide-over on desktop, bottom sheet on mobile) featuring separate FAQ & Server Rules tabs, instant search, auto-aggregated tag chips (top 6 + expand more), context-aware pinning for the active page/section, and a direct Feedback Board link.",
-      "Added a dedicated Admin 'Site Content' tab for managing top announcements, map link, FAQs, and server rules in a single save—with reordering, tags, native grouped context selectors, and one-click non-destructive loading of 5 preset FAQs—while keeping the 28-launcher status matrix under Server Info.",
+      "Added a dedicated Admin 'Site Content' tab for managing top announcements, map link, FAQs, and server rules in a single save—with reordering, tags, native grouped context selectors, and one-click non-destructive loading of 5 preset FAQs—while keeping the 27-launcher status matrix under Server Info.",
       "Added one-click AI bilingual translation to each announcement, FAQ, and server rule (fills missing language automatically and asks direction before overwriting when both sides have text).",
       "Restored the colorful ✨ icon on the Launcher Guide recommendation header and aligned the category accordion save-button hint copy under Pack Items."
     ]

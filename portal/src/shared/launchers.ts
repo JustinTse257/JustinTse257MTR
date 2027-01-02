@@ -8,7 +8,7 @@ export interface LauncherGuideEntry {
   nameZh: string;
   category: LauncherCategory;
   accountType: LauncherAccountType;
-  /** Group B popular launchers shown by default (top 7); false = shown under "+12 more" */
+  /** Group B popular launchers shown by default (top 7); false = shown under "+11 more" */
   popular?: boolean;
   /** Highlighted in the collapsible "Need a Launcher?" recommendation card */
   recommended?: boolean;
@@ -369,7 +369,7 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
     ]
   },
 
-  // ─── Group B (可展開 +12 款): 其他支援 Fabric + 自訂 JVM 參數之啟動器 ───────
+  // ─── Group B (可展開 +11 款): 其他支援 Fabric + 自訂 JVM 參數之啟動器 ───────
   {
     id: "xmcl",
     name: "X Minecraft Launcher (XMCL)",
@@ -599,25 +599,6 @@ export const LAUNCHER_GUIDES: LauncherGuideEntry[] = [
       "Install MC 1.19.4 + Fabric ≥ 0.18.4 with CMCL (version isolation recommended) and note its game directory.",
       "Run the one-line installer above and choose [m] to select that version folder.",
       "Add -javaagent:unsup.jar via CMCL JVM arguments (e.g., cmcl jvmArgs -a \"-javaagent:unsup.jar\") and launch."
-    ]
-  },
-  {
-    id: "shiginima",
-    name: "Shiginima Launcher",
-    nameZh: "Shiginima Launcher",
-    category: "multi-instance",
-    accountType: "offline-or-microsoft",
-    popular: false,
-    keywords: ["shiginima", "kei", "keinett", "離線", "offline"],
-    stepsZh: [
-      "先安裝 MC 1.19.4 + Fabric ≥ 0.18.4，於 Shiginima Profile 確認 Game Directory 後關閉啟動器。",
-      "執行網站上方的一行安裝指令，輸入 [m] 選擇該 Profile 的 Game Directory。",
-      "在 Shiginima 編輯該 Profile，勾選 JVM Arguments 並加入 -javaagent:unsup.jar 後啟動。"
-    ],
-    stepsEn: [
-      "Install MC 1.19.4 + Fabric ≥ 0.18.4, confirm the Profile's Game Directory in Shiginima, then close it.",
-      "Run the one-line installer above and select [m] for that Game Directory.",
-      "Edit the Profile in Shiginima, enable JVM Arguments, add -javaagent:unsup.jar, and launch."
     ]
   }
 ];

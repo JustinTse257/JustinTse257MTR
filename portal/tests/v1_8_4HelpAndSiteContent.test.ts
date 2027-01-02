@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import launcherGuideSource from "../src/client/components/LauncherGuideModal.tsx?raw";
+import adminLauncherStatusCardSource from "../src/client/components/admin/AdminLauncherStatusCard.tsx?raw";
+import { readPortalCss } from "./helpers/readPortalCss";
 import packDisplayControlsSource from "../src/client/components/visibility/PackDisplayControls.tsx?raw";
 import adminDashboardSource from "../src/client/components/AdminDashboard.tsx?raw";
 import {
@@ -437,5 +439,34 @@ describe("v1.8.4 Help Center Drawer, Site Content KV/AI & UI Polish", () => {
     expect(packDisplayControlsSource).toContain("一次儲存全部設定與已修改項目");
     expect(packDisplayControlsSource).not.toContain("儲存排序、類別與合併設定");
     expect(adminDashboardSource).toContain('subTab === "site_content"');
+  });
+
+  it("verifies 27-launcher copy parity, smooth 0.22s grid-template-rows accordion, 16x16 chevron SVG & text selectability", () => {
+    // Counts updated to 27 everywhere in frontend/admin sources
+    expect(launcherGuideSource).toContain("搜尋 27 款啟動器...");
+    expect(launcherGuideSource).toContain("Search 27 launchers...");
+    expect(launcherGuideSource).not.toContain("28 款");
+    expect(launcherGuideSource).not.toContain("28 launchers");
+    expect(adminLauncherStatusCardSource).toContain("啟動器實測狀態管理（27 款）");
+    expect(adminLauncherStatusCardSource).toContain("Launcher Verification Status (27 Launchers)");
+
+    // Replaced native <details> on launcher rows with controlled div + 0fr/1fr grid wrapper + 16x16 ChevronDownIcon
+    expect(launcherGuideSource).not.toContain('<details className="launcher-acc-item">');
+    expect(launcherGuideSource).toContain("launcher-acc-panel");
+    expect(launcherGuideSource).toContain("launcher-acc-panel-inner");
+    expect(launcherGuideSource).toContain('<ChevronDownIcon size={16} className="launcher-acc-chevron" />');
+    expect(launcherGuideSource).toContain("aria-expanded={isOpen}");
+
+    const stylesSource = readPortalCss();
+    // Smooth 0.22s grid-template-rows animation with prefers-reduced-motion & 180deg chevron rotation
+    expect(stylesSource).toMatch(/\.launcher-acc-panel\s*\{[^}]*grid-template-rows:\s*0fr;/);
+    expect(stylesSource).toMatch(/\.launcher-acc-item\.is-open\s+\.launcher-acc-panel\s*\{[^}]*grid-template-rows:\s*1fr;/);
+    expect(stylesSource).toMatch(/\.launcher-acc-item\.is-open\s+\.launcher-acc-chevron\s*\{[^}]*transform:\s*rotate\(180deg\);/);
+    expect(stylesSource).toContain("@media (prefers-reduced-motion: no-preference)");
+    expect(stylesSource).toContain("transition: grid-template-rows 0.22s ease");
+    expect(stylesSource).toContain("transition: transform 0.22s ease");
+
+    // Preserve text selection so players can long-press/copy launcher names
+    expect(stylesSource).not.toMatch(/\.launcher-acc-[^{]*\{[^}]*user-select:\s*none/);
   });
 });
