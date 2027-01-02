@@ -197,8 +197,7 @@ a {
     color 150ms ease,
     border-color 150ms ease,
     box-shadow 150ms ease,
-    filter 150ms ease,
-    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    filter 150ms ease;
 }
 
 .btn-nowrap {

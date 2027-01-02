@@ -399,7 +399,7 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Base transitions live on the resting state so BOTH press-down and release spring-back animate smoothly */
+/* Base color/visual transitions live on the resting state */
 .btn,
 .nav-btn,
 .btn-lang,
@@ -432,37 +432,7 @@ summary {
     border-color 150ms ease,
     box-shadow 150ms ease,
     opacity 150ms ease,
-    filter 150ms ease,
-    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.btn:active:not(:disabled),
-.nav-btn:active:not(:disabled),
-.btn-lang:active:not(:disabled),
-.lang-toggle:active:not(:disabled),
-.user-pill:active:not(:disabled),
-.user-pill-btn:active:not(:disabled),
-.account-menu-item:active:not(:disabled),
-.account-dropdown-item:active:not(:disabled),
-.view-as-trigger:active:not(:disabled),
-.view-as-option:active:not(:disabled),
-.tab-btn:active:not(:disabled),
-.seg-btn:active:not(:disabled),
-.filter-pill:active:not(:disabled),
-.vis-pill-tab:active:not(:disabled),
-.chip-btn:active:not(:disabled),
-.chip-link:active:not(:disabled),
-.scheme-a-ctrl-btn:active:not(:disabled),
-.modal-close:active:not(:disabled),
-.btn-icon:active:not(:disabled),
-.btn-icon-sm:active:not(:disabled),
-.btn-icon-xs:active:not(:disabled),
-.footer-version-btn:active:not(:disabled),
-.footer-share-btn:active:not(:disabled),
-.btn-link-inline:active:not(:disabled),
-.mcid-dismiss-btn:active:not(:disabled),
-summary:active:not(:disabled) {
-  transform: scale(0.97);
+    filter 150ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -498,35 +468,6 @@ summary:active:not(:disabled) {
       border-color 150ms ease,
       box-shadow 150ms ease,
       opacity 150ms ease;
-  }
-
-  .btn:active:not(:disabled),
-  .nav-btn:active:not(:disabled),
-  .btn-lang:active:not(:disabled),
-  .lang-toggle:active:not(:disabled),
-  .user-pill:active:not(:disabled),
-  .user-pill-btn:active:not(:disabled),
-  .account-menu-item:active:not(:disabled),
-  .account-dropdown-item:active:not(:disabled),
-  .view-as-trigger:active:not(:disabled),
-  .view-as-option:active:not(:disabled),
-  .tab-btn:active:not(:disabled),
-  .seg-btn:active:not(:disabled),
-  .filter-pill:active:not(:disabled),
-  .vis-pill-tab:active:not(:disabled),
-  .chip-btn:active:not(:disabled),
-  .chip-link:active:not(:disabled),
-  .scheme-a-ctrl-btn:active:not(:disabled),
-  .modal-close:active:not(:disabled),
-  .btn-icon:active:not(:disabled),
-  .btn-icon-sm:active:not(:disabled),
-  .btn-icon-xs:active:not(:disabled),
-  .footer-version-btn:active:not(:disabled),
-  .footer-share-btn:active:not(:disabled),
-  .btn-link-inline:active:not(:disabled),
-  .mcid-dismiss-btn:active:not(:disabled),
-  summary:active:not(:disabled) {
-    transform: none;
   }
 
   .footer-share-popover {

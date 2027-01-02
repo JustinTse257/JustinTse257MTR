@@ -113,7 +113,6 @@
   font-weight: 600;
   color: var(--muted);
   cursor: pointer;
-  user-select: none;
 }
 
 .dismissed-summary::-webkit-details-marker {
@@ -377,7 +376,6 @@
   align-items: flex-start;
   gap: 0.55rem;
   cursor: pointer;
-  user-select: none;
 }
 
 .vis-accordion-summary::-webkit-details-marker,
@@ -1202,8 +1200,7 @@ html.vis-dragging * {
   transition:
     background-color 150ms ease,
     color 150ms ease,
-    box-shadow 150ms ease,
-    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    box-shadow 150ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {

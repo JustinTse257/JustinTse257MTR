@@ -224,7 +224,8 @@ describe("v1.8.2 SW v2, foreground version update, Keychain & UI guardrails", ()
     expect(appSource).toContain("visibilitychange");
     expect(profileModalSource).toContain("{!effectiveAvatarSrc && (");
     expect(stylesSource).toContain("-webkit-tap-highlight-color: transparent;");
-    expect(stylesSource).toContain("transform: scale(0.97);");
+    expect(stylesSource).not.toContain("scale(0.97)");
+    expect(stylesSource).toContain("filter: brightness(0.92);");
     expect(stylesSource).toContain("@media (prefers-reduced-motion: reduce)");
     expect(stylesSource).toContain(".cmd-card-hero");
     expect(typeof PublicHome).toBe("function");

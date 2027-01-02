@@ -2432,9 +2432,9 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
             btnProp: btnStyle.transitionProperty
           };
         });
-        expect(transitions.navProp).toContain("transform");
+        expect(transitions.navProp).not.toContain("transform");
         expect(transitions.navProp).toContain("background-color");
-        expect(transitions.btnProp).toContain("transform");
+        expect(transitions.btnProp).not.toContain("transform");
         expect(transitions.btnProp).toContain("background-color");
 
         const navBtns = page.locator(".main-nav .nav-btn");

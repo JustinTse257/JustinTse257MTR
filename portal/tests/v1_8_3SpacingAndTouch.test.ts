@@ -62,7 +62,7 @@ describe("v1.8.3 Spacing Audit, Smooth Press/Release Motion & Touch Sticky-Hover
     expect(unguardedHovers).toEqual([]);
   });
 
-  it("never declares transition inside :active blocks and defines base transform transition with reduced-motion safeguard", () => {
+  it("never declares transition inside :active blocks, omits press-scale transform animations, and keeps touch press feedback", () => {
     const activeTransitions: string[] = [];
 
     for (const file of listStyleModuleFiles()) {
@@ -106,7 +106,24 @@ describe("v1.8.3 Spacing Audit, Smooth Press/Release Motion & Touch Sticky-Hover
     }
 
     expect(activeTransitions).toEqual([]);
-    expect(stylesSource).toContain("transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)");
+    expect(stylesSource).not.toContain("scale(0.97)");
+    expect(stylesSource).not.toContain("transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)");
+    expect(stylesSource).toContain("filter: brightness(0.92);");
+    expect(stylesSource).toContain("background-color: #e2ecf7;");
+    expect(stylesSource).toContain("background-color: rgba(255, 255, 255, 0.14);");
     expect(stylesSource).toMatch(/\.nav-btn:not\(\.active\):hover/);
+  });
+
+  it("allows text selection on summary titles while preserving user-select: none on decorative & drag-handle elements", () => {
+    expect(stylesSource).not.toMatch(/\.install-help-summary\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).not.toMatch(/\.faq-summary\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).not.toMatch(/\.dismissed-summary\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).not.toMatch(/\.vis-accordion-summary[^{]*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.brand-logo\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.initials-avatar\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.vis-skel-backdrop\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.footer-sep\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.vis-drag-handle\s*\{[^}]*user-select:\s*none/);
+    expect(stylesSource).toMatch(/\.avatar-crop-canvas\s*\{[^}]*user-select:\s*none/);
   });
 });
