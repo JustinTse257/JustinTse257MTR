@@ -1783,16 +1783,10 @@ export function App() {
               onClick={() => setVersionModalOpen(true)}
               title={lang === "zh" ? "查看版本紀錄" : "View Changelog"}
             >
-              {CURRENT_PORTAL_VERSION}
+              {effectiveUser?.role === "owner" && BUILD_COMMIT_SHA && BUILD_COMMIT_SHA !== "dev"
+                ? `${CURRENT_PORTAL_VERSION} · ${BUILD_COMMIT_SHA.slice(0, 7)}`
+                : CURRENT_PORTAL_VERSION}
             </button>
-            {user?.role === "owner" && user.devMode && (BUILD_COMMIT_SHA || config.commitSha) && (
-              <>
-                <span className="footer-sep" aria-hidden="true">·</span>
-                <code className="footer-commit-sha" title={lang === "zh" ? "開發者模式：目前版本 Commit" : "Dev Mode: Build Commit"}>
-                  {(config.commitSha || BUILD_COMMIT_SHA).slice(0, 7)}
-                </code>
-              </>
-            )}
           </div>
         </div>
       </footer>

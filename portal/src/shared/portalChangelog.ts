@@ -7,9 +7,29 @@ export interface PortalReleaseNote {
   itemsEn: string[];
 }
 
-export const CURRENT_PORTAL_VERSION = "v1.8.4";
+export const CURRENT_PORTAL_VERSION = "v1.8.5";
 
 export const PORTAL_CHANGELOG: PortalReleaseNote[] = [
+  {
+    version: "v1.8.5",
+    date: "2027-01-02",
+    titleZh: "三平台安裝自動更新、27 款啟動器動畫、分類升級與速度體驗打磨",
+    titleEn: "Tri-OS Auto-Update, 27-Launcher Accordion, Upgraded Categories & Performance Polish",
+    itemsZh: [
+      "三平台安裝腳本升級雙重驗證與自動檢測更新模式，並支援 [0] 自訂安裝檔顯示名稱。",
+      "啟動器指南調整為 27 款動態計數並加入平滑展開動畫；同時移除按鈕按壓縮細效果，放開折疊標題文字選取。",
+      "修復伺服器狀態圓點樣式與對齊，並修正即時版本徽章與 MTR 標籤顯示。",
+      "升級 9 大模組與資源包分類並修正依顯示名稱排序，同步精準化後台審計通知摘要分類。",
+      "前端靜態資源啟用 Service Worker Cache-First 加速載入，調整頁尾原始碼連結僅限主管理員可見，並於主管理員頁尾版本按鈕顯示短提交識別碼。"
+    ],
+    itemsEn: [
+      "Upgraded Windows, macOS, and Linux installers with dual verification, automatic update detection, and [0] custom profile display names.",
+      "Updated the Launcher Guide to a dynamic 27-launcher count with smooth accordion expansion, removed active press shrink animations, and enabled text selection on accordion headers.",
+      "Fixed server status indicator pill classes and alignment, live version badge rendering, and MTR label display.",
+      "Upgraded to 9 mod/resource pack categories with fixed display-name sorting, and refined admin audit summary categorization.",
+      "Enabled Service Worker Cache-First loading for immutable static assets, restricted the footer source-code link to the Owner role, and showed the short build commit ID on the footer version button in the Owner view."
+    ]
+  },
   {
     version: "v1.8.4",
     date: "2026-12-31",

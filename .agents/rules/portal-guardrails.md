@@ -41,3 +41,14 @@
 - Installer scripts must pass `shellcheck` (`install-mac.sh`, `install-linux.sh`) and `PSScriptAnalyzer` (`install-win.ps1`).
 - `unsup.jar` downloads must stay locked to `https://cdn.modrinth.com/` with `sha512` verification.
 - Safe Uninstall must strictly follow `.unsup-state.json` allowlist with path-traversal protection and typed `UNINSTALL` confirmation.
+
+## 7. Version Bump Rules
+- Maintain two independent version tracks:
+  - Website portal (`portal/package.json` and `portal/src/shared/portalChangelog.ts`): 3-part SemVer (`vX.Y.Z`, stored as `X.Y.Z` in `portal/package.json` and `vX.Y.Z` in `CURRENT_PORTAL_VERSION` / `PORTAL_CHANGELOG[].version`).
+  - Tri-OS installer scripts and desktop manager (`manager-version.txt` and `install-*.ps1/.sh`): date-based (`YYYY.MM.DD-N`).
+- Portal SemVer bump policy:
+  - `+0.0.1` for user- or admin-visible fixes and UX improvements.
+  - `+0.1.0` for complete new major features or new tabs.
+  - `+1.0.0` for major architecture rewrites or MC / MTR major generation upgrades.
+  - No bump for tests-only, CI-only, or internal refactors.
+- Anti-spam consolidation rule: if the version was already bumped on the same day (HKT) or during the same feature wrap-up, do not increment it again—merge and append the new changes directly into the current latest `vX.Y.Z` entry in `portalChangelog.ts`.

@@ -350,4 +350,21 @@ describe("Portal cleanup & fixes verification suite", () => {
     expect((ownerBlock.match(/className="footer-sep"/g) || []).length).toBe(1);
     expect(ownerBlock).toContain("<span>GitHub</span>");
   });
+
+  it("7. shows short commit SHA on footer version button only for effective owner with valid BUILD_COMMIT_SHA", () => {
+    const footerStart = appSource.indexOf('<footer className="site-footer">');
+    const footerEnd = appSource.indexOf("</footer>", footerStart);
+    const footerSlice = appSource.slice(footerStart, footerEnd);
+
+    const versionBtnStart = footerSlice.indexOf('className="footer-version-btn"');
+    const versionBtnEnd = footerSlice.indexOf("</button>", versionBtnStart);
+    const versionBtnSlice = footerSlice.slice(versionBtnStart, versionBtnEnd);
+
+    expect(versionBtnSlice).toContain('effectiveUser?.role === "owner"');
+    expect(versionBtnSlice).toContain("BUILD_COMMIT_SHA");
+    expect(versionBtnSlice).toContain('BUILD_COMMIT_SHA !== "dev"');
+    expect(versionBtnSlice).toContain("`${CURRENT_PORTAL_VERSION} · ${BUILD_COMMIT_SHA.slice(0, 7)}`");
+    expect(versionBtnSlice).toContain(": CURRENT_PORTAL_VERSION");
+    expect(footerSlice).not.toContain("footer-commit-sha");
+  });
 });

@@ -25,7 +25,7 @@ import {
   DEFAULT_PRESET_FAQS,
   PRESET_DEVICES_FAQ_ID
 } from "../src/shared/visibilityDefaults";
-import { CURRENT_PORTAL_VERSION } from "../src/shared/portalChangelog";
+import { CURRENT_PORTAL_VERSION, PORTAL_CHANGELOG } from "../src/shared/portalChangelog";
 import pkgJson from "../package.json";
 import { handleApiRequest } from "../src/worker/index";
 import type { Env } from "../src/worker/types";
@@ -430,9 +430,10 @@ describe("v1.8.4 Help Center Drawer, Site Content KV/AI & UI Polish", () => {
     }
   });
 
-  it("verifies UI polish tweaks, independent Site Content tab & v1.8.4 version sync", () => {
-    expect(CURRENT_PORTAL_VERSION).toBe("v1.8.4");
-    expect(pkgJson.version).toBe("1.8.4");
+  it("verifies UI polish tweaks, independent Site Content tab & version sync", () => {
+    expect(CURRENT_PORTAL_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(pkgJson.version).toBe(CURRENT_PORTAL_VERSION.replace(/^v/, ""));
+    expect(PORTAL_CHANGELOG.some((r) => r.version === "v1.8.4")).toBe(true);
     expect(launcherGuideSource).toContain("launcher-recommend-emoji");
     expect(launcherGuideSource).toContain("✨");
     expect(launcherGuideSource).not.toContain("SparklesIcon");

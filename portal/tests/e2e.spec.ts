@@ -957,7 +957,8 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await silentCheckbox.uncheck();
 
     // Check custom View As picker: no native <select>, bilingual preset labels, member pills & 5+ local scroll
-    await expect(page.locator(".footer-version-btn")).toHaveText(CURRENT_PORTAL_VERSION);
+    const escapedPortalVersion = CURRENT_PORTAL_VERSION.replace(/\./g, "\\.");
+    await expect(page.locator(".footer-version-btn")).toHaveText(new RegExp(`^${escapedPortalVersion}(?: · [0-9a-f]{7})?$`));
     await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
     await expect(page.locator(".account-dropdown select")).toHaveCount(0);
     const viewAsTrigger = page.locator("#view-as-select");
@@ -983,6 +984,7 @@ test.describe("v1.8.0 Batch 2 Playwright E2E Regression Suite", () => {
     await viewAsPanel.getByRole("option", { name: /RailMember/ }).click();
     await page.waitForTimeout(300);
     await expect(page.locator(".preview-banner")).toContainText("RailMember");
+    await expect(page.locator(".footer-version-btn")).toHaveText(CURRENT_PORTAL_VERSION);
     await page.getByRole("button", { name: /開啟帳號選單|Open account menu|Open Account Menu/ }).click();
     await expect(page.locator(".account-dropdown")).toContainText("主管理員");
     await expect(page.locator(".badge-preview-target")).toBeVisible();
